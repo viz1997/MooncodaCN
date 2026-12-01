@@ -16,6 +16,14 @@
  * - 月重置按需触发：单条请求 verify 时检查 monthlyCallsResetAt 是否已跨月，
  *   是的话在 UPDATE 中把 monthlyCalls=1, monthlyCallsResetAt=now。
  *   这样无 cron 依赖，且空月份不会写入（直到下个自然月首个请求）。
+ *
+ * 2026-12-01：代理商 id 也算一把「外部凭据」
+ * - 免登录生图页 `/ext/<代理商id>`：链接里带的 id 就是 external_api_key.id，
+ *   工作室的口径是「链接有了 id 其实就已经是代理商 id 了」。
+ * - 于是有两种凭据：`mk_pub_…`（API Key 明文，强凭据）+ `eak_…`（代理商 id，
+ *   弱凭据 —— 它出现在 URL 里，会进浏览器历史 / referrer / 访问日志）。
+ * - 两条路径**共用同一份判定**（resolveVerifyFromRow）⇒ 白名单 + 月配额 +
+ *   调用计数对两者完全一致；停用该 key 同时作废链接和 API Key。
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -27,6 +35,37 @@ import { type ExternalApiKey, externalApiKey } from "@/db/schema";
 
 /** API Key 前缀 —— 标识"这是 Mooncoda 发出的外部 Key" */
 export const API_KEY_PREFIX = "mk_pub_";
+
+/**
+ * 代理商 id 前缀 —— external_api_key.id 的固定前缀
+ *
+ * 2026-12-01：免登录生图页 `/ext/<代理商id>` 把它当第二把凭据用。
+ * id 本身 = "eak_" + 16 位 hex（64 bit 熵），由 createExternalApiKey 生成。
+ */
+export const AGENT_ID_PREFIX = "eak_";
+
+/** 外部凭据的类型 —— key = API Key 明文，agent_id = 代理商 id */
+export type ExternalCredentialKind = "key" | "agent_id";
+
+/**
+ * 判定一个凭据字符串是哪种类型
+ *
+ * - "mk_pub_…" → "key"（API Key 明文，按 hash 查表）
+ * - "eak_…"    → "agent_id"（代理商 id，按主键查行）
+ * - 空 / 其它前缀 → null（调用方按 missing / malformed 处理）
+ *
+ * 纯函数（不碰 DB），两条凭据路径共用这一份判定 ⇒ 不会各写各的。
+ */
+export function classifyExternalCredential(
+  raw: string | null | undefined
+): ExternalCredentialKind | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith(API_KEY_PREFIX)) return "key";
+  if (trimmed.startsWith(AGENT_ID_PREFIX)) return "agent_id";
+  return null;
+}
 
 /** rawKey 总长度（不含前缀）：32 位字母数字 */
 const RAW_KEY_LENGTH = 32;
@@ -75,8 +114,9 @@ export type VerifyResult =
       monthlyQuota: number;
       monthlyCalls: number;
       /**
-       * 允许的 maskId 列表。空数组 = 仅允许默认 prompt 流（不绑模板 / 无 maskId）。
-       * 这与原架构语义一致：admin 配白名单约束合作伙伴可以调用哪些效果模板。
+       * 允许的 maskId 列表。**空数组 = 不限制**（可用全部 active 模板）。
+       * 这跟 submit / templates 两个路由的实现一致：admin 配白名单约束合作伙伴
+       * 可以调用哪些效果模板；留空 = 全放行。
        */
       allowedMasks: string[];
     }
@@ -92,6 +132,58 @@ export type VerifyRejectReason =
   | "not_found" // hash 没命中
   | "disabled" // 显式禁用
   | "quota_exceeded"; // 月配额用尽
+
+/**
+ * 查出行之后要做的判定 —— 纯函数（不碰 DB）
+ *
+ * 两条凭据路径（API Key 明文 / 代理商 id）**共用这一份**：
+ * 状态 → 月配额 → 白名单解析 ⇒ 白名单和配额对两种凭据完全一致。
+ *
+ * `now` 单独拎出来是为了能测「跨月重置」那条分支（生产里就是 new Date()）。
+ */
+export function resolveVerifyFromRow(
+  row: {
+    id: string;
+    name: string;
+    status: "active" | "disabled";
+    monthlyQuota: number;
+    monthlyCalls: number;
+    monthlyCallsResetAt: Date;
+    allowedMasks: string;
+  },
+  now: Date = new Date()
+): VerifyResult {
+  if (row.status !== "active") {
+    return { ok: false, reason: "disabled", message: "API Key 已停用" };
+  }
+
+  // 月配额检查：monthlyQuota ≤ 0 视为无限；否则看是否过月需重置 + 当月计数
+  const quota = resolveMonthlyQuota(
+    {
+      monthlyQuota: row.monthlyQuota,
+      monthlyCalls: row.monthlyCalls,
+      monthlyCallsResetAt: row.monthlyCallsResetAt,
+    },
+    now
+  );
+  if (quota.exceeded) {
+    return {
+      ok: false,
+      reason: "quota_exceeded",
+      message: `本月配额已用尽（${quota.used}/${row.monthlyQuota}），下月 1 号重置`,
+    };
+  }
+
+  return {
+    ok: true,
+    keyId: row.id,
+    name: row.name,
+    monthlyQuota: row.monthlyQuota,
+    monthlyCalls: quota.usedAfterReset ?? row.monthlyCalls,
+    // 损坏 JSON 兜底为空（= 不限制）—— admin 视图应可读到此问题
+    allowedMasks: parseAllowedMasks(row.allowedMasks),
+  };
+}
 
 /**
  * 验证 raw API Key 并返回 key 信息（用于 /api/public/generate 准入判定）
@@ -126,45 +218,42 @@ export async function verifyExternalApiKey(
   if (!row) {
     return { ok: false, reason: "not_found", message: "API Key 不存在" };
   }
-  if (row.status !== "active") {
-    return { ok: false, reason: "disabled", message: "API Key 已停用" };
+  return resolveVerifyFromRow(row);
+}
+
+/**
+ * 按代理商 id（external_api_key.id）验证 —— 免登录生图页那条路
+ *
+ * 2026-12-01：`/ext/<代理商id>` 页面把 id 当凭据用（工作室的口径：
+ * 「链接有了 id 其实就已经是代理商 id 了」）。
+ *
+ * 返回形状跟 verifyExternalApiKey **完全一样** ⇒ 白名单 / 月配额 /
+ * recordExternalApiKeyCall 全部原样生效，调用方零新增语义。
+ *
+ * ⚠️ id 是**弱凭据**（它出现在 URL 里 ⇒ 会进浏览器历史 / referrer / 访问日志）。
+ * 真正的强凭据仍是 API Key 明文（mk_pub_…）。停用该 key 同时作废链接。
+ */
+export async function verifyExternalApiKeyById(
+  keyId: string | null | undefined
+): Promise<VerifyResult> {
+  const trimmed = keyId?.trim() ?? "";
+  if (!trimmed) {
+    return { ok: false, reason: "missing", message: "API Key 必填" };
+  }
+  if (!trimmed.startsWith(AGENT_ID_PREFIX)) {
+    return { ok: false, reason: "malformed", message: "API Key 格式错误" };
   }
 
-  // 月配额检查：monthlyQuota ≤ 0 视为无限；否则看是否过月需重置 + 当月计数
-  const quota = resolveMonthlyQuota({
-    monthlyQuota: row.monthlyQuota,
-    monthlyCalls: row.monthlyCalls,
-    monthlyCallsResetAt: row.monthlyCallsResetAt,
+  const row = await db.query.externalApiKey.findFirst({
+    where: and(
+      eq(externalApiKey.id, trimmed),
+      isNull(externalApiKey.deletedAt)
+    ),
   });
-  if (quota.exceeded) {
-    return {
-      ok: false,
-      reason: "quota_exceeded",
-      message: `本月配额已用尽（${quota.used}/${row.monthlyQuota}），下月 1 号重置`,
-    };
+  if (!row) {
+    return { ok: false, reason: "not_found", message: "API Key 不存在" };
   }
-
-  let allowedMasks: string[] = [];
-  try {
-    const parsed = JSON.parse(row.allowedMasks) as unknown;
-    if (
-      Array.isArray(parsed) &&
-      parsed.every((m): m is string => typeof m === "string")
-    ) {
-      allowedMasks = parsed;
-    }
-  } catch {
-    // 损坏 JSON 兜底为空 —— admin 视图应可读到此问题
-  }
-
-  return {
-    ok: true,
-    keyId: row.id,
-    name: row.name,
-    monthlyQuota: row.monthlyQuota,
-    monthlyCalls: quota.usedAfterReset ?? row.monthlyCalls,
-    allowedMasks,
-  };
+  return resolveVerifyFromRow(row);
 }
 
 /**
@@ -195,13 +284,15 @@ interface MonthlyQuotaState {
  * 一次性把 monthlyCalls 落 1 并刷 monthlyCallsResetAt，UI 读到的数字永远是
  * 「当前自然月内的累计」。
  */
-function resolveMonthlyQuota(row: {
-  monthlyQuota: number;
-  monthlyCalls: number;
-  monthlyCallsResetAt: Date;
-}): MonthlyQuotaState {
+function resolveMonthlyQuota(
+  row: {
+    monthlyQuota: number;
+    monthlyCalls: number;
+    monthlyCallsResetAt: Date;
+  },
+  now: Date = new Date()
+): MonthlyQuotaState {
   const unlimited = row.monthlyQuota <= 0;
-  const now = new Date();
   const resetAt = row.monthlyCallsResetAt;
   // resetAt 自然月 < now 自然月 → 已跨月
   const sameMonth =
@@ -325,7 +416,7 @@ export async function createExternalApiKey(
 ): Promise<CreateApiKeyResult> {
   const rawKey = input.rawKey ?? generateRawApiKey();
   const hash = hashApiKey(rawKey);
-  const id = `eak_${randomBytes(8).toString("hex")}`;
+  const id = `${AGENT_ID_PREFIX}${randomBytes(8).toString("hex")}`;
   const now = new Date();
 
   // allowedMasks 序列化：JSON 数组字串。空数组存 "[]" 而非 NULL 简化下游解析。

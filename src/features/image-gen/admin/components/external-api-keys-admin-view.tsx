@@ -24,10 +24,12 @@ import {
   EyeOff,
   Globe,
   Key,
+  Link2,
   Plus,
   Trash2,
   TrendingUp,
 } from "lucide-react";
+import { useLocale } from "next-intl";
 import { useAction } from "next-safe-action/hooks";
 import { useEffect, useState } from "react";
 
@@ -121,6 +123,9 @@ function parseMasksText(text: string): string[] {
 
 export function ExternalApiKeysAdminView() {
   const { message } = App.useApp();
+  // locale 走 next-intl 的 useLocale() —— SSR 与客户端拿到的是同一个值，
+  // 渲染出来的 href 两端一致（仓库铁律：渲染期不许有 typeof window 分支）。
+  const locale = useLocale();
   const [keys, setKeys] = useState<ApiKeyViewModel[]>([]);
   const [loading, setLoading] = useState(true);
   const [showFullKey, setShowFullKey] = useState<string | null>(null);
@@ -197,6 +202,22 @@ export function ExternalApiKeysAdminView() {
       navigator.clipboard.writeText(text).catch(() => {});
     }
     message.success(`已复制 ${label}`);
+  };
+
+  /**
+   * 代理商专属的免登录生图链接（路径部分）
+   *
+   * 路径里的 id 就是 `external_api_key.id`（`eak_…`）—— 服务端拿它去查那一行，
+   * 跟 API Key 明文**共用同一份判定**：状态 / 月配额 / 模板白名单全部一致。
+   *
+   * ⚠️ 渲染期只拼**相对路径**（locale 来自 useLocale，两端一致）；
+   * origin **只在点击时**取（事件处理器里）⇒ 不引入渲染期的 window 分支。
+   */
+  const extPath = (keyId: string) => `/${locale}/ext/${keyId}`;
+
+  const handleCopyExtLink = (keyId: string) => {
+    if (typeof window === "undefined") return;
+    handleCopyText(`${window.location.origin}${extPath(keyId)}`, "免登录链接");
   };
 
   const handleToggleStatus = (k: ApiKeyViewModel) => {
@@ -305,10 +326,14 @@ export function ExternalApiKeysAdminView() {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mb-2">
-                外部用户通过专属 API Key 即可使用生图服务 —— 2026-11-13
-                起**不再有公开的生图页面**
-                （工作室的原话：「不要生图在首页电商，也不想进入这些路由页面」），
-                外部用户走接口，工作室自己看效果用控制台的工作台
+                每个代理商有一条<b>专属免登录链接</b>（
+                <code className="font-mono">
+                  /{locale}/ext/&lt;代理商 id&gt;
+                </code>
+                ） —— 打开就能生图，不用注册不用登录。链接与 API Key
+                <b>共用同一套配额和模板白名单</b>，停用这一行两者同时作废。
+                需要接自己的系统时，照旧用 API Key 走
+                <code className="font-mono"> /api/image-gen/**</code>。
               </p>
               <div className="flex items-center gap-2 flex-wrap">
                 <code className="text-[11px] bg-muted px-2 py-0.5 rounded font-mono">
@@ -329,10 +354,10 @@ export function ExternalApiKeysAdminView() {
           {/* 使用流程 */}
           <div className="grid grid-cols-4 gap-2 mt-4 pt-4 border-t">
             {[
-              { step: "1", title: "输入 API Key", desc: "专属通道认证" },
-              { step: "2", title: "上传参考图", desc: "可选，支持拖拽" },
-              { step: "3", title: "选择效果", desc: "已上架效果模版" },
-              { step: "4", title: "生成下载", desc: "一键下载图片" },
+              { step: "1", title: "打开专属链接", desc: "免登录，直接进" },
+              { step: "2", title: "选模板（可选）", desc: "不选就纯文生图" },
+              { step: "3", title: "写提示词", desc: "选模板时是追加" },
+              { step: "4", title: "生成下载", desc: "出图后一键下载" },
             ].map((s) => (
               <div key={s.step} className="text-center">
                 <div className="h-6 w-6 rounded-full bg-violet-500 text-white text-[10px] flex items-center justify-center font-bold mx-auto mb-1">
@@ -464,6 +489,33 @@ export function ExternalApiKeysAdminView() {
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </button>
+                        </div>
+
+                        {/* 免登录生图链接 —— 发给代理商的那一条 */}
+                        <div className="flex items-center gap-2 bg-violet-500/5 border border-violet-500/20 rounded px-2 py-1.5">
+                          <Link2 className="h-3.5 w-3.5 text-violet-600 shrink-0" />
+                          <code className="text-xs font-mono flex-1 truncate">
+                            {extPath(k.id)}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyExtLink(k.id)}
+                            className="text-muted-foreground hover:text-foreground p-1"
+                            aria-label="copy login-free link"
+                            title="复制免登录链接（完整地址）"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                          <a
+                            href={extPath(k.id)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-muted-foreground hover:text-foreground p-1"
+                            aria-label="open login-free link"
+                            title="打开免登录链接"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
                         </div>
 
                         {/* 统计信息 */}

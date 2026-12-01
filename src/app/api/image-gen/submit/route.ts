@@ -6,7 +6,6 @@
 // ⚠️ 安全:响应只返回图片 URL + 友好提示,不暴露内部 model/提示词/成本等
 
 import { eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { promptTemplate } from "@/db/schema";
@@ -26,7 +25,6 @@ import type {
 import { triggerImageGenSubmit } from "@/features/image-gen/lib/submit";
 import type { ResolveSelectedModelResult } from "@/features/image-gen/lib/submit-model-resolver";
 import { resolveSelectedModel } from "@/features/image-gen/lib/submit-model-resolver";
-import { auth } from "@/lib/auth";
 import {
   checkRateLimit,
   createRateLimitResponse,
@@ -122,8 +120,12 @@ export async function POST(req: NextRequest) {
   // 外部 key 月配额,只把 userId 写到 imageJob 走 demo 流用户归属。
   // 合作伙伴路径(匿名 / mp 集成)无 BA session,会进 helper 的 x-api-key
   // 通道,白名单与配额自增在下方逻辑里照常生效。
-  const { verify: externalKeyVerify, errorResponse: keyError } =
-    await requireExternalApiKey(req, ip, rl);
+  const {
+    verify: externalKeyVerify,
+    errorResponse: keyError,
+    credentialKind,
+    sessionUserId,
+  } = await requireExternalApiKey(req, ip, rl);
   if (keyError) return keyError;
 
   // 2026-09-14:已登录用户把 demo 流生图结果入库到 photo 表(source=generation)。
@@ -131,13 +133,18 @@ export async function POST(req: NextRequest) {
   // 走本路由的请求里如果有 session 就直接是「已登录 demo 用户」。无 session
   // 仍走老路径——不写库,不算失败。
   // 2026-10-13:userId 改 nullable(imageJob schema 已适配匿名)
-  let userId: string | null = null;
-  try {
-    const session = await auth.api.getSession({ headers: await headers() });
-    if (session?.user?.id) userId = session.user.id;
-  } catch {
-    // session 取失败也不阻塞主流程
-  }
+  //
+  // 2026-12-01:**显式外部凭据 ⇒ 一律建匿名 job**。
+  //
+  // 免登录页 `/ext/<代理商id>` 的访客可能恰好带着工作室的登录 cookie(同一个
+  // 浏览器登过后台)。若把 job 挂到那个账号名下,轮询时就会走「owner 投影」
+  // 分支(多吐内部字段),而且匿名 job 的外部分支再也读不到这个 job。
+  // ⇒ 凭据优先于 session:带了 `mk_pub_…` / `eak_…` 就是「以某个代理商身份」
+  // 来的,跟浏览器里登着谁无关。
+  //
+  // sessionUserId 由 requireExternalApiKey 在同一次调用里查出来 ⇒ 这里
+  // **不再自己查一遍 session**(一次请求一次查库)。
+  const userId: string | null = credentialKind ? null : sessionUserId;
 
   try {
     const body: PublicGenerateRequest = await req.json();

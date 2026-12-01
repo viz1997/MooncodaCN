@@ -14,6 +14,15 @@
  *    quota_exceeded / ok（happy path + allowedMasks 解析）
  * 7. verifyExternalApiKey：跨月重置识别（monthlyCallsResetAt 上月 → ok）
  * 8. recordExternalApiKeyCall：raw SQL 含 date_trunc 跨月分支
+ *
+ * 2026-12-01 修两处**测试数据过期**（实现没动）：
+ * - 「同月 / 跨月」用的日期原来写死成 2026-10-01 / 2026-09-15 ⇒ 到了 2026-11
+ *   之后「同月」那两条会被当成跨月，**配额断言自己先失效**。改成跟着
+ *   `new Date()` 走（当月 1 号 / 上月 1 号），任何时候跑都对。
+ * - `recordExternalApiKeyCall` 那条断言原来把 `db.execute` 的入参当**字符串**
+ *   —— 但 2026-10-13 hotfix 已经改成 drizzle 参数化 `sql`` `，传进去的是
+ *   **SQL 对象**（裸字符串拼接会让 PG 报 42601 并悄悄不更新计数）。
+ *   现在先把对象摊成文本再断言。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +81,7 @@ vi.mock("@/db", () => ({
         }),
       })),
     })),
-    execute: vi.fn(async (sql: string) => {
+    execute: vi.fn(async (sql: unknown) => {
       // 仅做存在性断言（具体 SQL 行为由 integration 测覆盖）
       return { sql };
     }),
@@ -251,6 +260,24 @@ describe("parseAllowedMasks", () => {
 // 6. verifyExternalApiKey —— 6 条拒绝路径 + 1 条 ok
 // ============================================
 
+/**
+ * 当前自然月的 1 号（UTC）—— 「同月」那几条用例用它
+ *
+ * ⚠️ 别再写死日期：`resolveMonthlyQuota` 判的是「resetAt 的**自然月**跟
+ * now 的自然月是否相同」⇒ 写死的 2026-10-01 到 2026-11 就变成「跨月」，
+ * 配额断言会自己先失效（2026-12-01 实测就是这个坑）。
+ */
+function currentMonthStart(): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+}
+
+/** 上一自然月的 1 号（UTC）—— 「跨月」那条用例用它 */
+function previousMonthStart(): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+}
+
 function seedRow(
   overrides: Partial<{
     id: string;
@@ -276,8 +303,8 @@ function seedRow(
     status: overrides.status ?? "active",
     monthlyQuota: overrides.monthlyQuota ?? 100,
     monthlyCalls: overrides.monthlyCalls ?? 0,
-    monthlyCallsResetAt:
-      overrides.monthlyCallsResetAt ?? new Date("2026-10-01T00:00:00Z"),
+    // 默认「当月」⇒ 走同月分支（used = monthlyCalls）
+    monthlyCallsResetAt: overrides.monthlyCallsResetAt ?? currentMonthStart(),
     totalCalls: overrides.totalCalls ?? 0,
     lastUsedAt: overrides.lastUsedAt ?? null,
     allowedMasks: overrides.allowedMasks ?? "[]",
@@ -328,7 +355,8 @@ describe("verifyExternalApiKey", () => {
       keyHash: hashApiKey(rawKey),
       monthlyQuota: 100,
       monthlyCalls: 100,
-      monthlyCallsResetAt: new Date("2026-10-01T00:00:00Z"),
+      // 当月 ⇒ 100 次都算在本月头上 ⇒ 判超
+      monthlyCallsResetAt: currentMonthStart(),
     });
     const r = await verifyExternalApiKey(rawKey);
     expect(r.ok).toBe(false);
@@ -344,6 +372,8 @@ describe("verifyExternalApiKey", () => {
       status: "active",
       monthlyQuota: 1000,
       monthlyCalls: 42,
+      // 当月 ⇒ 42 次原样带出来
+      monthlyCallsResetAt: currentMonthStart(),
       allowedMasks: '["MASK_001","MASK_002"]',
     });
     const r = await verifyExternalApiKey(rawKey);
@@ -359,16 +389,15 @@ describe("verifyExternalApiKey", () => {
 
   it("跨月识别：monthlyCallsResetAt 是上月 → 视为 0（quota 未超）", async () => {
     const rawKey = "mk_pub_cross_month";
-    // 上个月：monthlyCallsResetAt = 2026-09-15，当前假设测试在 2026-10 之后跑
+    // 上个月 ⇒ 跨月（跟着真实时间走，不写死月份）
     seedRow({
       id: "eak_c",
       keyHash: hashApiKey(rawKey),
       monthlyQuota: 100,
       monthlyCalls: 999, // 假数据；跨月时实际按 0 算
-      monthlyCallsResetAt: new Date("2026-09-15T00:00:00Z"),
+      monthlyCallsResetAt: previousMonthStart(),
     });
     const r = await verifyExternalApiKey(rawKey);
-    // 当前系统时间在 2026-10-12 之后 → 9 月已过去 → 视为 0
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.monthlyCalls).toBe(0);
   });
@@ -390,13 +419,39 @@ describe("verifyExternalApiKey", () => {
 // 7. recordExternalApiKeyCall
 // ============================================
 
+/**
+ * 把 drizzle 的 SQL 对象摊成一段文本
+ *
+ * 2026-10-13 hotfix 之后，`recordExternalApiKeyCall` 走的是参数化
+ * `db.execute(sql`…`)` ⇒ 传进去的**不是字符串**，而是一个 SQL 对象
+ * （`queryChunks` 里混着字面量片段和参数）。
+ *
+ * ⚠️ 别把断言改回「入参是字符串」—— 裸字符串拼 Date 会让 PG 报 42601，
+ * 计数悄悄不更新（这正是那次 hotfix 要修的）。
+ */
+function flattenSql(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(flattenSql).join("");
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    // StringChunk.value 是 string[]，Param.value 是标量
+    if ("value" in obj) return flattenSql(obj.value);
+    if ("queryChunks" in obj) return flattenSql(obj.queryChunks);
+  }
+  return "";
+}
+
 describe("recordExternalApiKeyCall", () => {
   it("执行 raw SQL；包含 date_trunc 跨月分支 + counter +1", async () => {
     const { db } = await import("@/db");
     await recordExternalApiKeyCall("eak_anything");
     const spy = db.execute as unknown as ReturnType<typeof vi.fn>;
     expect(spy).toHaveBeenCalledTimes(1);
-    const sql = spy.mock.calls[0]?.[0] as string;
+    const sql = flattenSql(spy.mock.calls[0]?.[0]);
     // 跨月分支：date_trunc('month', monthly_calls_reset_at) < date_trunc('month', now())
     expect(sql).toMatch(/date_trunc\('month', monthly_calls_reset_at\)/);
     expect(sql).toMatch(/date_trunc\('month', now\(\)\)/);

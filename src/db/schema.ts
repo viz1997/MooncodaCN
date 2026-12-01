@@ -2059,7 +2059,7 @@ export const externalApiKey = pgTable(
     // 累计调用：永远累加，只增不减
     totalCalls: integer("total_calls").notNull().default(0),
     lastUsedAt: timestamp("last_used_at"),
-    // 允许使用的 maskId 列表（JSON 字符串数组）；空数组 = 仅允许默认 prompt 流
+    // 允许使用的 maskId 列表（JSON 字符串数组）；空数组 = 不限制（全部 active 模板）
     allowedMasks: text("allowed_masks").notNull().default("[]"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),

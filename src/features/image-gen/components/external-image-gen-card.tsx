@@ -3,11 +3,16 @@
 /**
  * 生图工作台 → 外部生图 入口（紧凑 Popover）
  *
- * 把免登录的 /image-gen 页面作为独立子页提供给工作台用户：
- * - 点击 globe icon → 弹出 Popover，内含「打开」+「复制链接」
+ * 给工作台用户一个去处：外部生图那块在哪儿、代理商怎么拿到自己的入口。
  *
- * 放在工作台右侧「生成结果」标题栏右侧（与「新建会话」按钮并列），
- * 不再单独横在页面顶部。比起独立卡片，icon 按钮更克制，hover 才有信息。
+ * ⚠️ **2026-12-01 改口** —— 这个 Popover 原来写着「免登录 · 分享给合作伙伴」，
+ * 指的是 `/{locale}/image-gen`；但那一页 2026-11-19 搬回来时加了登录门槛
+ * （代理商进不去），说「免登录」是**错的**。
+ *
+ * 现在的口径：
+ * - 代理商的免登录链接在**后台 → 外部生图**里按代理商生成
+ *   （`/{locale}/ext/<代理商 id>`），那才是发给代理商的东西；
+ * - 本 Popover 指向的这一条是**工作室自己看的**（要登录）。
  */
 
 import { Copy, ExternalLink, Globe } from "lucide-react";
@@ -45,7 +50,7 @@ export function ExternalImageGenCard() {
           variant="outline"
           size="sm"
           className="h-7 px-2 text-xs"
-          title="外部生图 · 免登录入口"
+          title="外部生图 · 入口说明"
         >
           <Globe className="h-3.5 w-3.5 mr-1" />
           外部生图
@@ -55,11 +60,16 @@ export function ExternalImageGenCard() {
         <div className="space-y-0.5">
           <p className="text-sm font-medium leading-tight">外部生图入口</p>
           <p className="text-[10px] text-muted-foreground leading-tight">
-            免登录 · 分享给合作伙伴
+            代理商的免登录链接在「后台 → 外部生图」里按代理商生成
           </p>
         </div>
-        <div className="rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[10px] break-all text-muted-foreground">
-          {href}
+        <div className="space-y-0.5">
+          <p className="text-[10px] text-muted-foreground leading-tight">
+            下面这一条是工作室自己看的（需登录）
+          </p>
+          <div className="rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[10px] break-all text-muted-foreground">
+            {href}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <Button

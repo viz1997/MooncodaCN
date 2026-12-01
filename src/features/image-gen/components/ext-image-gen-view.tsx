@@ -1,0 +1,767 @@
+"use client";
+
+/**
+ * 代理商免登录生图页（客户端）
+ *
+ * 2026-12-01 新增。对应路由 `/[locale]/ext/[keyId]` —— 链接里的 id 就是
+ * 代理商 id（`external_api_key.id`，`eak_…`），所以**不需要登录**。
+ *
+ * 这一页**不新建任何后端接口** —— 复用既有的四个公开路由，鉴权头统一带
+ * `x-api-key: <代理商 id>`：
+ *   - GET  /api/image-gen/templates        —— 模板网格（服务端已按白名单过滤）
+ *   - GET  /api/image-gen/quota             —— 本月剩余次数
+ *   - POST /api/image-gen/submit            —— 提交生图
+ *   - POST /api/image-gen/jobs/[jobId]/poll —— 轮询出图
+ *
+ * 两种提示词模式（工作室要的）：
+ *   1) **不选模板** ⇒ 输入框是「提示词」，**必填**（空了就置灰「生成」）
+ *      → 纯文生图；
+ *   2) **选模板**   ⇒ 输入框变成「追加提示词」，**可空**；服务端把用户那段
+ *      **追加在模板提示词之后**（`${templatePrompt}\n\n${userPrompt}`）。
+ *
+ * ⚠️ 模板的 prompt 原文**不下发到浏览器**（templates 接口不返回）⇒ 拼接
+ * 只能在服务端做，本页只发用户自己那部分文字。
+ */
+
+import {
+  AlertCircle,
+  Download,
+  Image as ImageIcon,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { PromptVariable } from "@/db/image-gen-types";
+import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
+import { cn } from "@/lib/utils";
+
+/** 轮询间隔（毫秒） */
+const POLL_INTERVAL_MS = 3000;
+/** 轮询最长等待（毫秒）—— 超过就告诉用户「生成超时」 */
+const POLL_TIMEOUT_MS = 5 * 60 * 1000;
+/** 参考图最多几张 */
+const MAX_REF_IMAGES = 6;
+
+/** 模板条目（只取本页用得到的字段） */
+interface ExtTemplate {
+  id: string;
+  name: string;
+  cover: string | null;
+  productLineIds: string[];
+}
+
+/** 产品线（模板分组） */
+interface ExtProductLine {
+  id: string;
+  name: string;
+}
+
+/** 本月配额 */
+interface ExtQuota {
+  used: number;
+  limit: number;
+  remaining: number;
+  unlimited: boolean;
+}
+
+/** 页面阶段 */
+type Phase = "idle" | "submitting" | "polling" | "completed" | "failed";
+
+export interface ExtImageGenViewProps {
+  /** 代理商 id（`eak_…`）—— 同时是这一页的鉴权凭据 */
+  agentId: string;
+  /** 代理商名字（顶栏显示） */
+  agentName: string;
+  /**
+   * 模板必填变量表：`maskId → 必填变量`
+   *
+   * 服务端读一次 effects 传下来 —— 不改 `/api/image-gen/templates` 的响应体
+   * （小程序 SDK 契约一个字不动）。
+   */
+  variablesByMaskId: Record<string, PromptVariable[]>;
+}
+
+/**
+ * 结果 URL 归一 —— 外部通道返回的是 string[]，但 owner 通道可能是 JSON 串
+ *
+ * 去重：结果图渲染的 React key 用 URL 本身（不用数组下标 —— 下标会随
+ * 增删漂移），所以同一个 URL 出现两次就会撞 key。
+ */
+function normalizeResultUrls(raw: unknown): string[] {
+  const unique = (list: unknown[]): string[] => [
+    ...new Set(list.filter((u): u is string => typeof u === "string" && !!u)),
+  ];
+  if (Array.isArray(raw)) {
+    return unique(raw);
+  }
+  if (typeof raw === "string" && raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return unique(parsed);
+      }
+    } catch {
+      // 不是 JSON ⇒ 当成单个 URL
+      return [raw];
+    }
+  }
+  return [];
+}
+
+export function ExtImageGenView({
+  agentId,
+  agentName,
+  variablesByMaskId,
+}: ExtImageGenViewProps) {
+  const [templates, setTemplates] = useState<ExtTemplate[]>([]);
+  const [productLines, setProductLines] = useState<ExtProductLine[]>([]);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [lineFilter, setLineFilter] = useState<string | null>(null);
+
+  const [selectedMask, setSelectedMask] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [params, setParams] = useState<Record<string, string>>({});
+  const [refImages, setRefImages] = useState<string[]>([]);
+
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<string[]>([]);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [quota, setQuota] = useState<ExtQuota | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  /** 鉴权头 —— 所有请求统一带代理商 id */
+  const authHeaders = useMemo(() => ({ "x-api-key": agentId }), [agentId]);
+
+  // ---------------------------------------------------------------------
+  // 拉模板（服务端已按白名单过滤）
+  // ---------------------------------------------------------------------
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/image-gen/templates", {
+          headers: authHeaders,
+        });
+        const json = (await res.json()) as {
+          success?: boolean;
+          error?: string;
+          templates?: ExtTemplate[];
+          productLines?: ExtProductLine[];
+        };
+        if (cancelled) return;
+        if (!res.ok || !json.success) {
+          setTemplatesError(json.error ?? "模板加载失败");
+          return;
+        }
+        setTemplates(Array.isArray(json.templates) ? json.templates : []);
+        setProductLines(
+          Array.isArray(json.productLines) ? json.productLines : []
+        );
+        setTemplatesError(null);
+      } catch {
+        if (!cancelled) setTemplatesError("模板加载失败，请刷新页面重试");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authHeaders]);
+
+  // ---------------------------------------------------------------------
+  // 拉配额（失败不致命 —— 只是顶栏少一个数字）
+  // ---------------------------------------------------------------------
+  const refreshQuota = useCallback(async () => {
+    try {
+      const res = await fetch("/api/image-gen/quota", { headers: authHeaders });
+      const json = (await res.json()) as {
+        success?: boolean;
+        used?: number;
+        limit?: number;
+        remaining?: number;
+        unlimited?: boolean;
+      };
+      if (!res.ok || !json.success) return;
+      setQuota({
+        used: json.used ?? 0,
+        limit: json.limit ?? 0,
+        remaining: json.remaining ?? 0,
+        unlimited: Boolean(json.unlimited),
+      });
+    } catch {
+      // 配额读不到不影响生图
+    }
+  }, [authHeaders]);
+
+  useEffect(() => {
+    void refreshQuota();
+  }, [refreshQuota]);
+
+  // ---------------------------------------------------------------------
+  // 选中模板 ⇒ 它自己的必填变量
+  // ---------------------------------------------------------------------
+  const requiredVars = useMemo<PromptVariable[]>(
+    () => (selectedMask ? (variablesByMaskId[selectedMask] ?? []) : []),
+    [selectedMask, variablesByMaskId]
+  );
+
+  /** 可见模板（按产品线过滤） */
+  const visibleTemplates = useMemo(() => {
+    if (!lineFilter) return templates;
+    return templates.filter((t) => t.productLineIds?.includes(lineFilter));
+  }, [templates, lineFilter]);
+
+  /** 「生成」按钮能不能点 */
+  const canGenerate = useMemo(() => {
+    if (phase === "submitting" || phase === "polling") return false;
+    // 没选模板 ⇒ 提示词必填
+    if (!selectedMask && !prompt.trim()) return false;
+    // 选了模板 ⇒ 必填变量必须都填了
+    return requiredVars.every(
+      (v) => (params[v.key] ?? v.defaultValue ?? "").trim() !== ""
+    );
+  }, [phase, selectedMask, prompt, requiredVars, params]);
+
+  // ---------------------------------------------------------------------
+  // 参考图上传
+  // ---------------------------------------------------------------------
+  const handleUpload = async (files: FileList | null) => {
+    const list = Array.from(files ?? []);
+    if (list.length === 0) return;
+    const room = MAX_REF_IMAGES - refImages.length;
+    if (room <= 0) {
+      toast.error(`最多上传 ${MAX_REF_IMAGES} 张参考图`);
+      return;
+    }
+    setUploading(true);
+    try {
+      for (const file of list.slice(0, room)) {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await fetch("/api/public/upload", {
+          method: "POST",
+          body: form,
+        });
+        const json = (await res.json()) as {
+          success?: boolean;
+          url?: string;
+          error?: string;
+        };
+        if (!res.ok || !json.success || !json.url) {
+          toast.error(json.error ?? "参考图上传失败");
+          continue;
+        }
+        setRefImages((prev) => [...prev, json.url as string]);
+      }
+    } catch {
+      toast.error("参考图上传失败，请稍后重试");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // 提交
+  // ---------------------------------------------------------------------
+  const handleGenerate = async () => {
+    if (!canGenerate) return;
+    setError(null);
+    setResults([]);
+    setPhase("submitting");
+
+    // 只发服务端需要的字段 —— 不发 size（服务端默认 1024x1024）、
+    // 不发 model（服务端按模板推荐 + 白名单兜底）。
+    const body: Record<string, unknown> = {};
+    if (selectedMask) body.maskId = selectedMask;
+    const trimmed = prompt.trim();
+    if (trimmed) body.prompt = trimmed;
+    if (selectedMask && requiredVars.length > 0) {
+      const next: Record<string, string> = {};
+      for (const v of requiredVars) {
+        const value = (params[v.key] ?? v.defaultValue ?? "").trim();
+        if (value) next[v.key] = value;
+      }
+      if (Object.keys(next).length > 0) body.params = next;
+    }
+    if (refImages.length > 0) body.imageUrls = refImages;
+
+    try {
+      const res = await fetch("/api/image-gen/submit", {
+        method: "POST",
+        headers: { ...authHeaders, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        jobId?: string;
+        taskId?: string;
+      };
+      if (!res.ok || !json.success) {
+        setError(json.error ?? "提交失败，请稍后重试");
+        setPhase("failed");
+        return;
+      }
+      const newJobId = json.jobId ?? json.taskId;
+      if (!newJobId) {
+        setError("提交失败，请稍后重试");
+        setPhase("failed");
+        return;
+      }
+      setJobId(newJobId);
+      setPhase("polling");
+      void refreshQuota();
+    } catch {
+      setError("提交失败，请稍后重试");
+      setPhase("failed");
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // 轮询
+  // ---------------------------------------------------------------------
+  useEffect(() => {
+    if (phase !== "polling" || !jobId) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const startedAt = Date.now();
+
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`/api/image-gen/jobs/${jobId}/poll`, {
+          method: "POST",
+          headers: authHeaders,
+        });
+        const json = (await res.json()) as {
+          success?: boolean;
+          error?: string;
+          data?: {
+            job?: {
+              status?: string;
+              resultUrls?: unknown;
+              errorMessage?: string;
+              errorMsg?: string;
+            };
+          };
+        };
+        if (cancelled) return;
+
+        if (!res.ok || !json.success) {
+          setError(json.error ?? "查询失败，请稍后重试");
+          setPhase("failed");
+          return;
+        }
+
+        const job = json.data?.job ?? {};
+        if (job.status === "completed") {
+          setResults(normalizeResultUrls(job.resultUrls));
+          setPhase("completed");
+          void refreshQuota();
+          return;
+        }
+        if (job.status === "failed") {
+          setError(job.errorMessage ?? job.errorMsg ?? "生成失败，请稍后重试");
+          setPhase("failed");
+          return;
+        }
+        if (Date.now() - startedAt > POLL_TIMEOUT_MS) {
+          setError("生成超时，请稍后重试");
+          setPhase("failed");
+          return;
+        }
+      } catch {
+        // 网络抖动 ⇒ 继续轮询（下面统一排下一次）
+        if (cancelled) return;
+      }
+      if (!cancelled) {
+        timer = setTimeout(tick, POLL_INTERVAL_MS);
+      }
+    };
+
+    timer = setTimeout(tick, 0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [phase, jobId, authHeaders, refreshQuota]);
+
+  // ---------------------------------------------------------------------
+  // 重置（保留提示词 / 参数，方便改一版再生成）
+  // ---------------------------------------------------------------------
+  const handleReset = () => {
+    setPhase("idle");
+    setError(null);
+    setResults([]);
+    setJobId(null);
+  };
+
+  return (
+    <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 overflow-hidden">
+      {/* ---------------- 顶栏 ---------------- */}
+      <header className="h-12 shrink-0 bg-white dark:bg-zinc-900 border-b flex items-center justify-between px-4">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="h-7 w-7 shrink-0 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
+            <Sparkles className="h-3.5 w-3.5 text-white" />
+          </div>
+          <span className="font-bold text-sm truncate">Mooncoda</span>
+          <span className="text-xs text-zinc-400 truncate">· {agentName}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {quota ? (
+            quota.unlimited ? (
+              <span className="text-[10px] px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
+                本月不限次
+              </span>
+            ) : (
+              <span className="text-[10px] px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
+                本月剩余 {quota.remaining} 次
+              </span>
+            )
+          ) : null}
+        </div>
+      </header>
+
+      <div className="flex-1 flex overflow-hidden">
+        {/* ---------------- 左栏：输入 ---------------- */}
+        <aside className="w-[380px] shrink-0 bg-white dark:bg-zinc-900 border-r flex flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            {/* 模板 */}
+            <section className="space-y-2">
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <ImageIcon className="h-3.5 w-3.5" />
+                模板
+                <span className="font-normal text-zinc-400">（可不选）</span>
+              </div>
+
+              {templatesError ? (
+                <p className="text-[11px] text-red-500 flex items-start gap-1">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-px" />
+                  {templatesError}
+                </p>
+              ) : null}
+
+              {/* 产品线筛选 */}
+              {productLines.length > 1 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLineFilter(null)}
+                    className={cn(
+                      "text-[10px] px-2.5 py-1 rounded-full border transition-colors",
+                      lineFilter === null
+                        ? "bg-violet-500 text-white border-violet-500"
+                        : "border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    全部
+                  </button>
+                  {productLines.map((line) => (
+                    <button
+                      key={line.id}
+                      type="button"
+                      onClick={() => setLineFilter(line.id)}
+                      className={cn(
+                        "text-[10px] px-2.5 py-1 rounded-full border transition-colors",
+                        lineFilter === line.id
+                          ? "bg-violet-500 text-white border-violet-500"
+                          : "border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700"
+                      )}
+                    >
+                      {line.name}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-2 gap-2">
+                {visibleTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMask(selectedMask === t.id ? null : t.id);
+                      setParams({});
+                    }}
+                    className={cn(
+                      "text-left rounded-lg border p-2 transition-colors",
+                      selectedMask === t.id
+                        ? "border-violet-500 bg-violet-500/5"
+                        : "border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <div className="aspect-square rounded bg-zinc-100 dark:bg-zinc-800 overflow-hidden mb-1.5">
+                      {t.cover ? (
+                        // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
+                        <img
+                          src={t.cover}
+                          alt={t.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <ImageIcon className="h-5 w-5 text-zinc-300 dark:text-zinc-700" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-[11px] leading-tight line-clamp-2">
+                      {t.name}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {visibleTemplates.length === 0 && !templatesError ? (
+                <p className="text-[11px] text-zinc-400">没有可用模板</p>
+              ) : null}
+            </section>
+
+            {/* 模板必填变量 */}
+            {requiredVars.length > 0 ? (
+              <section className="space-y-2">
+                <div className="text-xs font-semibold">模板参数</div>
+                {requiredVars.map((v) => (
+                  <div key={v.key} className="space-y-1">
+                    <label
+                      htmlFor={`ext-param-${v.key}`}
+                      className="text-[11px] text-zinc-500 dark:text-zinc-400 block"
+                    >
+                      {v.label}
+                      {v.required ? (
+                        <span className="text-red-500 ml-0.5">*</span>
+                      ) : null}
+                    </label>
+                    {v.options && v.options.length > 0 ? (
+                      <select
+                        id={`ext-param-${v.key}`}
+                        value={params[v.key] ?? v.defaultValue ?? ""}
+                        onChange={(e) =>
+                          setParams((prev) => ({
+                            ...prev,
+                            [v.key]: e.target.value,
+                          }))
+                        }
+                        className="w-full h-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2 text-xs"
+                      >
+                        {v.options.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={`ext-param-${v.key}`}
+                        value={params[v.key] ?? ""}
+                        onChange={(e) =>
+                          setParams((prev) => ({
+                            ...prev,
+                            [v.key]: e.target.value,
+                          }))
+                        }
+                        placeholder={v.description ?? v.defaultValue ?? ""}
+                        className="w-full h-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2 text-xs"
+                      />
+                    )}
+                  </div>
+                ))}
+              </section>
+            ) : null}
+
+            {/* 提示词 —— 两种模式同一个框，label/必填性随模板切换 */}
+            <section className="space-y-2">
+              <div className="text-xs font-semibold flex items-center gap-1">
+                {selectedMask ? "追加提示词" : "提示词"}
+                {selectedMask ? null : <span className="text-red-500">*</span>}
+              </div>
+              <Textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                rows={4}
+                placeholder={
+                  selectedMask
+                    ? "选填 · 会追加在模板提示词之后"
+                    : "描述你想要的画面（必填）"
+                }
+                className="text-xs resize-none"
+              />
+              {selectedMask ? (
+                <p className="text-[10px] text-zinc-400">
+                  模板提示词由服务端拼接，你的这段追加在后面。
+                </p>
+              ) : (
+                <p className="text-[10px] text-zinc-400">
+                  不选模板时，这里写的内容就是完整提示词。
+                </p>
+              )}
+            </section>
+
+            {/* 参考图 */}
+            <section className="space-y-2">
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <Upload className="h-3.5 w-3.5" />
+                参考图
+                <span className="font-normal text-zinc-400">（可不选）</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {refImages.map((url) => (
+                  <div
+                    key={url}
+                    className="relative h-16 w-16 rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-800"
+                  >
+                    {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                    <img
+                      src={url}
+                      alt="参考图"
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="移除参考图"
+                      onClick={() =>
+                        setRefImages((prev) => prev.filter((u) => u !== url))
+                      }
+                      className="absolute top-0 right-0 h-5 w-5 bg-black/60 text-white flex items-center justify-center"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+                {refImages.length < MAX_REF_IMAGES ? (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="h-16 w-16 rounded-md border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 disabled:opacity-50"
+                  >
+                    {uploading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleUpload(e.target.files)}
+              />
+            </section>
+          </div>
+
+          {/* 底部固定条：主出口 */}
+          <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 p-3">
+            <Button
+              onClick={() => void handleGenerate()}
+              disabled={!canGenerate}
+              className="w-full bg-violet-600 hover:bg-violet-700 text-white"
+            >
+              {phase === "submitting" || phase === "polling" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {phase === "submitting"
+                ? "提交中…"
+                : phase === "polling"
+                  ? "生成中…"
+                  : "生成"}
+            </Button>
+          </div>
+        </aside>
+
+        {/* ---------------- 右栏：结果 ---------------- */}
+        <main className="flex-1 overflow-y-auto p-6">
+          {error ? (
+            <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
+              <div className="space-y-2">
+                <p>{error}</p>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={handleReset}
+                  className="h-7"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  清空重来
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {phase === "polling" ? (
+            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              正在生成，一般需要 30~90 秒…
+            </div>
+          ) : null}
+
+          {results.length > 0 ? (
+            <div className="space-y-4">
+              <div className="text-xs font-semibold">生成结果</div>
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                {results.map((url, idx) => (
+                  <div
+                    key={url}
+                    className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                  >
+                    {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                    <img
+                      src={url}
+                      alt={`生成结果 ${idx + 1}`}
+                      className="w-full aspect-square object-cover"
+                    />
+                    <div className="p-2">
+                      <a
+                        href={downloadProxyUrl(url, `mooncoda-${idx + 1}.png`)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                      >
+                        <Download className="h-3 w-3" />
+                        下载
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleReset}
+                className="h-8"
+              >
+                再生成一张
+              </Button>
+            </div>
+          ) : null}
+
+          {!error && phase !== "polling" && results.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center text-zinc-400 dark:text-zinc-600 gap-2">
+              <Sparkles className="h-8 w-8" />
+              <p className="text-xs">
+                选一个模板（可选），写下提示词，然后点「生成」
+              </p>
+            </div>
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}
