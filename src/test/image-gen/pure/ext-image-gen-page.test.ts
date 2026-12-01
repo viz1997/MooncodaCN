@@ -139,7 +139,8 @@ describe("免登录页组件", () => {
   it("提交体：maskId / prompt 按需带，不发 size / model", () => {
     const src = read(VIEW);
     expect(src).toContain("body.maskId = selectedMask");
-    expect(src).toContain("body.prompt = trimmed");
+    // 2026-12-01：prompt 先过宫格后缀（appendGridPrompt），再按需带上
+    expect(src).toContain("body.prompt = finalPrompt");
     // 尺寸和模型由服务端定（模板推荐 + 白名单兜底）
     expect(src).not.toContain("body.size");
     expect(src).not.toContain("body.model");
@@ -152,6 +153,7 @@ describe("免登录页组件", () => {
     expect(src).toContain("/api/image-gen/quota");
     expect(src).toContain("/api/image-gen/jobs/");
     expect(src).toContain("/api/image-gen/jobs?limit=");
+    expect(src).toContain("/api/image-gen/orders");
     expect(src).toContain("/api/public/upload");
   });
 

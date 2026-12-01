@@ -1,0 +1,249 @@
+/**
+ * 代理商免登录页：宫格 + 提交订单（2026-12-01）
+ *
+ * 工作室的两条要求：
+ *   1. 「只做宫格」—— 4 / 9 宫格模板要能生成拼接大图、分格下载
+ *   2. 「代理商链接其实已经相当于身份，因为带有 id，所以允许提交订单」
+ *
+ * 这一组守住四件事：
+ *
+ *   1. **一份措辞** —— 宫格后缀只在 `lib/grid-prompt.ts` 里，工作台与 /ext 共用
+ *   2. **宫格入口** —— /ext 读 template 的 outputMode / candidateCount，出图后挂
+ *      QuadrantGridPicker，能裁单格 / 全部下载
+ *   3. **下单入口** —— SpecModal + POST /api/image-gen/orders（走外部凭据，
+ *      不要求登录）
+ *   4. **订单归属** —— `prompt_order.external_key_id` + `created_by = null`，
+ *      不扣个人积分（外部代理商没有 credits）
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { gridLayoutOf } from "@/features/image-gen/lib/crop-grid";
+import {
+  appendGridPrompt,
+  isGridCompositeCandidateCount,
+} from "@/features/image-gen/lib/grid-prompt";
+
+const ROOT = process.cwd();
+
+function read(rel: string): string {
+  return readFileSync(join(ROOT, rel), "utf8");
+}
+
+function exists(rel: string): boolean {
+  return existsSync(join(ROOT, rel));
+}
+
+const VIEW = "src/features/image-gen/components/ext-image-gen-view.tsx";
+const WORKBENCH =
+  "src/features/image-gen/components/generate-workbench-view.tsx";
+const GRID_PROMPT = "src/features/image-gen/lib/grid-prompt.ts";
+const ORDER_ROUTE = "src/app/api/image-gen/orders/route.ts";
+const SCHEMA = "src/db/schema.ts";
+const MIGRATION = "scripts/apply-prompt-order-external-key-schema.ts";
+
+// ============================================
+// 1. 宫格 prompt —— 纯函数 + 一份措辞
+// ============================================
+
+describe("宫格 prompt 后缀", () => {
+  it("只有 4 / 9 才算宫格拼接", () => {
+    expect(isGridCompositeCandidateCount(4)).toBe(true);
+    expect(isGridCompositeCandidateCount(9)).toBe(true);
+    expect(isGridCompositeCandidateCount(1)).toBe(false);
+    expect(isGridCompositeCandidateCount(2)).toBe(false);
+  });
+
+  it("4 宫格 / 9 宫格各自追加对应布局指令", () => {
+    const four = appendGridPrompt("一只猫", 4);
+    expect(four).toContain("一只猫");
+    expect(four).toContain("2×2 四宫格布局");
+
+    const nine = appendGridPrompt("一只猫", 9);
+    expect(nine).toContain("3×3 九宫格布局");
+  });
+
+  it("非 4/9 原样返回（不改一个字）", () => {
+    expect(appendGridPrompt("一只猫", 1)).toBe("一只猫");
+    expect(appendGridPrompt("一只猫", 2)).toBe("一只猫");
+  });
+
+  it("空 prompt + 4/9 ⇒ 只剩后缀（服务端拼在模板 prompt 后面）", () => {
+    const out = appendGridPrompt("", 4);
+    expect(out.startsWith("，")).toBe(true);
+    expect(out).toContain("四宫格");
+  });
+
+  it("措辞只有一份 —— 工作台 import 它，不再自己写死", () => {
+    expect(read(WORKBENCH)).toContain("appendGridPrompt");
+    expect(read(WORKBENCH)).not.toContain("2×2 四宫格布局");
+    expect(read(GRID_PROMPT)).toContain("2×2 四宫格布局");
+    expect(read(GRID_PROMPT)).toContain("3×3 九宫格布局");
+  });
+});
+
+describe("宫格分格（crop-grid）", () => {
+  it("2 / 4 / 9 的行列布局", () => {
+    expect(gridLayoutOf(2)).toEqual({ cols: 2, rows: 1 });
+    expect(gridLayoutOf(4)).toEqual({ cols: 2, rows: 2 });
+    expect(gridLayoutOf(9)).toEqual({ cols: 3, rows: 3 });
+    expect(gridLayoutOf(1)).toBeNull();
+    expect(gridLayoutOf(3)).toBeNull();
+  });
+});
+
+// ============================================
+// 2. /ext 页 —— 宫格入口
+// ============================================
+
+describe("/ext 的宫格入口", () => {
+  it("模板读 outputMode / candidateCount", () => {
+    const src = read(VIEW);
+    expect(src).toContain("outputMode?:");
+    expect(src).toContain("candidateCount?:");
+    expect(src).toContain("gridCountOf");
+  });
+
+  it("提交前追加宫格后缀（用户没写追加提示词也发）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("appendGridPrompt(trimmed");
+    expect(src).toContain("body.prompt = finalPrompt");
+  });
+
+  it("出图后挂 QuadrantGridPicker（点一格）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("QuadrantGridPicker");
+    expect(src).toContain("selectedCell={selectedCell}");
+  });
+
+  it("能裁单格 / 全部下载（走同源代理，不污染 canvas）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("cropGridCell");
+    expect(src).toContain("下载所选分镜");
+    expect(src).toContain("下载全部分镜");
+  });
+});
+
+// ============================================
+// 3. /ext 页 —— 下单入口
+// ============================================
+
+describe("/ext 的下单入口", () => {
+  it("结果卡上有「选择此效果下单」+ SpecModal", () => {
+    const src = read(VIEW);
+    expect(src).toContain("选择此效果下单");
+    expect(src).toContain("SpecModal");
+    expect(src).toContain("handleConfirmOrder");
+  });
+
+  it("宫格先选分镜再下单（跟 demo 流同一口径）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("请先在宫格图上选一个分镜");
+    expect(src).toContain(
+      "selectedCell: gridCandidateCount ? selectedCell : 0"
+    );
+  });
+
+  it("提交到 /api/image-gen/orders，带代理商凭据头", () => {
+    const src = read(VIEW);
+    expect(src).toContain('fetch("/api/image-gen/orders"');
+    expect(src).toContain('...authHeaders, "content-type": "application/json"');
+  });
+
+  it("提交成功后显示订单号", () => {
+    const src = read(VIEW);
+    expect(src).toContain("订单已提交");
+    expect(src).toContain("orderNo");
+  });
+});
+
+// ============================================
+// 4. 订单接口 —— 只认外部凭据，归属写 external_key_id
+// ============================================
+
+describe("POST /api/image-gen/orders", () => {
+  it("路由存在，显式声明 runtime / maxDuration", () => {
+    expect(exists(ORDER_ROUTE)).toBe(true);
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain('export const runtime = "nodejs"');
+    expect(src).toContain("export const maxDuration");
+  });
+
+  it("链接即身份 —— 只认外部凭据，不要 session", () => {
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain("requireExternalApiKey");
+    expect(src).toContain("resolveExternalCredentialKeyId");
+    expect(src).toContain("AUTH_REQUIRED");
+  });
+
+  it("归属写 external_key_id，createdBy 置 null", () => {
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain("externalKeyId: keyId");
+    expect(src).toContain("createdBy: null");
+  });
+
+  it("外部代理商没有 credits —— 不扣分（线下结算）", () => {
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain("creditsCharged: 0");
+    expect(src).not.toContain("consumeCredits");
+  });
+
+  it("订单形状跟 demo 流一致（composite + 分镜索引）", () => {
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain(
+      "candidates: JSON.stringify([[input.demoPreviewUrl]])"
+    );
+    expect(src).toContain("selections: JSON.stringify([finalSelectedCell])");
+    expect(src).toContain('status: "SELECTED"');
+  });
+
+  it("宫格 selectedCell 校验（缺失 / 越界都拒）", () => {
+    const src = read(ORDER_ROUTE);
+    expect(src).toContain("请先在效果图上选一个分镜");
+    expect(src).toContain("超出范围");
+  });
+
+  it("模板白名单仍然生效", () => {
+    expect(read(ORDER_ROUTE)).toContain(
+      "verify.allowedMasks.includes(input.maskId)"
+    );
+  });
+});
+
+// ============================================
+// 5. schema / 迁移
+// ============================================
+
+describe("订单归属列", () => {
+  it("prompt_order 有 external_key_id（可空）", () => {
+    const src = read(SCHEMA);
+    expect(src).toContain('externalKeyId: text("external_key_id")');
+    expect(src).not.toContain(
+      'externalKeyId: text("external_key_id").notNull()'
+    );
+  });
+
+  it("迁移脚本幂等 + dry-run + 不回填", () => {
+    expect(exists(MIGRATION)).toBe(true);
+    const src = read(MIGRATION);
+    expect(src).toContain("ADD COLUMN IF NOT EXISTS");
+    expect(src).toContain("CREATE INDEX IF NOT EXISTS");
+    expect(src).toContain("--dry-run");
+    expect(src).not.toMatch(/UPDATE\s+"?prompt_order"?/i);
+  });
+
+  it("package.json 登记了迁移命令", () => {
+    expect(read("package.json")).toContain(
+      "migrate:apply-prompt-order-external-key"
+    );
+  });
+
+  it("schema-drift 知道这一列该跑哪条命令", () => {
+    expect(read("src/features/shared/lib/schema-drift.ts")).toContain(
+      '"prompt_order.external_key_id"'
+    );
+  });
+});

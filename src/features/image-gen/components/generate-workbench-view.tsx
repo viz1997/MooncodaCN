@@ -79,6 +79,7 @@ import { AssetPickerModal } from "@/features/canvas/components/canvas/asset-pick
 import { PromptSelectDialog } from "@/features/canvas/components/prompts/prompt-select-dialog";
 import { stitchToGrid } from "@/features/canvas/lib/stitch-images";
 import { useMyPromptStore } from "@/features/canvas/stores/use-my-prompt-store";
+import { appendGridPrompt } from "@/features/image-gen/lib/grid-prompt";
 import type { ProductEffect } from "@/features/image-gen/lib/product-effect-types";
 
 /**
@@ -1826,16 +1827,8 @@ export function GenerateWorkbenchView({
       : "text_to_image";
 
     // 宫格拼接：给 prompt 加 2x2/3x3 后缀，让模型直接出拼接大图。
-    // 与 gpt-image submitGeneration buildGridLayout 一致；这里只追加中文化版本，
-    // 因为 gpt-image 那个是英文 promptTemplate 数据源，不复用。
-    let finalPrompt = effectivePrompt;
-    if (isGridComposite) {
-      const gridSuffix =
-        tplCandidateCount === 4
-          ? "，以 2×2 四宫格布局，单张图内含 4 个候选方案（每格独立构图、风格一致、互不重叠）"
-          : "，以 3×3 九宫格布局，单张图内含 9 个候选方案（每格独立构图、风格一致、互不重叠）";
-      finalPrompt = `${effectivePrompt}${gridSuffix}`;
-    }
+    // 措辞跟 /ext 共用一份（lib/grid-prompt.ts），避免两个入口漂移。
+    const finalPrompt = appendGridPrompt(effectivePrompt, tplCandidateCount);
 
     setGenerating(true);
 

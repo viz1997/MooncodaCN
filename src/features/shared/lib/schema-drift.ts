@@ -193,6 +193,8 @@ export const COLUMN_MIGRATION_COMMANDS: Record<string, string> = {
   "product_variant.sellbase_variant_id": "pnpm migrate:apply-sellbase-payment",
   "prompt_order.accessory_code": "pnpm tsx scripts/apply-agent-schema.ts",
   "prompt_order.agent_id": "pnpm tsx scripts/apply-agent-schema.ts",
+  "prompt_order.external_key_id":
+    "pnpm migrate:apply-prompt-order-external-key",
   "prompt_order.credits_breakdown":
     "pnpm tsx scripts/apply-all-missing-migrations.ts",
   "prompt_order.credits_charged":
@@ -283,6 +285,7 @@ export const MIGRATION_COMMAND_ORDER: string[] = [
   "pnpm migrate:apply-showcase",
   "pnpm migrate:apply-refund",
   "pnpm migrate:apply-image-job-external-key",
+  "pnpm migrate:apply-prompt-order-external-key",
   "pnpm tsx scripts/apply-photo-source-enum.ts",
   "pnpm tsx scripts/apply-prompt-order-platform-order-no.ts",
   "pnpm tsx scripts/apply-prompt-template-output-mode.ts",

@@ -43,7 +43,7 @@ export async function stitchToGrid(urls: string[]): Promise<string> {
   ctx.fillStyle = "#f5f5f5";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const loaded = await Promise.all(urls.map(loadImage));
+  const loaded = await Promise.all(urls.map(loadImageElement));
   loaded.forEach((img, i) => {
     const col = i % cols;
     const row = Math.floor(i / cols);
@@ -105,7 +105,7 @@ function drawCover(
  * onerror，原因如上。改为同源代理。代理已用 immutable 1 年缓存，二次拼接
  * 几乎免费。
  */
-function loadImage(url: string): Promise<HTMLImageElement> {
+export function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     let objectUrl: string | null = null;

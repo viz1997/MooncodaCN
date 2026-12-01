@@ -30,6 +30,7 @@ import {
   History,
   Image as ImageIcon,
   Loader2,
+  ShoppingBag,
   Sparkles,
   Trash2,
   Upload,
@@ -38,9 +39,19 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { QuadrantGridPicker } from "@/components/quadrant-grid-picker";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { PromptVariable } from "@/db/image-gen-types";
+import {
+  SpecModal,
+  type SpecSelection,
+} from "@/features/image-gen/components/spec-modal";
+import {
+  cropGridCell,
+  downloadDataUrl,
+} from "@/features/image-gen/lib/crop-grid";
+import { appendGridPrompt } from "@/features/image-gen/lib/grid-prompt";
 import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +68,12 @@ interface ExtTemplate {
   name: string;
   cover: string | null;
   productLineIds: string[];
+  /** 2026-12-01：宫格拼接模板（4 / 9）与下单规格 */
+  outputMode?: "grid" | "separate";
+  candidateCount?: number;
+  productTypeCode?: string | null;
+  allowedSizes?: string[] | null;
+  allowedAccessories?: string[] | null;
 }
 
 /** 产品线（模板分组） */
@@ -89,6 +106,13 @@ interface ExtHistoryJob {
   maskId: string | null;
   model: string;
   createdAt: string;
+}
+
+/** 这个模板是不是「一张大图含 4/9 格」的宫格模板 */
+function gridCountOf(template: ExtTemplate | null): 4 | 9 | null {
+  if (!template || template.outputMode !== "grid") return null;
+  const n = template.candidateCount ?? 1;
+  return n === 4 || n === 9 ? n : null;
 }
 
 /** 历史时间戳 —— 只在客户端渲染（history 是 effect 里拉的，SSR 不渲染） */
@@ -168,6 +192,18 @@ export function ExtImageGenView({
   const [uploading, setUploading] = useState(false);
   const [history, setHistory] = useState<ExtHistoryJob[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  // 宫格 / 下单（2026-12-01）—— 模板与结果在**提交那一刻**快照下来，
+  // 用户之后改模板不影响这一单 / 这次分格。
+  const [lastTemplate, setLastTemplate] = useState<ExtTemplate | null>(null);
+  const [gridCandidateCount, setGridCandidateCount] = useState<4 | 9 | null>(
+    null
+  );
+  const [selectedCell, setSelectedCell] = useState<number | null>(null);
+  const [specOpen, setSpecOpen] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderNo, setOrderNo] = useState<string | null>(null);
+  const [splitting, setSplitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -356,14 +392,27 @@ export function ExtImageGenView({
     if (!canGenerate) return;
     setError(null);
     setResults([]);
+    setOrderNo(null);
     setPhase("submitting");
+
+    // 模板快照 —— 用户提交后再改模板，不影响这一单的宫格 / 下单规格
+    const chosen = selectedMask
+      ? (templates.find((t) => t.id === selectedMask) ?? null)
+      : null;
+    const gridCount = gridCountOf(chosen);
+    setLastTemplate(chosen);
+    setGridCandidateCount(gridCount);
+    setSelectedCell(gridCount ? 0 : null);
 
     // 只发服务端需要的字段 —— 不发 size（服务端默认 1024x1024）、
     // 不发 model（服务端按模板推荐 + 白名单兜底）。
     const body: Record<string, unknown> = {};
     if (selectedMask) body.maskId = selectedMask;
     const trimmed = prompt.trim();
-    if (trimmed) body.prompt = trimmed;
+    // 宫格模板：prompt 末尾追加布局指令（与工作台同一份措辞）。
+    // 用户没写追加提示词时也发（只有后缀），服务端拼在模板 prompt 后面。
+    const finalPrompt = appendGridPrompt(trimmed, gridCount ?? 1);
+    if (finalPrompt) body.prompt = finalPrompt;
     if (selectedMask && requiredVars.length > 0) {
       const next: Record<string, string> = {};
       for (const v of requiredVars) {
@@ -486,7 +535,101 @@ export function ExtImageGenView({
     setError(null);
     setResults([]);
     setJobId(null);
+    setLastTemplate(null);
+    setGridCandidateCount(null);
+    setSelectedCell(null);
+    setSpecOpen(false);
+    setOrderNo(null);
   };
+
+  // ---------------------------------------------------------------------
+  // 宫格分割 —— 把拼接大图裁成单个分镜下载
+  // ---------------------------------------------------------------------
+  const handleDownloadCell = async () => {
+    if (!gridCandidateCount || selectedCell === null || results[0] == null) {
+      toast.error("请先选一个分镜");
+      return;
+    }
+    setSplitting(true);
+    try {
+      const dataUrl = await cropGridCell(
+        results[0],
+        gridCandidateCount,
+        selectedCell
+      );
+      downloadDataUrl(dataUrl, `mooncoda-${selectedCell + 1}.png`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "分格下载失败");
+    } finally {
+      setSplitting(false);
+    }
+  };
+
+  const handleDownloadAllCells = async () => {
+    if (!gridCandidateCount || results[0] == null) return;
+    setSplitting(true);
+    try {
+      for (let i = 0; i < gridCandidateCount; i += 1) {
+        const dataUrl = await cropGridCell(results[0], gridCandidateCount, i);
+        downloadDataUrl(dataUrl, `mooncoda-${i + 1}.png`);
+        // 给浏览器一点间隔，否则连续下载容易被拦
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "分格下载失败");
+    } finally {
+      setSplitting(false);
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // 提交订单 —— 链接本身就是身份（eak_…），不需要登录
+  // ---------------------------------------------------------------------
+  const handleOpenSpec = () => {
+    if (!lastTemplate || results.length === 0 || orderNo) return;
+    if (gridCandidateCount && selectedCell === null) {
+      toast.error("请先在宫格图上选一个分镜");
+      return;
+    }
+    setSpecOpen(true);
+  };
+
+  const handleConfirmOrder = async (spec: SpecSelection) => {
+    if (!lastTemplate || results[0] == null) return;
+    setSubmittingOrder(true);
+    try {
+      const res = await fetch("/api/image-gen/orders", {
+        method: "POST",
+        headers: { ...authHeaders, "content-type": "application/json" },
+        body: JSON.stringify({
+          maskId: lastTemplate.id,
+          demoPreviewUrl: results[0],
+          referenceImageUrls: refImages,
+          selectedCell: gridCandidateCount ? selectedCell : 0,
+          ...spec,
+        }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        orderNo?: string;
+      };
+      if (!res.ok || !json.success || !json.orderNo) {
+        toast.error(json.error ?? "提交订单失败，请稍后重试");
+        return;
+      }
+      setOrderNo(json.orderNo);
+      setSpecOpen(false);
+      toast.success(`订单已提交：${json.orderNo}`);
+    } catch {
+      toast.error("提交订单失败，请稍后重试");
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
+
+  /** 宫格结果只有一张拼接大图；普通结果是 N 张 */
+  const compositeUrl = results[0] ?? null;
 
   return (
     <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 overflow-hidden">
@@ -795,33 +938,108 @@ export function ExtImageGenView({
 
           {results.length > 0 ? (
             <div className="space-y-4">
-              <div className="text-xs font-semibold">生成结果</div>
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                {results.map((url, idx) => (
-                  <div
-                    key={url}
-                    className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
-                  >
-                    {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                    <img
-                      src={url}
-                      alt={`生成结果 ${idx + 1}`}
-                      className="w-full aspect-square object-cover"
-                    />
-                    <div className="p-2">
-                      <a
-                        href={downloadProxyUrl(url, `mooncoda-${idx + 1}.png`)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
-                      >
-                        <Download className="h-3 w-3" />
-                        下载
-                      </a>
-                    </div>
-                  </div>
-                ))}
+              <div className="text-xs font-semibold">
+                生成结果
+                {gridCandidateCount ? (
+                  <span className="ml-2 font-normal text-zinc-400">
+                    宫格 · 点一格可单独下载 / 下单
+                  </span>
+                ) : null}
               </div>
+
+              {gridCandidateCount && compositeUrl ? (
+                <div className="space-y-3">
+                  <div className="relative aspect-square w-full max-w-xl mx-auto">
+                    <QuadrantGridPicker
+                      compositeUrl={compositeUrl}
+                      candidateCount={gridCandidateCount}
+                      selectedCell={selectedCell}
+                      onSelect={setSelectedCell}
+                      className="h-full w-full"
+                      ariaLabel="生成结果宫格，点击选择一个分镜"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleDownloadCell()}
+                      disabled={splitting || selectedCell === null}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      下载所选分镜
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleDownloadAllCells()}
+                      disabled={splitting}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {splitting ? "分割中…" : "下载全部分镜"}
+                    </Button>
+                    <a
+                      href={downloadProxyUrl(compositeUrl, "mooncoda-grid.png")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                    >
+                      <Download className="h-3 w-3" />
+                      下载整张
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                  {results.map((url, idx) => (
+                    <div
+                      key={url}
+                      className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                    >
+                      {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                      <img
+                        src={url}
+                        alt={`生成结果 ${idx + 1}`}
+                        className="w-full aspect-square object-cover"
+                      />
+                      <div className="p-2">
+                        <a
+                          href={downloadProxyUrl(
+                            url,
+                            `mooncoda-${idx + 1}.png`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                        >
+                          <Download className="h-3 w-3" />
+                          下载
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 下单 —— 链接本身就是身份（eak_…），免登录 */}
+              {orderNo ? (
+                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs text-emerald-700 dark:text-emerald-300">
+                  <p className="font-medium">订单已提交 · {orderNo}</p>
+                  <p className="mt-1 text-emerald-600/80 dark:text-emerald-400/80">
+                    工作室会尽快与你确认制作与交付。
+                  </p>
+                </div>
+              ) : lastTemplate ? (
+                <Button
+                  size="sm"
+                  onClick={handleOpenSpec}
+                  className="bg-violet-600 hover:bg-violet-700 text-white"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  选择此效果下单
+                </Button>
+              ) : null}
+
               <Button
                 size="sm"
                 variant="outline"
@@ -905,6 +1123,26 @@ export function ExtImageGenView({
           ) : null}
         </main>
       </div>
+
+      {/* 规格选择 → 提交订单（链接即身份，免登录） */}
+      <SpecModal
+        open={specOpen}
+        template={
+          lastTemplate
+            ? {
+                maskId: lastTemplate.id,
+                name: lastTemplate.name,
+                previewUrl: lastTemplate.cover ?? "",
+                productTypeCode: lastTemplate.productTypeCode ?? null,
+                allowedSizes: lastTemplate.allowedSizes ?? null,
+                allowedAccessories: lastTemplate.allowedAccessories ?? null,
+              }
+            : null
+        }
+        submitting={submittingOrder}
+        onClose={() => setSpecOpen(false)}
+        onConfirm={(spec) => void handleConfirmOrder(spec)}
+      />
     </div>
   );
 }

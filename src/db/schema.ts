@@ -1287,6 +1287,15 @@ export const promptOrder = pgTable(
       onDelete: "set null",
     }),
     /**
+     * 2026-12-01：代理商免登录页（`/ext/<代理商id>`）提交的订单归属。
+     *
+     * 值 = `external_api_key.id`（`eak_…`）。这种订单没有浏览器 session ⇒
+     * `created_by` 为 null，归属靠这一列（跟 `image_job.external_key_id` 同一口径）。
+     * **可空**：普通登录用户 / 老订单没有这一列。
+     * **不加外键**：外部凭据可以软删，但订单要留痕。
+     */
+    externalKeyId: text("external_key_id"),
+    /**
      * 本轮生图的 Lingting 任务态（JSON，见 features/gpt-image/lib/generation-task.ts）。
      * null = 无进行中任务。服务端只做 submit 拿 task_id 存这里，
      * 轮询由前端调 /api/orders/[token]/poll 驱动（Serverless 无长时后台）。
@@ -1314,6 +1323,11 @@ export const promptOrder = pgTable(
     // 2026-09-03：代理商订单查询加速（agent 维度过滤）。
     // WHERE agent_id = ? ORDER BY created_at DESC 走 (agentId) 索引。
     index("prompt_order_agent_id_idx").on(t.agentId),
+    // 2026-12-01：外部生图订单查询加速（external_key_id 维度）。
+    index("prompt_order_external_key_idx").on(
+      t.externalKeyId,
+      desc(t.createdAt)
+    ),
     // 2026-09-10：/image-gen/orders 无限滚动 keyset cursor 索引。
     // 排序规则 (created_at DESC, id DESC) 走索引直接定位，无需 filesort。
     // - 全部：WHERE created_by = ? AND (created_at < ? OR (created_at = ? AND id < ?))
