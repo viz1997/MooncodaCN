@@ -25,6 +25,7 @@ import {
   Globe,
   Key,
   Link2,
+  Pencil,
   Plus,
   Trash2,
   TrendingUp,
@@ -102,6 +103,13 @@ interface CreateFormValues {
   allowedMasksText: string;
 }
 
+/** 就地编辑表单 —— 跟创建表单同一组字段（状态开关仍在行尾） */
+interface EditFormValues {
+  name: string;
+  monthlyQuota: number;
+  allowedMasksText: string;
+}
+
 /**
  * 把 "MASK_001, MASK_002 / MASK_003" 之类用户输入归一化：
  * 去空白 + 去空 + 去重，保留输入顺序
@@ -133,6 +141,10 @@ export function ExternalApiKeysAdminView() {
   // create modal
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm] = Form.useForm<CreateFormValues>();
+
+  // 就地编辑（工作室口味：配置在页面上直接处理，不开第二个弹窗）
+  const [editingKey, setEditingKey] = useState<ApiKeyViewModel | null>(null);
+  const [editForm] = Form.useForm<EditFormValues>();
   const [freshlyCreated, setFreshlyCreated] = useState<{
     rawKey: string;
     name: string;
@@ -160,14 +172,15 @@ export function ExternalApiKeysAdminView() {
     createExternalApiKeyAdminAction
   );
 
-  const { execute: executeUpdate } = useAction(
-    updateExternalApiKeyAdminAction,
-    {
-      onError: ({ error }) => {
-        message.error(`更新失败：${error.serverError ?? "未知错误"}`);
-      },
-    }
-  );
+  const {
+    execute: executeUpdate,
+    executeAsync: executeUpdateAsync,
+    isPending: isUpdating,
+  } = useAction(updateExternalApiKeyAdminAction, {
+    onError: ({ error }) => {
+      message.error(`更新失败：${error.serverError ?? "未知错误"}`);
+    },
+  });
 
   const { execute: executeDelete } = useAction(
     deleteExternalApiKeyAdminAction,
@@ -184,6 +197,17 @@ export function ExternalApiKeysAdminView() {
     executeList(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 进入编辑时把当前行的值灌进表单 —— 等 Form 挂载之后再写，
+  // 避免 antd 的「实例未连接」告警。
+  useEffect(() => {
+    if (!editingKey) return;
+    editForm.setFieldsValue({
+      name: editingKey.name,
+      monthlyQuota: editingKey.monthlyQuota,
+      allowedMasksText: editingKey.allowedMasks.join(", "),
+    });
+  }, [editingKey, editForm]);
 
   const reload = () => {
     setLoading(true);
@@ -228,6 +252,39 @@ export function ExternalApiKeysAdminView() {
       prev.map((x) => (x.id === k.id ? { ...x, status: nextStatus } : x))
     );
     executeUpdate({ id: k.id, status: nextStatus });
+  };
+
+  /** 进入就地编辑 —— 名称 / 月配额 / 模板白名单都能改 */
+  const handleStartEdit = (k: ApiKeyViewModel) => {
+    setEditingKey(k);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingKey(null);
+    editForm.resetFields();
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingKey) return;
+    let values: EditFormValues;
+    try {
+      values = await editForm.validateFields();
+    } catch {
+      return;
+    }
+    const result = await executeUpdateAsync({
+      id: editingKey.id,
+      name: values.name,
+      monthlyQuota: values.monthlyQuota,
+      allowedMasks: parseMasksText(values.allowedMasksText),
+    });
+    const payload = result?.data as { success?: boolean } | undefined | null;
+    if (payload?.success) {
+      message.success("已保存");
+      setEditingKey(null);
+      editForm.resetFields();
+      reload();
+    }
   };
 
   const handleDelete = (k: ApiKeyViewModel) => {
@@ -614,6 +671,15 @@ export function ExternalApiKeysAdminView() {
                           size="small"
                           type="text"
                           className="!h-7 !text-xs"
+                          icon={<Pencil className="h-3.5 w-3.5" />}
+                          onClick={() => handleStartEdit(k)}
+                        >
+                          编辑
+                        </Button>
+                        <Button
+                          size="small"
+                          type="text"
+                          className="!h-7 !text-xs"
                           onClick={() => handleToggleStatus(k)}
                         >
                           {k.status === "active" ? "禁用" : "启用"}
@@ -628,6 +694,78 @@ export function ExternalApiKeysAdminView() {
                         />
                       </div>
                     </div>
+
+                    {/* 就地编辑（不弹窗 —— 改完直接在页面上看到结果） */}
+                    {editingKey?.id === k.id ? (
+                      <Form
+                        form={editForm}
+                        layout="vertical"
+                        className="mt-3 border-t pt-3"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <Form.Item
+                            name="name"
+                            label="客户名称"
+                            rules={[
+                              { required: true, message: "请输入客户名称" },
+                              { max: 80, message: "最多 80 字符" },
+                              {
+                                validator: (
+                                  _rule,
+                                  value: string | undefined
+                                ) => {
+                                  if (
+                                    value &&
+                                    isSuspiciousCustomerName(value)
+                                  ) {
+                                    return Promise.reject(
+                                      new Error(
+                                        "客户名中检测到 API Key 片段（mk_pub_ 前缀或 32+ 字符 hex），看起来是误粘了 Key / 哈希，请重新输入"
+                                      )
+                                    );
+                                  }
+                                  return Promise.resolve();
+                                },
+                              },
+                            ]}
+                          >
+                            <Input placeholder="例：某某小程序 / 某某合作伙伴" />
+                          </Form.Item>
+                          <Form.Item
+                            name="monthlyQuota"
+                            label="月配额（≤0 表示无限制）"
+                            rules={[
+                              { required: true, message: "请输入月配额" },
+                            ]}
+                          >
+                            <InputNumber
+                              min={-1}
+                              max={1_000_000}
+                              step={50}
+                              className="!w-full"
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            name="allowedMasksText"
+                            label="允许的 maskId（留空 = 不限）"
+                            extra="逗号分隔，例：MASK_001, MASK_002"
+                          >
+                            <Input placeholder="MASK_001, MASK_002（留空 = 不限）" />
+                          </Form.Item>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="primary"
+                            loading={isUpdating}
+                            onClick={() => void handleSaveEdit()}
+                            className="bg-gradient-to-r from-violet-500 to-purple-600 border-0"
+                          >
+                            保存
+                          </Button>
+                          <Button onClick={handleCancelEdit}>取消</Button>
+                        </div>
+                      </Form>
+                    ) : null}
                   </div>
                 );
               })}
