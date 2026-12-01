@@ -145,12 +145,13 @@ describe("免登录页组件", () => {
     expect(src).not.toContain("body.model");
   });
 
-  it("复用现成的四个接口（不新建路由）", () => {
+  it("复用现成接口 + 历史接口（2026-12-01 新增）", () => {
     const src = read(VIEW);
     expect(src).toContain("/api/image-gen/templates");
     expect(src).toContain("/api/image-gen/submit");
     expect(src).toContain("/api/image-gen/quota");
     expect(src).toContain("/api/image-gen/jobs/");
+    expect(src).toContain("/api/image-gen/jobs?limit=");
     expect(src).toContain("/api/public/upload");
   });
 

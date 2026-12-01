@@ -213,8 +213,16 @@ export async function createImageJob(options: {
   userId: string | null;
   input: InternalGenerateInput;
   creditsConsumed: number;
+  // 2026-12-01：外部生图（免登录页 `/ext/<代理商id>` + API Key）的任务归属。
+  //
+  // 值 = `external_api_key.id`（`eak_…`）—— 两种外部凭据（明文 key / 代理商 id）
+  // 共用同一个 keyId ⇒ 同一个代理商的历史在同一个地方。
+  //
+  // **可空**：普通登录用户建的任务没有这一列（NULL）。
+  // **不给默认值**：不传就是 null，跟 schema 的可空列对齐。
+  externalKeyId?: string | null;
 }): Promise<GenerateImageJobResult> {
-  const { userId, input, creditsConsumed } = options;
+  const { userId, input, creditsConsumed, externalKeyId } = options;
   const jobId = crypto.randomUUID();
   const now = new Date();
 
@@ -235,6 +243,7 @@ export async function createImageJob(options: {
     userId,
     photoId,
     maskId: input.maskId ?? null,
+    externalKeyId: externalKeyId ?? null,
     model: input.model,
     mode: input.mode,
     prompt: input.prompt,

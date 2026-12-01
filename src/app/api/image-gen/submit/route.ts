@@ -30,7 +30,10 @@ import {
   createRateLimitResponse,
   getRateLimitHeaders,
 } from "@/lib/rate-limit";
-import { requireExternalApiKey } from "@/lib/require-external-api-key";
+import {
+  requireExternalApiKey,
+  resolveExternalCredentialKeyId,
+} from "@/lib/require-external-api-key";
 
 export const runtime = "nodejs";
 // 2026-10-13:异步改造后 HTTP 路径不再等 apimart,createImageJob + Inngest
@@ -429,6 +432,21 @@ export async function POST(req: NextRequest) {
       userId, // string | null
       input: internalReq as Parameters<typeof createImageJob>[0]["input"],
       creditsConsumed: 0,
+      // 2026-12-01:代理商归属 —— 免登录页 `/ext/<代理商id>` 的历史记录靠这一列
+      // 找回来(job 的 userId 是 null,photo 表那张 NOT NULL FK 装不下匿名任务)。
+      //
+      // 两种外部凭据(`mk_pub_…` 明文 key / `eak_…` 代理商 id)共用同一个 keyId
+      // ⇒ 同一个代理商用链接和用 API Key 生成的,历史在**同一个地方**。
+      //
+      // 登录用户(非外部凭据)⇒ externalKeyVerify 为 null ⇒ 这一列留 NULL。
+      //
+      // dev 模式(EXTERNAL_API_KEY_REQUIRED=0)下 verify 会是 null,但归属不能
+      // 丢 —— 否则本地用免登录页生成的任务永远进不了历史。显式凭据再解析一次。
+      externalKeyId: externalKeyVerify?.ok
+        ? externalKeyVerify.keyId
+        : credentialKind
+          ? await resolveExternalCredentialKeyId(req)
+          : null,
     });
     if (!createResult.success) {
       throw new Error(createResult.error ?? "创建生图任务失败");

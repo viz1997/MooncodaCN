@@ -235,3 +235,29 @@ export async function requireExternalApiKey(
   }
   return { verify, credentialKind: null, sessionUserId: null };
 }
+
+/**
+ * 只解析「显式外部凭据对应的 keyId」—— 给**归属 / 历史查询**用。
+ *
+ * 跟 `requireExternalApiKey` 的区别:
+ *
+ *   1. **不管 `EXTERNAL_API_KEY_REQUIRED`** —— 那个开关管的是「放不放行」,
+ *      而 `external_key_id` 记的是「这一单是谁提交的」这个**事实**。
+ *      dev 模式(`EXTERNAL_API_KEY_REQUIRED=0`)下 submit 的准入被放开,
+ *      但归属不能因此丢掉 —— 否则本地用免登录页生成的任务永远进不了历史。
+ *   2. **只认 `mk_pub_…` / `eak_…`** —— 没有 / 前缀不认得 ⇒ `null`。
+ *   3. **校验不过 ⇒ `null`** —— 调用方自己决定怎么拒(历史接口回 401)。
+ *
+ * 生产路径上 `requireExternalApiKey` 已经严格校验过,调用方应当**先用它**的
+ * 结果(`verify.keyId`),只在 `verify` 为 null 时把本函数当兜底 ——
+ * 这样正常请求不会多查一次库。
+ */
+export async function resolveExternalCredentialKeyId(
+  req: NextRequest
+): Promise<string | null> {
+  const rawKey = extractApiKeyFromHeaders(req);
+  const kind = classifyExternalCredential(rawKey);
+  if (!kind || !rawKey) return null;
+  const verify = await verifyExternalCredential(rawKey, kind);
+  return verify.ok ? verify.keyId : null;
+}

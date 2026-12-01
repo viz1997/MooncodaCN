@@ -6,12 +6,13 @@
  * 2026-12-01 新增。对应路由 `/[locale]/ext/[keyId]` —— 链接里的 id 就是
  * 代理商 id（`external_api_key.id`，`eak_…`），所以**不需要登录**。
  *
- * 这一页**不新建任何后端接口** —— 复用既有的四个公开路由，鉴权头统一带
- * `x-api-key: <代理商 id>`：
+ * 鉴权头统一带 `x-api-key: <代理商 id>`，复用既有的公开路由 + 一条历史接口：
  *   - GET  /api/image-gen/templates        —— 模板网格（服务端已按白名单过滤）
  *   - GET  /api/image-gen/quota             —— 本月剩余次数
  *   - POST /api/image-gen/submit            —— 提交生图
  *   - POST /api/image-gen/jobs/[jobId]/poll —— 轮询出图
+ *   - GET  /api/image-gen/jobs              —— 历史记录（2026-12-01 新增，
+ *     按代理商归属查 `image_job.external_key_id`；只返回 completed 的结果）
  *
  * 两种提示词模式（工作室要的）：
  *   1) **不选模板** ⇒ 输入框是「提示词」，**必填**（空了就置灰「生成」）
@@ -26,6 +27,7 @@
 import {
   AlertCircle,
   Download,
+  History,
   Image as ImageIcon,
   Loader2,
   Sparkles,
@@ -73,6 +75,34 @@ interface ExtQuota {
 
 /** 页面阶段 */
 type Phase = "idle" | "submitting" | "polling" | "completed" | "failed";
+
+/**
+ * 历史记录条目（`GET /api/image-gen/jobs`）
+ *
+ * 归属靠 `image_job.external_key_id` —— 同一个代理商的所有任务（链接 / API Key
+ * 两条路）都在这里。服务端只返回 completed 的任务。
+ */
+interface ExtHistoryJob {
+  id: string;
+  status: string;
+  resultUrls: string[];
+  maskId: string | null;
+  model: string;
+  createdAt: string;
+}
+
+/** 历史时间戳 —— 只在客户端渲染（history 是 effect 里拉的，SSR 不渲染） */
+function formatHistoryTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 
 export interface ExtImageGenViewProps {
   /** 代理商 id（`eak_…`）—— 同时是这一页的鉴权凭据 */
@@ -136,6 +166,8 @@ export function ExtImageGenView({
   const [jobId, setJobId] = useState<string | null>(null);
   const [quota, setQuota] = useState<ExtQuota | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [history, setHistory] = useState<ExtHistoryJob[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -207,6 +239,32 @@ export function ExtImageGenView({
   }, [refreshQuota]);
 
   // ---------------------------------------------------------------------
+  // 拉历史记录（按代理商归属 —— 链接本身就是凭据）
+  // ---------------------------------------------------------------------
+  const refreshHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await fetch("/api/image-gen/jobs?limit=24", {
+        headers: authHeaders,
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: { jobs?: ExtHistoryJob[] };
+      };
+      if (!res.ok || !json.success) return;
+      setHistory(Array.isArray(json.data?.jobs) ? json.data.jobs : []);
+    } catch {
+      // 历史读不到不影响生图 —— 只是少一块内容
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [authHeaders]);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
+
+  // ---------------------------------------------------------------------
   // 选中模板 ⇒ 它自己的必填变量
   // ---------------------------------------------------------------------
   const requiredVars = useMemo<PromptVariable[]>(
@@ -230,6 +288,27 @@ export function ExtImageGenView({
       (v) => (params[v.key] ?? v.defaultValue ?? "").trim() !== ""
     );
   }, [phase, selectedMask, prompt, requiredVars, params]);
+
+  /**
+   * 历史记录 —— 只展示有结果的任务，并跳过「当前这一单」
+   * （它已经在上面的「生成结果」里，避免同一批图出现两次）。
+   */
+  const historyItems = useMemo(
+    () =>
+      history
+        .filter(
+          (job) =>
+            job.id !== jobId &&
+            job.status === "completed" &&
+            job.resultUrls.length > 0
+        )
+        .map((job) => ({
+          id: job.id,
+          urls: job.resultUrls,
+          createdAtLabel: formatHistoryTime(job.createdAt),
+        })),
+    [history, jobId]
+  );
 
   // ---------------------------------------------------------------------
   // 参考图上传
@@ -369,6 +448,8 @@ export function ExtImageGenView({
           setResults(normalizeResultUrls(job.resultUrls));
           setPhase("completed");
           void refreshQuota();
+          // 这一单刚完成 ⇒ 历史里也要有它（下一轮拉回来）
+          void refreshHistory();
           return;
         }
         if (job.status === "failed") {
@@ -395,7 +476,7 @@ export function ExtImageGenView({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [phase, jobId, authHeaders, refreshQuota]);
+  }, [phase, jobId, authHeaders, refreshQuota, refreshHistory]);
 
   // ---------------------------------------------------------------------
   // 重置（保留提示词 / 参数，方便改一版再生成）
@@ -752,12 +833,74 @@ export function ExtImageGenView({
             </div>
           ) : null}
 
-          {!error && phase !== "polling" && results.length === 0 ? (
+          {historyItems.length > 0 ? (
+            <section className={cn("space-y-4", results.length > 0 && "mt-8")}>
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <History className="h-3.5 w-3.5" />
+                最近生成
+                <span className="font-normal text-zinc-400">
+                  （本链接共用）
+                </span>
+              </div>
+              <div className="space-y-5">
+                {historyItems.map((item) => (
+                  <div key={item.id} className="space-y-2">
+                    <div className="text-[10px] text-zinc-400">
+                      {item.createdAtLabel}
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                      {item.urls.map((url, idx) => (
+                        <div
+                          key={url}
+                          className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                        >
+                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                          <img
+                            src={url}
+                            alt={`历史生成 ${idx + 1}`}
+                            className="w-full aspect-square object-cover"
+                          />
+                          <div className="p-2">
+                            <a
+                              href={downloadProxyUrl(
+                                url,
+                                `mooncoda-${idx + 1}.png`
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                            >
+                              <Download className="h-3 w-3" />
+                              下载
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {!error &&
+          phase !== "polling" &&
+          results.length === 0 &&
+          historyItems.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center text-zinc-400 dark:text-zinc-600 gap-2">
-              <Sparkles className="h-8 w-8" />
-              <p className="text-xs">
-                选一个模板（可选），写下提示词，然后点「生成」
-              </p>
+              {historyLoading ? (
+                <>
+                  <Loader2 className="h-8 w-8 animate-spin" />
+                  <p className="text-xs">正在加载历史记录…</p>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-8 w-8" />
+                  <p className="text-xs">
+                    选一个模板（可选），写下提示词，然后点「生成」
+                  </p>
+                </>
+              )}
             </div>
           ) : null}
         </main>

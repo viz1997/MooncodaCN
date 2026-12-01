@@ -743,6 +743,7 @@ export const photo = pgTable("photo", {
  * @field userId - 关联的用户 ID
  * @field photoId - 关联的参考照片 ID（可空，纯文生图时为空）
  * @field maskId - 关联的产品效果 ID（可空，自定义提示词时为空）
+ * @field externalKeyId - 归属的代理商（`external_api_key.id`，可空，普通登录用户为 null）
  * @field model - 生图模型 id（doubao/flux1 等）
  * @field mode - 生成模式
  * @field prompt - 实际发送给模型的提示词（已渲染变量）
@@ -776,6 +777,18 @@ export const imageJob = pgTable("image_job", {
     onDelete: "set null",
   }),
   maskId: text("mask_id"),
+  // 2026-12-01：外部生图（免登录页 `/ext/<代理商id>`）的任务归属。
+  //
+  // 代理商的任务是**匿名 job**（userId = null）—— 免登录页的访客可能恰好带着
+  // 工作室的登录 cookie，把 job 挂到那个账号名下会串号（见 submit 路由的
+  // 「凭据优先于 session」）。
+  //
+  // ⇒ 归属靠这一列：值 = external_api_key.id（`eak_…`）。两种凭据
+  // （`mk_pub_…` 明文 key / `eak_…` 代理商 id）都归到同一行 ⇒ 都写到同一个值。
+  //
+  // **可空**：普通登录用户的任务没有这一列（NULL）—— 老任务也不会被回填。
+  // **不加外键**：跟 mask_id 一个待遇（外部凭据可以被软删，但任务要留痕）。
+  externalKeyId: text("external_key_id"),
   model: text("model").notNull(),
   mode: generationModeEnum("mode").notNull(),
   prompt: text("prompt").notNull(),

@@ -30,6 +30,7 @@ function makeJob(overrides: Partial<ImageJobRow>): ImageJobRow {
     userId: null,
     photoId: null,
     maskId: "MASK_1",
+    externalKeyId: null,
     model: "apimart_gpt_image",
     mode: "image_to_image",
     prompt: "SECRET PROMPT",
