@@ -46,17 +46,17 @@ export const metadata = {
 /** 顶部失败提示 —— 形状跟成功页的顶栏一致 */
 function ExtNotice({ title, detail }: { title: string; detail: string }) {
   return (
-    <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 overflow-hidden">
-      <header className="h-12 shrink-0 bg-white dark:bg-zinc-900 border-b flex items-center justify-between px-4">
-        <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
-            <Sparkles className="h-3.5 w-3.5 text-white" />
+    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
+      <header className="h-14 shrink-0 border-b border-zinc-200/80 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur flex items-center justify-between px-4 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-sm shadow-violet-500/30">
+            <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="font-bold text-sm">Mooncoda</span>
+          <span className="font-semibold text-sm tracking-tight">Mooncoda</span>
         </div>
       </header>
       <main className="flex-1 flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 text-center">
+        <div className="max-w-md w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 text-center shadow-sm">
           <AlertCircle className="h-8 w-8 mx-auto text-amber-500" />
           <h1 className="mt-3 text-sm font-semibold">{title}</h1>
           <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">

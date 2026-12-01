@@ -361,7 +361,7 @@ export const adminNav: NavGroup[] = [
         ],
       },
       {
-        title: "外部生图",
+        title: "代理商管理",
         href: "/admin/external-api-keys",
         icon: Globe,
       },

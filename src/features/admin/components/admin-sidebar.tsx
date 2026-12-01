@@ -54,7 +54,7 @@ export function AdminSidebar() {
       效果模板: t("nav.productEffects"),
       案例展示: t("nav.showcases"),
       生图模型: t("nav.imageModels"),
-      外部生图: t("nav.externalApiKeys"),
+      代理商管理: t("nav.externalApiKeys"),
       产品线: t("nav.productLines"),
       "3D 引擎": t("nav.providers3d"),
       系统日志: t("nav.systemLogs"),

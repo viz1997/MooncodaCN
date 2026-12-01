@@ -205,6 +205,34 @@ describe("后台的免登录链接", () => {
   });
 });
 
+// ============================================
+// 4. 改名 + 模板卡排版（2026-12-01）
+// ============================================
+
+describe("代理商管理（改名）", () => {
+  it("后台侧边栏标题改成「代理商管理」", () => {
+    expect(read("src/config/nav.ts")).toContain("代理商管理");
+    expect(read("src/config/nav.ts")).not.toContain('title: "外部生图"');
+    expect(read("src/features/admin/components/admin-sidebar.tsx")).toContain(
+      "代理商管理:"
+    );
+    expect(read("messages/zh.json")).toContain(
+      '"externalApiKeys": "代理商管理"'
+    );
+    expect(read("messages/en.json")).toContain(
+      '"externalApiKeys": "Agent Management"'
+    );
+  });
+
+  it("没有封面的模板不留占位图（纯文字卡）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("handleCoverError");
+    expect(src).toContain("onError={() => handleCoverError(t.id)}");
+    // 旧的灰色占位方块已经删了
+    expect(src).not.toContain("aspect-square rounded bg-zinc-100");
+  });
+});
+
 describe("工作台那张入口卡片", () => {
   it("不再声称这一条是「免登录 · 分享给合作伙伴」", () => {
     // 注释里提到旧文案不算数 —— 只看真正渲染出来的那份
@@ -213,7 +241,7 @@ describe("工作台那张入口卡片", () => {
 
   it("指到正确的地方：免登录链接在后台生成", () => {
     const src = stripComments(read(CARD));
-    expect(src).toContain("后台 → 外部生图");
+    expect(src).toContain("后台 → 代理商管理");
     expect(src).toContain("需登录");
   });
 });

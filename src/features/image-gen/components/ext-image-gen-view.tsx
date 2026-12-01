@@ -26,9 +26,11 @@
 
 import {
   AlertCircle,
+  Check,
   Download,
   History,
   Image as ImageIcon,
+  LayoutGrid,
   Loader2,
   ShoppingBag,
   Sparkles,
@@ -346,6 +348,16 @@ export function ExtImageGenView({
     [history, jobId]
   );
 
+  /**
+   * 模板封面加载失败 ⇒ 摘掉封面，卡片退回「纯文字」形态。
+   * 不留一个破图 / 空占位块（工作室原话：没有图片的模板就不要占位图）。
+   */
+  const handleCoverError = (id: string) => {
+    setTemplates((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, cover: null } : t))
+    );
+  };
+
   // ---------------------------------------------------------------------
   // 参考图上传
   // ---------------------------------------------------------------------
@@ -632,41 +644,50 @@ export function ExtImageGenView({
   const compositeUrl = results[0] ?? null;
 
   return (
-    <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 overflow-hidden">
+    <div className="min-h-screen lg:h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 lg:overflow-hidden">
       {/* ---------------- 顶栏 ---------------- */}
-      <header className="h-12 shrink-0 bg-white dark:bg-zinc-900 border-b flex items-center justify-between px-4">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="h-7 w-7 shrink-0 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
-            <Sparkles className="h-3.5 w-3.5 text-white" />
+      <header className="h-14 shrink-0 border-b border-zinc-200/80 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur flex items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-8 w-8 shrink-0 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-sm shadow-violet-500/30">
+            <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="font-bold text-sm truncate">Mooncoda</span>
-          <span className="text-xs text-zinc-400 truncate">· {agentName}</span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className="font-semibold text-sm tracking-tight">
+                Mooncoda
+              </span>
+              <span className="text-[11px] text-zinc-400 truncate">
+                · {agentName}
+              </span>
+            </div>
+            <p className="text-[10px] text-zinc-400 leading-tight">
+              代理商专属链接 · 免登录
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {quota ? (
-            quota.unlimited ? (
-              <span className="text-[10px] px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
-                本月不限次
-              </span>
-            ) : (
-              <span className="text-[10px] px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
-                本月剩余 {quota.remaining} 次
-              </span>
-            )
+            <span className="inline-flex items-center text-[11px] px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/60 text-zinc-600 dark:text-zinc-300">
+              {quota.unlimited
+                ? "本月不限次"
+                : `本月剩余 ${quota.remaining} 次`}
+            </span>
           ) : null}
         </div>
       </header>
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         {/* ---------------- 左栏：输入 ---------------- */}
-        <aside className="w-[380px] shrink-0 bg-white dark:bg-zinc-900 border-r flex flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-white dark:bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-5 space-y-6">
             {/* 模板 */}
-            <section className="space-y-2">
-              <div className="text-xs font-semibold flex items-center gap-1">
-                <ImageIcon className="h-3.5 w-3.5" />
-                模板
-                <span className="font-normal text-zinc-400">（可不选）</span>
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  模板
+                </div>
+                <span className="text-[10px] text-zinc-400">可不选</span>
               </div>
 
               {templatesError ? (
@@ -709,52 +730,79 @@ export function ExtImageGenView({
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-2 gap-2">
-                {visibleTemplates.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMask(selectedMask === t.id ? null : t.id);
-                      setParams({});
-                    }}
-                    className={cn(
-                      "text-left rounded-lg border p-2 transition-colors",
-                      selectedMask === t.id
-                        ? "border-violet-500 bg-violet-500/5"
-                        : "border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700"
-                    )}
-                  >
-                    <div className="aspect-square rounded bg-zinc-100 dark:bg-zinc-800 overflow-hidden mb-1.5">
-                      {t.cover ? (
-                        // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
-                        <img
-                          src={t.cover}
-                          alt={t.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <ImageIcon className="h-5 w-5 text-zinc-300 dark:text-zinc-700" />
-                        </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {visibleTemplates.map((t) => {
+                  const selected = selectedMask === t.id;
+                  const gridCount = gridCountOf(t);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMask(selected ? null : t.id);
+                        setParams({});
+                      }}
+                      className={cn(
+                        "group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all",
+                        selected
+                          ? "border-violet-500 ring-2 ring-violet-500/20 bg-violet-500/[0.04]"
+                          : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-violet-300 dark:hover:border-violet-700"
                       )}
-                    </div>
-                    <div className="text-[11px] leading-tight line-clamp-2">
-                      {t.name}
-                    </div>
-                  </button>
-                ))}
+                    >
+                      {/* 有图才放图；没有封面就不留占位块（纯文字卡） */}
+                      {t.cover ? (
+                        <div className="aspect-[4/3] overflow-hidden bg-zinc-100 dark:bg-zinc-800">
+                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                          <img
+                            src={t.cover}
+                            alt={t.name}
+                            onError={() => handleCoverError(t.id)}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        </div>
+                      ) : null}
+                      <div
+                        className={cn(
+                          "flex-1 px-2.5 py-2",
+                          t.cover
+                            ? ""
+                            : "min-h-[76px] flex items-center justify-center bg-gradient-to-br from-violet-500/10 via-fuchsia-500/5 to-transparent"
+                        )}
+                      >
+                        <p className="text-[11px] font-medium leading-tight line-clamp-2">
+                          {t.name}
+                        </p>
+                      </div>
+
+                      {gridCount ? (
+                        <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[9px] text-white backdrop-blur">
+                          <LayoutGrid className="h-2.5 w-2.5" />
+                          {gridCount} 宫格
+                        </span>
+                      ) : null}
+                      {selected ? (
+                        <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-violet-500 text-white shadow">
+                          <Check className="h-2.5 w-2.5" />
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
 
               {visibleTemplates.length === 0 && !templatesError ? (
-                <p className="text-[11px] text-zinc-400">没有可用模板</p>
+                <p className="rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800 py-6 text-center text-[11px] text-zinc-400">
+                  没有可用模板
+                </p>
               ) : null}
             </section>
 
             {/* 模板必填变量 */}
             {requiredVars.length > 0 ? (
-              <section className="space-y-2">
-                <div className="text-xs font-semibold">模板参数</div>
+              <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  模板参数
+                </div>
                 {requiredVars.map((v) => (
                   <div key={v.key} className="space-y-1">
                     <label
@@ -776,7 +824,7 @@ export function ExtImageGenView({
                             [v.key]: e.target.value,
                           }))
                         }
-                        className="w-full h-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2 text-xs"
+                        className="w-full h-9 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2.5 text-xs"
                       >
                         {v.options.map((opt) => (
                           <option key={opt} value={opt}>
@@ -795,7 +843,7 @@ export function ExtImageGenView({
                           }))
                         }
                         placeholder={v.description ?? v.defaultValue ?? ""}
-                        className="w-full h-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2 text-xs"
+                        className="w-full h-9 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2.5 text-xs"
                       />
                     )}
                   </div>
@@ -804,8 +852,8 @@ export function ExtImageGenView({
             ) : null}
 
             {/* 提示词 —— 两种模式同一个框，label/必填性随模板切换 */}
-            <section className="space-y-2">
-              <div className="text-xs font-semibold flex items-center gap-1">
+            <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 {selectedMask ? "追加提示词" : "提示词"}
                 {selectedMask ? null : <span className="text-red-500">*</span>}
               </div>
@@ -818,7 +866,7 @@ export function ExtImageGenView({
                     ? "选填 · 会追加在模板提示词之后"
                     : "描述你想要的画面（必填）"
                 }
-                className="text-xs resize-none"
+                className="text-xs resize-none rounded-xl min-h-[96px]"
               />
               {selectedMask ? (
                 <p className="text-[10px] text-zinc-400">
@@ -832,17 +880,19 @@ export function ExtImageGenView({
             </section>
 
             {/* 参考图 */}
-            <section className="space-y-2">
-              <div className="text-xs font-semibold flex items-center gap-1">
-                <Upload className="h-3.5 w-3.5" />
-                参考图
-                <span className="font-normal text-zinc-400">（可不选）</span>
+            <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  <Upload className="h-3.5 w-3.5" />
+                  参考图
+                </div>
+                <span className="text-[10px] text-zinc-400">可不选</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {refImages.map((url) => (
                   <div
                     key={url}
-                    className="relative h-16 w-16 rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-800"
+                    className="relative h-16 w-16 rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800"
                   >
                     {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
                     <img
@@ -867,7 +917,7 @@ export function ExtImageGenView({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading}
-                    className="h-16 w-16 rounded-md border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 disabled:opacity-50"
+                    className="h-16 w-16 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 disabled:opacity-50"
                   >
                     {uploading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -889,11 +939,11 @@ export function ExtImageGenView({
           </div>
 
           {/* 底部固定条：主出口 */}
-          <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 p-3">
+          <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-3 sm:p-4">
             <Button
               onClick={() => void handleGenerate()}
               disabled={!canGenerate}
-              className="w-full bg-violet-600 hover:bg-violet-700 text-white"
+              className="w-full h-10 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white shadow-sm shadow-violet-500/25"
             >
               {phase === "submitting" || phase === "polling" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -910,9 +960,9 @@ export function ExtImageGenView({
         </aside>
 
         {/* ---------------- 右栏：结果 ---------------- */}
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:min-h-0 lg:overflow-y-auto">
           {error ? (
-            <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+            <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
               <div className="space-y-2">
                 <p>{error}</p>
@@ -930,19 +980,26 @@ export function ExtImageGenView({
           ) : null}
 
           {phase === "polling" ? (
-            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              正在生成，一般需要 30~90 秒…
+            <div className="flex items-center gap-3 rounded-xl border border-violet-200/70 dark:border-violet-900/40 bg-violet-50/60 dark:bg-violet-950/20 px-4 py-3 text-violet-700 dark:text-violet-300">
+              <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium">正在生成</p>
+                <p className="text-[11px] opacity-70 mt-0.5">
+                  一般需要 30~90 秒，完成后会自动显示
+                </p>
+              </div>
             </div>
           ) : null}
 
           {results.length > 0 ? (
             <div className="space-y-4">
-              <div className="text-xs font-semibold">
-                生成结果
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+                  生成结果
+                </h2>
                 {gridCandidateCount ? (
-                  <span className="ml-2 font-normal text-zinc-400">
-                    宫格 · 点一格可单独下载 / 下单
+                  <span className="text-[11px] text-zinc-400">
+                    点一格可单独下载 / 下单
                   </span>
                 ) : null}
               </div>
@@ -982,7 +1039,7 @@ export function ExtImageGenView({
                       href={downloadProxyUrl(compositeUrl, "mooncoda-grid.png")}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                      className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
                     >
                       <Download className="h-3 w-3" />
                       下载整张
@@ -994,7 +1051,7 @@ export function ExtImageGenView({
                   {results.map((url, idx) => (
                     <div
                       key={url}
-                      className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                      className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
                     >
                       {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
                       <img
@@ -1010,7 +1067,7 @@ export function ExtImageGenView({
                           )}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                          className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
                         >
                           <Download className="h-3 w-3" />
                           下载
@@ -1053,24 +1110,24 @@ export function ExtImageGenView({
 
           {historyItems.length > 0 ? (
             <section className={cn("space-y-4", results.length > 0 && "mt-8")}>
-              <div className="text-xs font-semibold flex items-center gap-1">
-                <History className="h-3.5 w-3.5" />
-                最近生成
-                <span className="font-normal text-zinc-400">
-                  （本链接共用）
-                </span>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  <History className="h-3.5 w-3.5" />
+                  最近生成
+                </div>
+                <span className="text-[10px] text-zinc-400">本链接共用</span>
               </div>
               <div className="space-y-5">
                 {historyItems.map((item) => (
                   <div key={item.id} className="space-y-2">
-                    <div className="text-[10px] text-zinc-400">
+                    <div className="text-[11px] text-zinc-400">
                       {item.createdAtLabel}
                     </div>
                     <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
                       {item.urls.map((url, idx) => (
                         <div
                           key={url}
-                          className="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                          className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
                         >
                           {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
                           <img
@@ -1086,7 +1143,7 @@ export function ExtImageGenView({
                               )}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
+                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
                             >
                               <Download className="h-3 w-3" />
                               下载
@@ -1105,18 +1162,25 @@ export function ExtImageGenView({
           phase !== "polling" &&
           results.length === 0 &&
           historyItems.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-zinc-400 dark:text-zinc-600 gap-2">
+            <div className="h-full min-h-[320px] flex flex-col items-center justify-center text-center gap-3">
               {historyLoading ? (
                 <>
-                  <Loader2 className="h-8 w-8 animate-spin" />
-                  <p className="text-xs">正在加载历史记录…</p>
+                  <Loader2 className="h-8 w-8 animate-spin text-zinc-300 dark:text-zinc-700" />
+                  <p className="text-xs text-zinc-400">正在加载历史记录…</p>
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-8 w-8" />
-                  <p className="text-xs">
-                    选一个模板（可选），写下提示词，然后点「生成」
-                  </p>
+                  <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-violet-500/15 to-fuchsia-500/10 flex items-center justify-center">
+                    <Sparkles className="h-6 w-6 text-violet-500" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                      开始生成
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      选一个模板（可选），写下提示词，然后点「生成」
+                    </p>
+                  </div>
                 </>
               )}
             </div>

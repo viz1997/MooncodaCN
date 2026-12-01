@@ -343,7 +343,7 @@ export function ExternalApiKeysAdminView() {
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <Globe className="h-5 w-5 text-violet-600" />
-            外部生图服务
+            代理商管理
           </h2>
           <p className="text-xs text-muted-foreground mt-1">
             为非平台用户提供独立的生图网页 · 专属 API Key 通道 · 极简操作体验
@@ -376,7 +376,7 @@ export function ExternalApiKeysAdminView() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 mb-1">
-                <h3 className="text-sm font-bold">外部生图页面</h3>
+                <h3 className="text-sm font-bold">代理商专属页面</h3>
                 <Badge color="green" className="!text-[10px]">
                   <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />
                   已部署
