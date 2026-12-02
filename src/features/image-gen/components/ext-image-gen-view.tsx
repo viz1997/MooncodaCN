@@ -29,12 +29,12 @@ import {
   BookmarkPlus,
   Check,
   Download,
-  Hand,
   History,
   Image as ImageIcon,
   ImagePlus,
   LayoutGrid,
   Loader2,
+  Scissors,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -46,6 +46,7 @@ import {
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -57,6 +58,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { PromptVariable } from "@/db/image-gen-types";
+import { InfiniteCanvas } from "@/features/canvas/components/canvas/infinite-canvas";
 import {
   SpecModal,
   type SpecSelection,
@@ -320,17 +322,20 @@ export function ExtImageGenView({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
-  const viewerRef = useRef<HTMLDivElement | null>(null);
-  /** 效果图缩放（1 = 原比例，0.5 ~ 3） */
-  const [zoom, setZoom] = useState(1);
-  /** 放大后拖动是「移动画面」还是「框选」 */
-  const [viewerMode, setViewerMode] = useState<"crop" | "pan">("crop");
-  const panStartRef = useRef<{
-    x: number;
-    y: number;
-    left: number;
-    top: number;
+  /** 复用画布模块的 InfiniteCanvas：自己处理平移 / 滚轮缩放 */
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ x: 0, y: 0, k: 1 });
+  /** 100% = contain 时的缩放系数（百分比按它算，不是按原始像素） */
+  const [fitScale, setFitScale] = useState(1);
+  /** 裁剪是**显式开启**的（默认只缩放 / 平移画面） */
+  const [cropMode, setCropMode] = useState(false);
+  /** 图片原始像素尺寸（onLoad 拿） */
+  const [naturalSize, setNaturalSize] = useState<{
+    width: number;
+    height: number;
   } | null>(null);
+  /** 画布区域尺寸（ResizeObserver 量） */
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 
   /** 鉴权头 —— 所有请求统一带代理商 id */
   const authHeaders = useMemo(() => ({ "x-api-key": agentId }), [agentId]);
@@ -846,43 +851,115 @@ export function ExtImageGenView({
   const [orderingCrop, setOrderingCrop] = useState(false);
   const [cropDragging, setCropDragging] = useState(false);
 
-  // 换图时清空选区 + 重置缩放 / 模式（stageComposite 只作触发条件）
+  // 换图时清空选区 + 重置画布（stageComposite 只作触发条件）
   // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置」
   useEffect(() => {
     setCropRect(null);
-    setZoom(1);
-    setViewerMode("crop");
+    setCropMode(false);
+    setNaturalSize(null);
+    setFitScale(1);
+    setViewport({ x: 0, y: 0, k: 1 });
   }, [stageComposite]);
 
-  // 滚轮缩放效果图（passive: false 才能 preventDefault）
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「图片出现 / 换图时重新挂滚轮」
+  // 量画布尺寸
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「图片出现 / 换图时重新量」
   useEffect(() => {
-    const el = viewerRef.current;
+    const el = canvasRef.current;
     if (!el) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      setZoom((prev) =>
-        Math.min(3, Math.max(0.5, prev * (event.deltaY > 0 ? 0.9 : 1.1)))
-      );
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    const update = () =>
+      setCanvasSize({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [stageComposite]);
 
-  const pointInCropArea = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const area = cropAreaRef.current;
-    if (!area) return null;
-    const rect = area.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+  // 100% = contain + 居中（复用 InfiniteCanvas 的 viewport）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stageComposite 只作「换图时重算」的触发条件
+  useEffect(() => {
+    if (!naturalSize || canvasSize.width <= 0 || canvasSize.height <= 0) return;
+    const fit = Math.min(
+      canvasSize.width / naturalSize.width,
+      canvasSize.height / naturalSize.height
+    );
+    setFitScale(fit);
+    setViewport({
+      x: (canvasSize.width - naturalSize.width * fit) / 2,
+      y: (canvasSize.height - naturalSize.height * fit) / 2,
+      k: fit,
+    });
+  }, [stageComposite, naturalSize, canvasSize]);
+
+  /** 拿原图像素尺寸 */
+  const handleImageLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const width = event.currentTarget.naturalWidth;
+    const height = event.currentTarget.naturalHeight;
+    if (width <= 0 || height <= 0) return;
+    setNaturalSize((prev) =>
+      prev && prev.width === width && prev.height === height
+        ? prev
+        : { width, height }
+    );
+  };
+
+  const zoomPercent =
+    fitScale > 0 ? Math.round((viewport.k / fitScale) * 100) : 100;
+
+  /** 按百分比缩放（50% ~ 300%，相对「装得下」的尺寸），围绕画布中心 */
+  const applyZoomPercent = useCallback(
+    (percent: number) => {
+      if (!naturalSize || canvasSize.width <= 0 || canvasSize.height <= 0) {
+        return;
+      }
+      const next = Math.min(300, Math.max(50, percent));
+      const k = fitScale * (next / 100);
+      setViewport((prev) => {
+        const cx = canvasSize.width / 2;
+        const cy = canvasSize.height / 2;
+        const worldX = (cx - prev.x) / prev.k;
+        const worldY = (cy - prev.y) / prev.k;
+        return {
+          x: cx - worldX * k,
+          y: cy - worldY * k,
+          k,
+        };
+      });
+    },
+    [naturalSize, canvasSize, fitScale]
+  );
+
+  const resetZoom = useCallback(() => {
+    if (!naturalSize) return;
+    setViewport({
+      x: (canvasSize.width - naturalSize.width * fitScale) / 2,
+      y: (canvasSize.height - naturalSize.height * fitScale) / 2,
+      k: fitScale,
+    });
+  }, [naturalSize, canvasSize, fitScale]);
+
+  /** 屏幕坐标 → 图片内的比例（裁剪保存的一直是比例） */
+  const pointToRatio = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = canvasRef.current;
+    if (!el || !naturalSize || viewport.k <= 0) return null;
+    const rect = el.getBoundingClientRect();
+    const scaleX = naturalSize.width * viewport.k;
+    const scaleY = naturalSize.height * viewport.k;
+    if (scaleX <= 0 || scaleY <= 0) return null;
     return {
-      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+      x: Math.min(
+        1,
+        Math.max(0, (event.clientX - rect.left - viewport.x) / scaleX)
+      ),
+      y: Math.min(
+        1,
+        Math.max(0, (event.clientY - rect.top - viewport.y) / scaleY)
+      ),
     };
   };
 
   const handleCropPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const point = pointInCropArea(event);
+    if (!cropMode || event.button !== 0) return;
+    const point = pointToRatio(event);
     if (!point) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragStartRef.current = point;
@@ -893,7 +970,7 @@ export function ExtImageGenView({
   const handleCropPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = dragStartRef.current;
     if (!start) return;
-    const point = pointInCropArea(event);
+    const point = pointToRatio(event);
     if (!point) return;
     const x = Math.min(start.x, point.x);
     const y = Math.min(start.y, point.y);
@@ -916,54 +993,42 @@ export function ExtImageGenView({
     );
   };
 
-  /** 放大后切到「移动画面」：拖动滚动画布，不再画选框 */
-  const panActive = viewerMode === "pan" && zoom > 1;
+  const toggleCropMode = () => {
+    setCropRect(null);
+    setCropMode((value) => !value);
+  };
 
-  const handlePanPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panActive || event.button !== 0) return;
-    const viewer = viewerRef.current;
-    if (!viewer) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    panStartRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      left: viewer.scrollLeft,
-      top: viewer.scrollTop,
+  /** 选区在画布上的屏幕位置（px） */
+  const cropScreenRect = useMemo(() => {
+    if (!cropRect || !naturalSize) return null;
+    return {
+      left: viewport.x + cropRect.x * naturalSize.width * viewport.k,
+      top: viewport.y + cropRect.y * naturalSize.height * viewport.k,
+      width: cropRect.width * naturalSize.width * viewport.k,
+      height: cropRect.height * naturalSize.height * viewport.k,
     };
-  };
+  }, [cropRect, naturalSize, viewport]);
 
-  const handlePanPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = panStartRef.current;
-    const viewer = viewerRef.current;
-    if (!start || !viewer) return;
-    viewer.scrollLeft = start.left - (event.clientX - start.x);
-    viewer.scrollTop = start.top - (event.clientY - start.y);
-  };
-
-  const handlePanPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    panStartRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  /** 选区旁的浮动操作条位置（右边放不下就放左边） */
+  /**
+   * 选区操作条 —— 屏幕坐标、固定大小（不跟着缩放），并且**夹在画布内**。
+   *
+   * 之前把操作条放进被 transform 的那一层，缩放时按钮跟着变大，靠近边缘还会
+   * 被画布裁掉。现在它在独立的 overlay 上：尺寸恒定，位置先放选区右侧，
+   * 放不下就放左侧，上下也夹在画布内 ⇒ 永远不会被边缘遮住。
+   */
   const cropToolbarStyle = useMemo(() => {
-    if (!cropRect) return undefined;
-    const placeRight = cropRect.x + cropRect.width < 0.6;
-    return placeRight
-      ? {
-          left: `${(cropRect.x + cropRect.width) * 100}%`,
-          top: `${cropRect.y * 100}%`,
-          transform: "translate(8px, -50%)",
-        }
-      : {
-          right: `${(1 - cropRect.x) * 100}%`,
-          top: `${cropRect.y * 100}%`,
-          transform: "translate(-8px, -50%)",
-        };
-  }, [cropRect]);
+    if (!cropScreenRect) return undefined;
+    const barWidth = 280;
+    const barHeight = 36;
+    const gap = 8;
+    const maxLeft = Math.max(8, canvasSize.width - barWidth - 8);
+    let left = cropScreenRect.left + cropScreenRect.width + gap;
+    if (left > maxLeft) left = cropScreenRect.left - barWidth - gap;
+    left = Math.min(Math.max(8, left), maxLeft);
+    const maxTop = Math.max(8, canvasSize.height - barHeight - 8);
+    const top = Math.min(Math.max(8, cropScreenRect.top), maxTop);
+    return { left, top };
+  }, [cropScreenRect, canvasSize]);
 
   /** 裁剪结果（dataURL）先传成持久 URL，提交生图时服务端才取得到 */
   const uploadReferenceBlob = async (
@@ -1503,7 +1568,7 @@ export function ExtImageGenView({
           className="flex-1 min-w-0 flex flex-col bg-zinc-100/60 dark:bg-zinc-950 lg:min-h-0 scroll-mt-2"
         >
           <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-6">
-            <div className="mx-auto w-full max-w-3xl space-y-5">
+            <div className="w-full space-y-4">
               {/* 下单成功 */}
               {orderNo ? (
                 <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs text-emerald-700 dark:text-emerald-300">
@@ -1553,9 +1618,9 @@ export function ExtImageGenView({
                     </h2>
                     {stageComposite ? (
                       <span className="truncate text-[11px] text-zinc-400">
-                        {panActive
-                          ? "移动画面中：拖动查看局部，切回框选再裁剪"
-                          : "在图上拖拽框选，可下载 / 引用选区"}
+                        {cropMode
+                          ? "裁剪中：拖拽框选，裁剪后可下载 / 引用 / 下单"
+                          : "滚轮缩放、拖动平移；100% 时整张图完整显示；点「裁剪」可框选"}
                       </span>
                     ) : null}
                     {activeHistory ? (
@@ -1577,9 +1642,7 @@ export function ExtImageGenView({
                         <button
                           type="button"
                           aria-label="缩小"
-                          onClick={() =>
-                            setZoom((z) => Math.max(0.5, z / 1.25))
-                          }
+                          onClick={() => applyZoomPercent(zoomPercent / 1.25)}
                           className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                         >
                           <ZoomOut className="h-3.5 w-3.5" />
@@ -1587,38 +1650,32 @@ export function ExtImageGenView({
                         <button
                           type="button"
                           title="重置缩放"
-                          onClick={() => setZoom(1)}
+                          onClick={resetZoom}
                           className="w-11 rounded px-1 py-0.5 text-center font-mono tabular-nums"
                         >
-                          {Math.round(zoom * 100)}%
+                          {zoomPercent}%
                         </button>
                         <button
                           type="button"
                           aria-label="放大"
-                          onClick={() => setZoom((z) => Math.min(3, z * 1.25))}
+                          onClick={() => applyZoomPercent(zoomPercent * 1.25)}
                           className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                         >
                           <ZoomIn className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          aria-label={
-                            viewerMode === "pan" ? "切回框选" : "移动画面"
-                          }
-                          aria-pressed={panActive}
-                          title={viewerMode === "pan" ? "切回框选" : "移动画面"}
-                          onClick={() =>
-                            setViewerMode((mode) =>
-                              mode === "pan" ? "crop" : "pan"
-                            )
-                          }
+                          aria-pressed={cropMode}
+                          title={cropMode ? "退出裁剪" : "裁剪"}
+                          onClick={toggleCropMode}
                           className={
-                            viewerMode === "pan"
-                              ? "rounded bg-violet-500/15 p-1 text-violet-600 dark:text-violet-300"
-                              : "rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                            cropMode
+                              ? "flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-violet-600 dark:text-violet-300"
+                              : "flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }
                         >
-                          <Hand className="h-3.5 w-3.5" />
+                          <Scissors className="h-3.5 w-3.5" />
+                          {cropMode ? "退出裁剪" : "裁剪"}
                         </button>
                       </div>
                     ) : null}
@@ -1636,98 +1693,102 @@ export function ExtImageGenView({
 
                 {stageComposite ? (
                   <div className="space-y-3">
-                    <div
-                      ref={viewerRef}
-                      className="relative max-h-[70vh] overflow-auto"
-                    >
-                      <div
-                        ref={cropAreaRef}
-                        onPointerDown={(event) =>
-                          panActive
-                            ? handlePanPointerDown(event)
-                            : handleCropPointerDown(event)
-                        }
-                        onPointerMove={(event) =>
-                          panActive
-                            ? handlePanPointerMove(event)
-                            : handleCropPointerMove(event)
-                        }
-                        onPointerUp={(event) =>
-                          panActive
-                            ? handlePanPointerUp(event)
-                            : handleCropPointerUp(event)
-                        }
-                        className={
-                          panActive
-                            ? "relative cursor-grab touch-none select-none active:cursor-grabbing"
-                            : "relative cursor-crosshair touch-none select-none"
-                        }
-                        style={{ width: `${zoom * 100}%` }}
+                    <div className="relative h-[calc(100dvh-260px)] max-h-[1080px] min-h-[360px] w-full overflow-hidden">
+                      <InfiniteCanvas
+                        containerRef={canvasRef}
+                        viewport={viewport}
+                        tool="pan"
+                        backgroundMode="blank"
+                        background="transparent"
+                        onViewportChange={setViewport}
                       >
-                        {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                        <img
-                          src={stageComposite}
-                          alt="生成结果"
-                          draggable={false}
-                          className="block w-full select-none"
-                        />
-                        {cropRect ? (
-                          <div
-                            className="pointer-events-none absolute border border-dashed border-violet-400"
+                        {stageComposite ? (
+                          // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
+                          <img
+                            src={stageComposite}
+                            alt="生成结果"
+                            draggable={false}
+                            onLoad={handleImageLoad}
                             style={{
-                              left: `${cropRect.x * 100}%`,
-                              top: `${cropRect.y * 100}%`,
-                              width: `${cropRect.width * 100}%`,
-                              height: `${cropRect.height * 100}%`,
+                              position: "absolute",
+                              left: 0,
+                              top: 0,
+                              width: naturalSize?.width ?? 1,
+                              height: naturalSize?.height ?? 1,
+                              maxWidth: "none",
+                              opacity: naturalSize ? 1 : 0,
+                              pointerEvents: "none",
                             }}
                           />
                         ) : null}
+                      </InfiniteCanvas>
 
-                        {/* 选区旁边的操作条 —— 让用户知道裁剪后能做什么 */}
-                        {cropRect && !cropDragging ? (
-                          <div
-                            className="absolute z-10 flex items-center gap-0.5 rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
-                            style={cropToolbarStyle}
-                            onPointerDown={(event) => event.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => void handleDownloadCrop()}
-                              disabled={cropBusy}
-                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                      {/* 裁剪层：屏幕坐标，不跟画布缩放；操作条固定大小且夹在画布内 */}
+                      {cropMode ? (
+                        <div
+                          ref={cropAreaRef}
+                          className="absolute inset-0 z-20 cursor-crosshair touch-none select-none"
+                          onPointerDown={handleCropPointerDown}
+                          onPointerMove={handleCropPointerMove}
+                          onPointerUp={handleCropPointerUp}
+                        >
+                          {cropScreenRect ? (
+                            <div
+                              className="pointer-events-none absolute border border-dashed border-violet-400"
+                              style={{
+                                left: cropScreenRect.left,
+                                top: cropScreenRect.top,
+                                width: cropScreenRect.width,
+                                height: cropScreenRect.height,
+                              }}
+                            />
+                          ) : null}
+
+                          {cropRect && !cropDragging ? (
+                            <div
+                              className="absolute z-10 flex items-center gap-0.5 whitespace-nowrap rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
+                              style={cropToolbarStyle}
+                              onPointerDown={(event) => event.stopPropagation()}
                             >
-                              <Download className="h-3 w-3" />
-                              {cropBusy ? "…" : "下载"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleQuoteCrop()}
-                              disabled={quotingCrop}
-                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
-                            >
-                              <ImagePlus className="h-3 w-3" />
-                              {quotingCrop ? "…" : "引用"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleOrderCrop()}
-                              disabled={orderingCrop || !stageTemplate}
-                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
-                            >
-                              <ShoppingBag className="h-3 w-3" />
-                              {orderingCrop ? "…" : "下单"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCropRect(null)}
-                              aria-label="清除选区"
-                              className="rounded p-1 hover:bg-white/15"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadCrop()}
+                                disabled={cropBusy}
+                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                              >
+                                <Download className="h-3 w-3" />
+                                {cropBusy ? "…" : "裁剪下载"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleQuoteCrop()}
+                                disabled={quotingCrop}
+                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                              >
+                                <ImagePlus className="h-3 w-3" />
+                                {quotingCrop ? "…" : "裁剪引用"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleOrderCrop()}
+                                disabled={orderingCrop || !stageTemplate}
+                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                              >
+                                <ShoppingBag className="h-3 w-3" />
+                                {orderingCrop ? "…" : "裁剪下单"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCropRect(null)}
+                                aria-label="清除选区"
+                                className="rounded p-1 hover:bg-white/15"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
 
                     {cropRect ? (

@@ -133,7 +133,7 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("handleCropPointerMove");
     expect(src).toContain("handleCropPointerUp");
     expect(src).toContain("setCropRect");
-    expect(src).toContain("在图上拖拽框选");
+    expect(src).toContain("拖拽框选");
   });
 
   it("选区可以下载 / 引用为参考图", () => {
@@ -179,8 +179,10 @@ describe("/ext 的宫格入口", () => {
 
   it("效果图按 AI 返回原样展示（不自动裁切，多张都显示）", () => {
     const src = read(VIEW);
-    // 主图不裁切
-    expect(src).toContain("block w-full select-none");
+    // 主图不裁切（原始像素尺寸摆进画布，不 object-fit: cover）
+    expect(src).toContain('maxWidth: "none"');
+    expect(src).not.toContain('objectFit: "cover"');
+
     // AI 返回的其余结果图也整张展示
     expect(src).toContain("stageUrls.slice(1)");
     // 历史缩略图不裁切内容
@@ -286,38 +288,77 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).toContain("返回当前");
   });
 
-  it("效果图支持缩放，舞台不再套小卡片", () => {
+  it("右侧复用画布模块的 InfiniteCanvas（不是自己写的一套缩放容器）", () => {
     const src = read(VIEW);
-    expect(src).toContain("viewerRef");
-    expect(src).toContain("setZoom");
-    expect(src).toContain("ZoomIn");
-    expect(src).toContain("ZoomOut");
-    expect(src).toContain("zoom * 100");
+    expect(src).toContain("InfiniteCanvas");
+    expect(src).toContain('tool="pan"');
+    expect(src).toContain("onViewportChange={setViewport}");
+    // 不再有自己那套 viewerRef / setZoom / 滚动平移
+    expect(src).not.toContain("viewerRef");
+    expect(src).not.toContain("handlePanPointerDown");
+    expect(src).not.toContain("m-auto shrink-0");
+  });
+
+  it("画布区域固定高度、没有边框盒子（缩放不顶动下面的按钮）", () => {
+    const src = read(VIEW);
+    expect(src).toContain(
+      'className="relative h-[calc(100dvh-260px)] max-h-[1080px] min-h-[360px] w-full overflow-hidden"'
+    );
+    expect(src).not.toContain("max-h-[70vh] overflow-auto");
     expect(src).not.toContain(
       "rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm"
     );
   });
 
-  it("效果图那段不再套边框盒子（右边本来就是大容器）", () => {
+  it("100% = contain 居中（整张图完整显示，不撑出滚动条）", () => {
     const src = read(VIEW);
-    // 缩放容器只剩滚动，不再有 border / bg / rounded
-    expect(src).toContain('className="relative max-h-[70vh] overflow-auto"');
-    expect(src).not.toContain(
-      "max-h-[70vh] overflow-auto rounded-xl border border-zinc-200 bg-zinc-100"
-    );
+    expect(src).toContain("handleImageLoad");
+    expect(src).toContain("naturalWidth");
+    expect(src).toContain("naturalHeight");
+    expect(src).toContain("const [fitScale, setFitScale] = useState(1)");
+    expect(src).toContain("Math.min(");
+    expect(src).toContain("(canvasSize.width - naturalSize.width * fit) / 2");
   });
 
-  it("放大后可以移动画面，再切回框选裁剪", () => {
+  it("缩放 / 平移走画布 viewport，百分比按「装得下」算", () => {
     const src = read(VIEW);
-    expect(src).toContain("viewerMode");
-    expect(src).toContain("handlePanPointerDown");
-    expect(src).toContain("handlePanPointerMove");
-    expect(src).toContain("scrollLeft");
-    expect(src).toContain("scrollTop");
-    expect(src).toContain("移动画面");
-    expect(src).toContain("切回框选");
-    // 缩放百分比按钮定宽，缩放时不会把旁边的按钮挤动
+    expect(src).toContain("const [viewport, setViewport]");
+    expect(src).toContain("const zoomPercent =");
+    expect(src).toContain("applyZoomPercent");
+    expect(src).toContain("resetZoom");
+    expect(src).toContain("ZoomIn");
+    expect(src).toContain("ZoomOut");
+    // 百分比按钮定宽，缩放时不挤动旁边按钮
     expect(src).toContain("w-11");
+  });
+
+  it("裁剪是显式开启的（默认只缩放 / 平移画面）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("const [cropMode, setCropMode] = useState(false)");
+    expect(src).toContain('cropMode ? "退出裁剪" : "裁剪"');
+    expect(src).toContain("toggleCropMode");
+    // 各项裁剪操作文案都带「裁剪」
+    expect(src).toContain('"裁剪下载"');
+    expect(src).toContain('"裁剪引用"');
+    expect(src).toContain('"裁剪下单"');
+  });
+
+  it("裁剪操作条是屏幕坐标、固定大小，并且夹在画布内", () => {
+    const src = read(VIEW);
+    expect(src).toContain("const cropScreenRect = useMemo");
+    expect(src).toContain("const barWidth = 280");
+    expect(src).toContain("Math.min(Math.max(8, left), maxLeft)");
+    expect(src).toContain("Math.min(Math.max(8, cropScreenRect.top), maxTop)");
+    // 不在被缩放的层里画操作条
+    expect(src).not.toContain('transform: "translate(8px, -50%)"');
+  });
+
+  it("平移 / 滚轮缩放交给画布工具（点「裁剪」才进框选）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("滚轮缩放、拖动平移");
+    expect(src).toContain("点「裁剪」可框选");
+    // 选区在独立的裁剪层里（不跟画布一起放大）
+    expect(src).toContain("absolute inset-0 z-20 cursor-crosshair");
   });
 });
 

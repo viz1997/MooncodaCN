@@ -57,6 +57,8 @@ export function AdminSidebar() {
       案例展示: t("nav.showcases"),
       生图模型: t("nav.imageModels"),
       代理商管理: t("nav.externalApiKeys"),
+      // 2026-12-02：商城后端（Mooncada / Go）的生图记录（只查 / 只下，不导入）
+      生图记录: t("nav.shopEffectRecords"),
       产品线: t("nav.productLines"),
       "3D 引擎": t("nav.providers3d"),
       系统日志: t("nav.systemLogs"),

@@ -14,6 +14,8 @@ type InfiniteCanvasProps = {
   viewport: ViewportTransform;
   tool: "select" | "pan";
   backgroundMode?: CanvasBackgroundMode;
+  /** 覆盖画布底色（默认跟随画布主题）；不传就保持原行为 */
+  background?: string;
   onViewportChange: (viewport: ViewportTransform) => void;
   onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onCanvasDeselect?: () => void;
@@ -28,6 +30,7 @@ export function InfiniteCanvas({
   viewport,
   tool,
   backgroundMode = "lines",
+  background,
   onViewportChange,
   onCanvasMouseDown,
   onCanvasDeselect,
@@ -269,10 +272,11 @@ export function InfiniteCanvas({
       : undefined;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: 画布容器（指针事件负责平移 / 缩放）
     <div
       ref={containerRef}
       className="relative h-full w-full select-none overflow-hidden"
-      style={{ background: theme.canvas.background, cursor }}
+      style={{ background: background ?? theme.canvas.background, cursor }}
       onPointerDown={handlePointerDown}
       onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}

@@ -9,6 +9,7 @@ import {
   Gift,
   Globe,
   Headset,
+  History,
   Images,
   LayoutDashboard,
   Link2,
@@ -364,6 +365,15 @@ export const adminNav: NavGroup[] = [
         title: "代理商管理",
         href: "/admin/external-api-keys",
         icon: Globe,
+      },
+      // 2026-12-02：商城后端（Mooncada / Go）的 2D 生图记录。
+      // **只查询和下载，不导入本站数据库** —— 记录还在对方的 MongoDB，
+      // 页面实时打对方的只读后台接口。环境变量：SHOP_ADMIN_API_BASE /
+      // SHOP_ADMIN_TOKEN（服务端，不是 NEXT_PUBLIC_）。
+      {
+        title: "生图记录",
+        href: "/admin/shop-effect-records",
+        icon: History,
       },
       {
         title: "系统日志",
