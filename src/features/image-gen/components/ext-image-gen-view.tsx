@@ -765,7 +765,7 @@ export function ExtImageGenView({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [phase, jobId, authHeaders, refreshQuota, refreshHistory]);
+  }, [phase, jobId, authHeaders, refreshQuota]);
 
   // ---------------------------------------------------------------------
   // 重置（保留提示词 / 参数，方便改一版再生成）
@@ -1394,41 +1394,6 @@ export function ExtImageGenView({
               <p className="text-[10px] text-zinc-400">
                 点击或拖入图片，最多 {MAX_REF_IMAGES} 张
               </p>
-
-              {libraryImages.length > 0 ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1 text-[10px] text-zinc-400">
-                    <History className="h-3 w-3" />
-                    历史参考图（点击复用）
-                  </div>
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
-                    {libraryImages.map((item) => {
-                      const selected = refImages.includes(item.url);
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => addReferenceUrl(item.url)}
-                          title={selected ? "已在参考图中" : "加入参考图"}
-                          className={cn(
-                            "relative h-12 w-12 shrink-0 overflow-hidden rounded-md border transition-colors",
-                            selected
-                              ? "border-violet-500 ring-2 ring-violet-500/30"
-                              : "border-zinc-200 hover:border-violet-300 dark:border-zinc-800 dark:hover:border-violet-700"
-                          )}
-                        >
-                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                          <img
-                            src={item.url}
-                            alt="历史参考图"
-                            className="h-full w-full object-cover"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               <input
                 ref={fileInputRef}
