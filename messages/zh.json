@@ -957,6 +957,7 @@
       "systemLogs": "系统日志",
       "gptImage": "提示词模板",
       "gptImageTemplates": "模板管理",
+      "shopMasks": "商城风格模板",
       "gptImageOrders": "订单管理",
       "printOrders": "打印订单",
       "storeOrders": "商城订单",

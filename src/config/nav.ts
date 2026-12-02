@@ -16,6 +16,7 @@ import {
   ListOrdered,
   type LucideIcon,
   Package,
+  Palette,
   Plug,
   Scale,
   ScrollText,
@@ -367,6 +368,13 @@ export const adminNav: NavGroup[] = [
             title: "提示词模板",
             href: "/admin/prompt-templates",
             icon: Sparkles,
+          },
+          // 2026-12-02：商城后端(Go)的「风格模板」—— 本站也能增删改
+          // (走商城接入里的固定 API Key)
+          {
+            title: "商城风格模板",
+            href: "/admin/shop-masks",
+            icon: Palette,
           },
         ],
       },

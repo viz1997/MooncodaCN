@@ -64,6 +64,8 @@ export function AdminSidebar() {
       系统日志: t("nav.systemLogs"),
       "GPT-Image": t("nav.gptImage"),
       提示词模板: t("nav.gptImage"),
+      // 2026-12-02：商城后端(Go)的风格模板（masks）
+      商城风格模板: t("nav.shopMasks"),
       模板管理: t("nav.gptImageTemplates"),
       订单管理: t("nav.gptImageOrders"),
       打印订单: t("nav.printOrders"),

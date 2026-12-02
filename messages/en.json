@@ -960,6 +960,7 @@
       "systemLogs": "System Logs",
       "gptImage": "Prompt Templates",
       "gptImageTemplates": "Templates",
+      "shopMasks": "Shop Style Templates",
       "gptImageOrders": "Orders",
       "printOrders": "Print Orders",
       "storeOrders": "Storefront Orders",
