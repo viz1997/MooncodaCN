@@ -110,6 +110,28 @@ interface ExtHistoryJob {
   createdAt: string;
 }
 
+/** 历史条里的视图模型（API job 的轻量投影） */
+interface HistoryItem {
+  id: string;
+  maskId: string | null;
+  urls: string[];
+  createdAtLabel: string;
+}
+
+/**
+ * 下单上下文 —— 当前结果 / 历史记录都能下单。
+ *
+ * 刷新页面后 `results` 会清空，但历史记录里还留着这张图；下单不能因此
+ * 失效 ⇒ 把「模板 + 图 + 分镜 + 参考图」抽成独立快照，两条入口共用一个
+ * SpecModal。
+ */
+interface OrderContext {
+  template: ExtTemplate;
+  previewUrl: string;
+  selectedCell: number;
+  referenceImageUrls: string[];
+}
+
 /** 这个模板是不是「一张大图含 4/9 格」的宫格模板 */
 function gridCountOf(template: ExtTemplate | null): 4 | 9 | null {
   if (!template || template.outputMode !== "grid") return null;
@@ -280,9 +302,6 @@ export function ExtImageGenView({
   // 宫格 / 下单（2026-12-01）—— 模板与结果在**提交那一刻**快照下来，
   // 用户之后改模板不影响这一单 / 这次分格。
   const [lastTemplate, setLastTemplate] = useState<ExtTemplate | null>(null);
-  const [gridCandidateCount, setGridCandidateCount] = useState<4 | 9 | null>(
-    null
-  );
   const [selectedCell, setSelectedCell] = useState<number | null>(null);
   const [specOpen, setSpecOpen] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
@@ -290,6 +309,12 @@ export function ExtImageGenView({
   const [splitting, setSplitting] = useState(false);
   /** 正在下载的分镜 key（当前结果用 `cur-<i>`，历史用 `<jobId>-<i>`） */
   const [downloadingCell, setDownloadingCell] = useState<string | null>(null);
+
+  // 下单上下文（当前结果 / 历史共用）+ 历史宫格里选中的分镜
+  const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
+  const [historyCells, setHistoryCells] = useState<Record<string, number>>({});
+  /** 从历史条里点开的任务 —— 有值时舞台展示它（而不是当前结果） */
+  const [activeHistory, setActiveHistory] = useState<HistoryItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -504,6 +529,8 @@ export function ExtImageGenView({
     setError(null);
     setResults([]);
     setOrderNo(null);
+    setOrderContext(null);
+    setActiveHistory(null);
     setPhase("submitting");
 
     // 模板快照 —— 用户提交后再改模板，不影响这一单的宫格 / 下单规格
@@ -512,7 +539,6 @@ export function ExtImageGenView({
       : null;
     const gridCount = gridCountOf(chosen);
     setLastTemplate(chosen);
-    setGridCandidateCount(gridCount);
     setSelectedCell(gridCount ? 0 : null);
 
     // 只发服务端需要的字段 —— 不发 size（服务端默认 1024x1024）、
@@ -647,10 +673,11 @@ export function ExtImageGenView({
     setResults([]);
     setJobId(null);
     setLastTemplate(null);
-    setGridCandidateCount(null);
     setSelectedCell(null);
     setSpecOpen(false);
     setOrderNo(null);
+    setOrderContext(null);
+    setActiveHistory(null);
   };
 
   // ---------------------------------------------------------------------
@@ -691,50 +718,90 @@ export function ExtImageGenView({
     }
   };
 
-  const handleDownloadCell = () => {
-    const url = results[0] ?? null;
-    if (!gridCandidateCount || selectedCell === null || !url) {
-      toast.error("请先选一个分镜");
-      return;
+  // ---------------------------------------------------------------------
+  // 舞台（当前结果 / 历史）—— 两条入口共用同一套渲染 / 下载 / 下单
+  // ---------------------------------------------------------------------
+  const stageUrls = activeHistory ? activeHistory.urls : results;
+  const stageMaskId = activeHistory
+    ? activeHistory.maskId
+    : (lastTemplate?.id ?? selectedMask);
+  const stageTemplate = stageMaskId
+    ? (templates.find((t) => t.id === stageMaskId) ?? null)
+    : null;
+  const stageGridCount = gridCountOf(stageTemplate);
+  const stageComposite = stageUrls[0] ?? null;
+  const stageSelectedCell = stageGridCount
+    ? activeHistory
+      ? (historyCells[activeHistory.id] ?? 0)
+      : (selectedCell ?? 0)
+    : 0;
+  const stageGridLayout = stageGridCount ? gridLayoutOf(stageGridCount) : null;
+  const stageCells =
+    stageGridCount && stageComposite
+      ? Array.from({ length: stageGridCount }, (_, i) => ({
+          index: i,
+          key: activeHistory ? `${activeHistory.id}-${i}` : `cur-${i}`,
+        }))
+      : [];
+
+  const handleSelectStageCell = (index: number) => {
+    if (activeHistory) {
+      setHistoryCells((prev) => ({ ...prev, [activeHistory.id]: index }));
+    } else {
+      setSelectedCell(index);
     }
+  };
+
+  const handleDownloadStageCell = (index: number) => {
+    if (!stageGridCount || !stageComposite) return;
     void handleDownloadGridCell(
-      url,
-      gridCandidateCount,
-      selectedCell,
-      `cur-${selectedCell}`
+      stageComposite,
+      stageGridCount,
+      index,
+      activeHistory ? `${activeHistory.id}-${index}` : `cur-${index}`
     );
   };
 
-  const handleDownloadAllCells = () => {
-    const url = results[0] ?? null;
-    if (!gridCandidateCount || !url) return;
-    void handleDownloadAllCellsAt(url, gridCandidateCount);
+  const handleDownloadStageAll = () => {
+    if (!stageGridCount || !stageComposite) return;
+    void handleDownloadAllCellsAt(stageComposite, stageGridCount);
+  };
+
+  const handleDownloadStageSelected = () => {
+    if (!stageGridCount || !stageComposite) {
+      toast.error("当前不是宫格结果");
+      return;
+    }
+    handleDownloadStageCell(stageSelectedCell);
   };
 
   // ---------------------------------------------------------------------
   // 提交订单 —— 链接本身就是身份（eak_…），不需要登录
   // ---------------------------------------------------------------------
   const handleOpenSpec = () => {
-    if (!lastTemplate || results.length === 0 || orderNo) return;
-    if (gridCandidateCount && selectedCell === null) {
-      toast.error("请先在宫格图上选一个分镜");
-      return;
-    }
+    if (!stageTemplate || !stageComposite || orderNo) return;
+    setOrderContext({
+      template: stageTemplate,
+      previewUrl: stageComposite,
+      selectedCell: stageGridCount ? stageSelectedCell : 0,
+      referenceImageUrls: activeHistory ? [] : refImages,
+    });
     setSpecOpen(true);
   };
 
   const handleConfirmOrder = async (spec: SpecSelection) => {
-    if (!lastTemplate || results[0] == null) return;
+    const ctx = orderContext;
+    if (!ctx) return;
     setSubmittingOrder(true);
     try {
       const res = await fetch("/api/image-gen/orders", {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
-          maskId: lastTemplate.id,
-          demoPreviewUrl: results[0],
-          referenceImageUrls: refImages,
-          selectedCell: gridCandidateCount ? selectedCell : 0,
+          maskId: ctx.template.id,
+          demoPreviewUrl: ctx.previewUrl,
+          referenceImageUrls: ctx.referenceImageUrls,
+          selectedCell: ctx.selectedCell,
           ...spec,
         }),
       });
@@ -749,6 +816,7 @@ export function ExtImageGenView({
       }
       setOrderNo(json.orderNo);
       setSpecOpen(false);
+      setOrderContext(null);
       toast.success(`订单已提交：${json.orderNo}`);
     } catch {
       toast.error("提交订单失败，请稍后重试");
@@ -756,21 +824,6 @@ export function ExtImageGenView({
       setSubmittingOrder(false);
     }
   };
-
-  /** 宫格结果只有一张拼接大图；普通结果是 N 张 */
-  const compositeUrl = results[0] ?? null;
-  /** 宫格行列（4 = 2×2，9 = 3×3） */
-  const gridLayout = gridCandidateCount
-    ? gridLayoutOf(gridCandidateCount)
-    : null;
-  /** 当前结果的宫格 cell 列表（key 用下标 + 语义前缀，别把裸下标丢给 React） */
-  const gridCells =
-    gridCandidateCount && compositeUrl
-      ? Array.from({ length: gridCandidateCount }, (_, i) => ({
-          index: i,
-          key: `cur-${i}`,
-        }))
-      : [];
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 lg:overflow-hidden">
@@ -807,10 +860,10 @@ export function ExtImageGenView({
 
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         {/* ---------------- 左栏：输入 ---------------- */}
-        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-zinc-50 dark:bg-zinc-950 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
-          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-3 sm:p-4 space-y-3">
+        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-white dark:bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-5 py-5 space-y-6">
             {/* 模板 */}
-            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   <ImageIcon className="h-3.5 w-3.5" />
@@ -928,7 +981,7 @@ export function ExtImageGenView({
 
             {/* 模板必填变量 */}
             {requiredVars.length > 0 ? (
-              <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
+              <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   模板参数
                 </div>
@@ -981,7 +1034,7 @@ export function ExtImageGenView({
             ) : null}
 
             {/* 提示词 —— 两种模式同一个框，label/必填性随模板切换 */}
-            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 {selectedMask ? "追加提示词" : "提示词"}
                 {selectedMask ? null : <span className="text-red-500">*</span>}
@@ -1009,7 +1062,7 @@ export function ExtImageGenView({
             </section>
 
             {/* 参考图 */}
-            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
+            <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   <Upload className="h-3.5 w-3.5" />
@@ -1088,311 +1141,281 @@ export function ExtImageGenView({
           </div>
         </aside>
 
-        {/* ---------------- 右栏：结果 ---------------- */}
+        {/* ---------------- 右栏：工作区 ---------------- */}
         <main
           ref={mainRef}
-          className="flex-1 min-w-0 p-4 sm:p-6 lg:min-h-0 lg:overflow-y-auto scroll-mt-2"
+          className="flex-1 min-w-0 flex flex-col bg-zinc-100/60 dark:bg-zinc-950 lg:min-h-0 scroll-mt-2"
         >
-          {error ? (
-            <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
-              <div className="space-y-2">
-                <p>{error}</p>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={handleReset}
-                  className="h-7"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  清空重来
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          {phase === "polling" ? (
-            <div className="flex items-center gap-3 rounded-xl border border-violet-200/70 dark:border-violet-900/40 bg-violet-50/60 dark:bg-violet-950/20 px-4 py-3 text-violet-700 dark:text-violet-300">
-              <Loader2 className="h-5 w-5 animate-spin shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-medium">正在生成</p>
-                <p className="text-[11px] opacity-70 mt-0.5">
-                  一般需要 30~90 秒，完成后会自动显示
-                </p>
-              </div>
-            </div>
-          ) : null}
-
-          {results.length > 0 ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-                  生成结果
-                </h2>
-                {gridCandidateCount ? (
-                  <span className="text-[11px] text-zinc-400">
-                    点一格可单独下载 / 下单
-                  </span>
-                ) : null}
-              </div>
-
-              {gridCandidateCount && compositeUrl ? (
-                <div className="space-y-3">
-                  <div
-                    className={cn(
-                      "grid gap-2.5 sm:gap-3",
-                      gridCandidateCount === 9
-                        ? "grid-cols-2 sm:grid-cols-3"
-                        : "grid-cols-2"
-                    )}
-                  >
-                    {gridCells.map((cell) => (
-                      <GridCellCard
-                        key={cell.key}
-                        url={compositeUrl}
-                        index={cell.index}
-                        cols={gridLayout?.cols ?? 2}
-                        rows={gridLayout?.rows ?? 2}
-                        selected={selectedCell === cell.index}
-                        onSelect={() => setSelectedCell(cell.index)}
-                        onDownload={() =>
-                          void handleDownloadGridCell(
-                            compositeUrl,
-                            gridCandidateCount,
-                            cell.index,
-                            cell.key
-                          )
-                        }
-                        downloading={downloadingCell === cell.key}
-                      />
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleDownloadCell()}
-                      disabled={splitting || selectedCell === null}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      下载所选分镜
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleDownloadAllCells()}
-                      disabled={splitting}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      {splitting ? "分割中…" : "下载全部分镜"}
-                    </Button>
-                    <a
-                      href={downloadProxyUrl(compositeUrl, "mooncoda-grid.png")}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                    >
-                      <Download className="h-3 w-3" />
-                      下载整张
-                    </a>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                  {results.map((url, idx) => (
-                    <div
-                      key={url}
-                      className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
-                    >
-                      {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                      <img
-                        src={url}
-                        alt={`生成结果 ${idx + 1}`}
-                        className="w-full aspect-square object-cover"
-                      />
-                      <div className="p-2">
-                        <a
-                          href={downloadProxyUrl(
-                            url,
-                            `mooncoda-${idx + 1}.png`
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                        >
-                          <Download className="h-3 w-3" />
-                          下载
-                        </a>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 下单 —— 链接本身就是身份（eak_…），免登录 */}
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-6">
+            <div className="mx-auto w-full max-w-3xl space-y-5">
+              {/* 下单成功 */}
               {orderNo ? (
-                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs text-emerald-700 dark:text-emerald-300">
                   <p className="font-medium">订单已提交 · {orderNo}</p>
                   <p className="mt-1 text-emerald-600/80 dark:text-emerald-400/80">
                     工作室会尽快与你确认制作与交付。
                   </p>
                 </div>
-              ) : lastTemplate ? (
-                <Button
-                  size="sm"
-                  onClick={handleOpenSpec}
-                  className="bg-violet-600 hover:bg-violet-700 text-white"
-                >
-                  <ShoppingBag className="h-3.5 w-3.5" />
-                  选择此效果下单
-                </Button>
               ) : null}
 
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleReset}
-                className="h-8"
-              >
-                再生成一张
-              </Button>
-            </div>
-          ) : null}
-
-          {historyItems.length > 0 ? (
-            <section className={cn("space-y-4", results.length > 0 && "mt-8")}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                  <History className="h-3.5 w-3.5" />
-                  最近生成
+              {error ? (
+                <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
+                  <div className="space-y-2">
+                    <p>{error}</p>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={handleReset}
+                      className="h-7"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      清空重来
+                    </Button>
+                  </div>
                 </div>
-                <span className="text-[10px] text-zinc-400">本链接共用</span>
-              </div>
-              <div className="space-y-5">
-                {historyItems.map((item) => {
-                  const template = item.maskId
-                    ? (templates.find((t) => t.id === item.maskId) ?? null)
-                    : null;
-                  const count = gridCountOf(template);
-                  const layout = count ? gridLayoutOf(count) : null;
-                  const composite = item.urls[0] ?? null;
-                  const cells =
-                    count && composite
-                      ? Array.from({ length: count }, (_, i) => ({
-                          index: i,
-                          key: `${item.id}-${i}`,
-                        }))
-                      : [];
+              ) : null}
 
-                  return (
-                    <div key={item.id} className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[11px] text-zinc-400">
-                          {item.createdAtLabel}
-                        </div>
-                        {count && composite ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleDownloadAllCellsAt(composite, count)
-                            }
-                            disabled={splitting}
-                            className="text-[10px] text-violet-600 hover:text-violet-700 disabled:opacity-50 dark:text-violet-300"
-                          >
-                            下载全部 {count} 格
-                          </button>
-                        ) : null}
-                      </div>
+              {phase === "polling" ? (
+                <div className="flex items-center gap-3 rounded-xl border border-violet-200/70 dark:border-violet-900/40 bg-violet-50/60 dark:bg-violet-950/20 px-4 py-3 text-violet-700 dark:text-violet-300">
+                  <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium">正在生成</p>
+                    <p className="text-[11px] opacity-70 mt-0.5">
+                      一般需要 30~90 秒，完成后会自动显示
+                    </p>
+                  </div>
+                </div>
+              ) : null}
 
-                      {count && layout && composite ? (
-                        <div
-                          className={cn(
-                            "grid gap-2.5",
-                            count === 9 ? "grid-cols-3" : "grid-cols-2"
-                          )}
-                        >
-                          {cells.map((cell) => (
-                            <GridCellCard
-                              key={cell.key}
-                              url={composite}
-                              index={cell.index}
-                              cols={layout.cols}
-                              rows={layout.rows}
-                              onDownload={() =>
-                                void handleDownloadGridCell(
-                                  composite,
-                                  count,
-                                  cell.index,
-                                  cell.key
-                                )
-                              }
-                              downloading={downloadingCell === cell.key}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                          {item.urls.map((url, idx) => (
-                            <div
-                              key={url}
-                              className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
-                            >
-                              {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                              <img
-                                src={url}
-                                alt={`历史生成 ${idx + 1}`}
-                                className="w-full aspect-square object-cover"
-                              />
-                              <div className="p-2">
-                                <a
-                                  href={downloadProxyUrl(
-                                    url,
-                                    `mooncoda-${idx + 1}.png`
-                                  )}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                                >
-                                  <Download className="h-3 w-3" />
-                                  下载
-                                </a>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+              {/* 预览舞台 */}
+              <section className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+                    {activeHistory ? "历史预览" : "生成结果"}
+                  </h2>
+                  <div className="flex items-center gap-2">
+                    {activeHistory ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveHistory(null)}
+                        className="text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+                      >
+                        返回当前
+                      </button>
+                    ) : null}
+                    {stageGridCount ? (
+                      <span className="text-[11px] text-zinc-400">
+                        点一格可单独下载 / 下单
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {stageGridCount && stageComposite ? (
+                  <div className="space-y-3">
+                    <div
+                      className={cn(
+                        "grid gap-2.5 sm:gap-3",
+                        stageGridCount === 9
+                          ? "grid-cols-2 sm:grid-cols-3"
+                          : "grid-cols-2"
                       )}
+                    >
+                      {stageCells.map((cell) => (
+                        <GridCellCard
+                          key={cell.key}
+                          url={stageComposite}
+                          index={cell.index}
+                          cols={stageGridLayout?.cols ?? 2}
+                          rows={stageGridLayout?.rows ?? 2}
+                          selected={stageSelectedCell === cell.index}
+                          onSelect={() => handleSelectStageCell(cell.index)}
+                          onDownload={() => handleDownloadStageCell(cell.index)}
+                          downloading={downloadingCell === cell.key}
+                        />
+                      ))}
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        onClick={handleOpenSpec}
+                        disabled={!stageTemplate}
+                        className="bg-violet-600 hover:bg-violet-700 text-white"
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5" />
+                        选择此分镜下单
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleDownloadStageSelected}
+                        disabled={splitting}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        下载所选分镜
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleDownloadStageAll}
+                        disabled={splitting}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {splitting ? "分割中…" : "下载全部分镜"}
+                      </Button>
+                      <a
+                        href={downloadProxyUrl(
+                          stageComposite,
+                          "mooncoda-grid.png"
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                      >
+                        <Download className="h-3 w-3" />
+                        下载整张
+                      </a>
+                    </div>
+                  </div>
+                ) : stageUrls.length > 0 ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                      {stageUrls.map((url, idx) => (
+                        <div
+                          key={url}
+                          className="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
+                        >
+                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                          <img
+                            src={url}
+                            alt={`生成结果 ${idx + 1}`}
+                            className="w-full aspect-square object-cover"
+                          />
+                          <div className="p-2">
+                            <a
+                              href={downloadProxyUrl(
+                                url,
+                                `mooncoda-${idx + 1}.png`
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                            >
+                              <Download className="h-3 w-3" />
+                              下载
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        onClick={handleOpenSpec}
+                        disabled={!stageTemplate}
+                        className="bg-violet-600 hover:bg-violet-700 text-white"
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5" />
+                        选择此效果下单
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center">
+                    {historyLoading ? (
+                      <>
+                        <Loader2 className="h-8 w-8 animate-spin text-zinc-300 dark:text-zinc-700" />
+                        <p className="text-xs text-zinc-400">
+                          正在加载历史记录…
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500/15 to-fuchsia-500/10">
+                          <Sparkles className="h-6 w-6 text-violet-500" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                            开始生成
+                          </p>
+                          <p className="text-xs text-zinc-400">
+                            选一个模板（可选），写下提示词，然后点「生成」
+                          </p>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
 
-          {!error &&
-          phase !== "polling" &&
-          results.length === 0 &&
-          historyItems.length === 0 ? (
-            <div className="h-full min-h-[320px] flex flex-col items-center justify-center text-center gap-3">
-              {historyLoading ? (
-                <>
-                  <Loader2 className="h-8 w-8 animate-spin text-zinc-300 dark:text-zinc-700" />
-                  <p className="text-xs text-zinc-400">正在加载历史记录…</p>
-                </>
-              ) : (
-                <>
-                  <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-violet-500/15 to-fuchsia-500/10 flex items-center justify-center">
-                    <Sparkles className="h-6 w-6 text-violet-500" />
+                {!activeHistory && stageUrls.length > 0 ? (
+                  <div className="mt-3">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleReset}
+                      className="h-8"
+                    >
+                      再生成一张
+                    </Button>
                   </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
-                      开始生成
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      选一个模板（可选），写下提示词，然后点「生成」
-                    </p>
+                ) : null}
+              </section>
+            </div>
+          </div>
+
+          {/* 历史条 —— 横向缩略图，点一张载入上面的舞台 */}
+          {historyItems.length > 0 ? (
+            <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-4 sm:px-6 py-3 backdrop-blur">
+              <div className="mx-auto w-full max-w-3xl">
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    <History className="h-3.5 w-3.5" />
+                    最近生成 · {historyItems.length}
                   </div>
-                </>
-              )}
+                  <span className="text-[10px] text-zinc-400">本链接共用</span>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1">
+                  {historyItems.map((item) => {
+                    const template = item.maskId
+                      ? (templates.find((t) => t.id === item.maskId) ?? null)
+                      : null;
+                    const count = gridCountOf(template);
+                    const active = activeHistory?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveHistory(item)}
+                        className={cn(
+                          "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
+                          active
+                            ? "border-violet-500 ring-2 ring-violet-500/30"
+                            : "border-zinc-200 dark:border-zinc-800 hover:border-violet-300 dark:hover:border-violet-700"
+                        )}
+                        title={item.createdAtLabel}
+                      >
+                        {item.urls[0] ? (
+                          // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
+                          <img
+                            src={item.urls[0]}
+                            alt={item.createdAtLabel}
+                            className="aspect-square w-full object-cover"
+                          />
+                        ) : (
+                          <span className="block aspect-square w-full" />
+                        )}
+                        {count ? (
+                          <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[8px] text-white backdrop-blur">
+                            <LayoutGrid className="h-2 w-2" />
+                            {count}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           ) : null}
         </main>
@@ -1402,19 +1425,23 @@ export function ExtImageGenView({
       <SpecModal
         open={specOpen}
         template={
-          lastTemplate
+          orderContext
             ? {
-                maskId: lastTemplate.id,
-                name: lastTemplate.name,
-                previewUrl: lastTemplate.cover ?? "",
-                productTypeCode: lastTemplate.productTypeCode ?? null,
-                allowedSizes: lastTemplate.allowedSizes ?? null,
-                allowedAccessories: lastTemplate.allowedAccessories ?? null,
+                maskId: orderContext.template.id,
+                name: orderContext.template.name,
+                previewUrl: orderContext.template.cover ?? "",
+                productTypeCode: orderContext.template.productTypeCode ?? null,
+                allowedSizes: orderContext.template.allowedSizes ?? null,
+                allowedAccessories:
+                  orderContext.template.allowedAccessories ?? null,
               }
             : null
         }
         submitting={submittingOrder}
-        onClose={() => setSpecOpen(false)}
+        onClose={() => {
+          setSpecOpen(false);
+          setOrderContext(null);
+        }}
         onConfirm={(spec) => void handleConfirmOrder(spec)}
       />
     </div>

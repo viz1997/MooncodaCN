@@ -118,13 +118,15 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("GridCellCard");
     expect(src).toContain("gridLayoutOf");
     expect(src).toContain("分镜 {index + 1}");
-    expect(src).toContain("onSelect={() => setSelectedCell(cell.index)}");
+    expect(src).toContain("onSelect={() => handleSelectStageCell(cell.index)}");
   });
 
-  it("历史记录里的宫格也能切（不是只有当前结果）", () => {
+  it("历史记录里的宫格也能切（点缩略图载入舞台）", () => {
     const src = read(VIEW);
     expect(src).toContain("templates.find((t) => t.id === item.maskId)");
-    expect(src).toContain("下载全部 {count} 格");
+    expect(src).toContain("setActiveHistory(item)");
+    expect(src).toContain("activeHistory ? activeHistory.urls : results");
+    expect(src).toContain("handleDownloadStageAll");
   });
 
   it("能裁单格 / 全部下载（走同源代理，不污染 canvas）", () => {
@@ -147,12 +149,22 @@ describe("/ext 的下单入口", () => {
     expect(src).toContain("handleConfirmOrder");
   });
 
-  it("宫格先选分镜再下单（跟 demo 流同一口径）", () => {
+  it("宫格下单带上当前选中的分镜索引", () => {
     const src = read(VIEW);
-    expect(src).toContain("请先在宫格图上选一个分镜");
     expect(src).toContain(
-      "selectedCell: gridCandidateCount ? selectedCell : 0"
+      "selectedCell: stageGridCount ? stageSelectedCell : 0"
     );
+  });
+
+  it("刷新页面后仍能从历史记录下单（不依赖当前结果）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("OrderContext");
+    expect(src).toContain("orderContext");
+    expect(src).toContain("maskId: ctx.template.id");
+    expect(src).toContain("demoPreviewUrl: ctx.previewUrl");
+    expect(src).toContain("selectedCell: ctx.selectedCell");
+    expect(src).toContain("setActiveHistory(item)");
+    expect(src).toContain("选择此分镜下单");
   });
 
   it("提交到 /api/image-gen/orders，带代理商凭据头", () => {
