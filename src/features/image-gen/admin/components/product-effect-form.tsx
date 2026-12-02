@@ -35,6 +35,7 @@ import {
   updateProductEffectAdminAction,
   updatePromptTemplatePricesAction,
 } from "@/features/image-gen/admin/actions";
+import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import type { CatalogDictionaryView } from "@/features/image-gen/lib/catalog-dictionary-view";
 import { IMAGE_MODEL_LIST } from "@/features/image-gen/lib/image-models/types";
 import type {
@@ -444,11 +445,12 @@ export function ProductEffectForm({
       </Form.Item>
 
       <div className="grid grid-cols-2 gap-4">
-        <Form.Item label="预览图 URL">
-          <Input
+        <Form.Item label="预览图">
+          <ImageUploadInput
             value={previewUrl}
-            onChange={(e) => setPreviewUrl(e.target.value)}
-            placeholder="https://..."
+            onChange={setPreviewUrl}
+            label="预览图"
+            placeholder="也可以直接粘贴图片 URL"
           />
         </Form.Item>
         <Form.Item label="价格（分）">

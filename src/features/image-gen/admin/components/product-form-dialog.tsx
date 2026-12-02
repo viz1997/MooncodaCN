@@ -22,6 +22,7 @@ import {
   createProductAdminAction,
   updateProductAdminAction,
 } from "@/features/image-gen/admin/actions";
+import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import type { AdminProduct } from "@/features/image-gen/lib/db-products";
 
 /** ProductCategory 联合类型的可选项（与 image-gen-types.ProductCategory 对齐） */
@@ -133,8 +134,11 @@ export function ProductFormFields({ showCode = true }: { showCode?: boolean }) {
         <Form.Item name="category" label="分类">
           <Select options={CATEGORY_OPTIONS} />
         </Form.Item>
-        <Form.Item name="coverUrl" label="封面图 URL">
-          <Input placeholder="留空则用首个 AI 模板的封面" />
+        <Form.Item name="coverUrl" label="封面图">
+          <ImageUploadInput
+            label="封面图"
+            placeholder="留空则用首个 AI 模板的封面"
+          />
         </Form.Item>
       </div>
 

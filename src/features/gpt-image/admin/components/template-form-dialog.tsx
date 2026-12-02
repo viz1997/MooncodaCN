@@ -30,6 +30,7 @@ import {
   IMAGE_SIZES,
   type PromptTemplateView,
 } from "@/features/gpt-image/lib/types";
+import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 
 interface TemplateFormDialogProps {
   open: boolean;
@@ -510,11 +511,12 @@ export function TemplateFormDialog({
           </p>
         </Form.Item>
 
-        <Form.Item label="封面图 URL（可选）" className="!mb-0">
-          <Input
+        <Form.Item label="封面图（可选）" className="!mb-0">
+          <ImageUploadInput
             value={coverUrl}
-            onChange={(e) => setCoverUrl(e.target.value)}
-            placeholder="https://..."
+            onChange={setCoverUrl}
+            label="封面图"
+            placeholder="也可以直接粘贴图片 URL"
           />
         </Form.Item>
 

@@ -18,6 +18,7 @@ import {
   createProductLineAdminAction,
   updateProductLineAdminAction,
 } from "@/features/image-gen/admin/actions";
+import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import type { ProductLine } from "@/features/image-gen/lib/product-effect-types";
 
 interface ProductLineFormDialogProps {
@@ -220,8 +221,8 @@ export function ProductLineFormDialog({
           >
             <Input placeholder="leather_badge / badge / keychain..." />
           </Form.Item>
-          <Form.Item name="coverUrl" label="封面图 URL">
-            <Input placeholder="https://..." />
+          <Form.Item name="coverUrl" label="封面图">
+            <ImageUploadInput label="封面图" placeholder="https://..." />
           </Form.Item>
         </div>
 
