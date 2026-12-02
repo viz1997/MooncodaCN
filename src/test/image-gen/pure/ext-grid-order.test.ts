@@ -129,9 +129,12 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("handleDownloadStageAll");
   });
 
-  it("能裁单格 / 全部下载（走同源代理，不污染 canvas）", () => {
+  it("按识别出来的实际矩形裁剪（不是死按等分）", () => {
     const src = read(VIEW);
-    expect(src).toContain("cropGridCell");
+    expect(src).toContain("detectGridFromUrl");
+    expect(src).toContain("cropGridRegion");
+    expect(src).toContain("activeDetection");
+    expect(src).toContain("rect={activeDetection?.cells[cell.index]}");
     expect(src).toContain("下载所选分镜");
     expect(src).toContain("下载全部分镜");
   });

@@ -49,8 +49,11 @@ import {
   type SpecSelection,
 } from "@/features/image-gen/components/spec-modal";
 import {
-  cropGridCell,
+  cropGridRegion,
+  detectGridFromUrl,
   downloadDataUrl,
+  type GridDetection,
+  type GridRect,
   gridLayoutOf,
 } from "@/features/image-gen/lib/crop-grid";
 import { appendGridPrompt } from "@/features/image-gen/lib/grid-prompt";
@@ -161,6 +164,9 @@ function formatHistoryTime(iso: string): string {
 function GridCellCard({
   url,
   index,
+  rect,
+  imageWidth,
+  imageHeight,
   cols,
   rows,
   selected,
@@ -170,6 +176,10 @@ function GridCellCard({
 }: {
   url: string;
   index: number;
+  /** 智能识别出来的实际矩形；没有时退回等分 */
+  rect?: GridRect | undefined;
+  imageWidth?: number | undefined;
+  imageHeight?: number | undefined;
   cols: number;
   rows: number;
   selected?: boolean;
@@ -179,13 +189,37 @@ function GridCellCard({
 }) {
   const col = index % cols;
   const row = Math.floor(index / cols);
-  const posX = cols > 1 ? (col / (cols - 1)) * 100 : 0;
-  const posY = rows > 1 ? (row / (rows - 1)) * 100 : 0;
+  const hasRect =
+    rect !== undefined && imageWidth !== undefined && imageHeight !== undefined;
+
+  const rectW = Math.max(1, rect?.width ?? 1);
+  const rectH = Math.max(1, rect?.height ?? 1);
+  const bgSize = hasRect
+    ? `${((imageWidth ?? 0) / rectW) * 100}% ${((imageHeight ?? 0) / rectH) * 100}%`
+    : `${cols * 100}% ${rows * 100}%`;
+
+  const freeX = (imageWidth ?? 0) - rectW;
+  const freeY = (imageHeight ?? 0) - rectH;
+  const posX = hasRect
+    ? freeX > 0
+      ? ((rect?.x ?? 0) / freeX) * 100
+      : 0
+    : cols > 1
+      ? (col / (cols - 1)) * 100
+      : 0;
+  const posY = hasRect
+    ? freeY > 0
+      ? ((rect?.y ?? 0) / freeY) * 100
+      : 0
+    : rows > 1
+      ? (row / (rows - 1)) * 100
+      : 0;
 
   return (
     <div
+      style={{ aspectRatio: hasRect ? `${rectW} / ${rectH}` : "1 / 1" }}
       className={cn(
-        "group relative aspect-square overflow-hidden rounded-xl border bg-zinc-100 dark:bg-zinc-800",
+        "group relative overflow-hidden rounded-xl border bg-zinc-100 dark:bg-zinc-800",
         selected
           ? "border-violet-500 ring-2 ring-violet-500/30"
           : "border-zinc-200 dark:border-zinc-800"
@@ -205,7 +239,7 @@ function GridCellCard({
           className="block h-full w-full bg-no-repeat"
           style={{
             backgroundImage: `url("${url}")`,
-            backgroundSize: `${cols * 100}% ${rows * 100}%`,
+            backgroundSize: bgSize,
             backgroundPosition: `${posX}% ${posY}%`,
           }}
         />
@@ -681,43 +715,6 @@ export function ExtImageGenView({
   };
 
   // ---------------------------------------------------------------------
-  // 宫格分割 —— 把拼接大图裁成单个分镜下载
-  // ---------------------------------------------------------------------
-  /** 下载某一格（当前结果 / 历史共用） */
-  const handleDownloadGridCell = async (
-    url: string,
-    count: 4 | 9,
-    index: number,
-    key: string
-  ) => {
-    setDownloadingCell(key);
-    try {
-      const dataUrl = await cropGridCell(url, count, index);
-      downloadDataUrl(dataUrl, `mooncoda-${index + 1}.png`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "分格下载失败");
-    } finally {
-      setDownloadingCell(null);
-    }
-  };
-
-  /** 一次下载整组（当前结果 / 历史共用） */
-  const handleDownloadAllCellsAt = async (url: string, count: 4 | 9) => {
-    setSplitting(true);
-    try {
-      for (let i = 0; i < count; i += 1) {
-        const dataUrl = await cropGridCell(url, count, i);
-        downloadDataUrl(dataUrl, `mooncoda-${i + 1}.png`);
-        // 给浏览器一点间隔，否则连续下载容易被拦
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "分格下载失败");
-    } finally {
-      setSplitting(false);
-    }
-  };
-
   // ---------------------------------------------------------------------
   // 舞台（当前结果 / 历史）—— 两条入口共用同一套渲染 / 下载 / 下单
   // ---------------------------------------------------------------------
@@ -744,6 +741,47 @@ export function ExtImageGenView({
         }))
       : [];
 
+  // 智能识别分镜的实际位置（带缓存；切换舞台时重新识别）。
+  // 识别不出来 / 失败 ⇒ activeDetection 为 null，预览退回等分。
+  const [stageDetection, setStageDetection] = useState<{
+    url: string;
+    count: 4 | 9;
+    detection: GridDetection;
+  } | null>(null);
+  const [detecting, setDetecting] = useState(false);
+
+  useEffect(() => {
+    const url = stageComposite;
+    const count = stageGridCount;
+    if (!url || !count) {
+      setStageDetection(null);
+      setDetecting(false);
+      return;
+    }
+    let cancelled = false;
+    setDetecting(true);
+    detectGridFromUrl(url, count)
+      .then((detection) => {
+        if (!cancelled) setStageDetection({ url, count, detection });
+      })
+      .catch(() => {
+        if (!cancelled) setStageDetection(null);
+      })
+      .finally(() => {
+        if (!cancelled) setDetecting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stageComposite, stageGridCount]);
+
+  const activeDetection =
+    stageDetection &&
+    stageDetection.url === stageComposite &&
+    stageDetection.count === stageGridCount
+      ? stageDetection.detection
+      : null;
+
   const handleSelectStageCell = (index: number) => {
     if (activeHistory) {
       setHistoryCells((prev) => ({ ...prev, [activeHistory.id]: index }));
@@ -752,19 +790,53 @@ export function ExtImageGenView({
     }
   };
 
-  const handleDownloadStageCell = (index: number) => {
-    if (!stageGridCount || !stageComposite) return;
-    void handleDownloadGridCell(
-      stageComposite,
-      stageGridCount,
-      index,
-      activeHistory ? `${activeHistory.id}-${index}` : `cur-${index}`
-    );
+  const handleDownloadStageCell = async (index: number) => {
+    const url = stageComposite;
+    const count = stageGridCount;
+    if (!url || !count) return;
+    const key = activeHistory ? `${activeHistory.id}-${index}` : `cur-${index}`;
+    setDownloadingCell(key);
+    try {
+      let detection = activeDetection;
+      if (!detection) {
+        detection = await detectGridFromUrl(url, count);
+        setStageDetection({ url, count, detection });
+      }
+      const rect = detection.cells[index];
+      if (!rect) throw new Error("无法识别分镜位置");
+      const dataUrl = await cropGridRegion(url, rect);
+      downloadDataUrl(dataUrl, `mooncoda-${index + 1}.png`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "分格下载失败");
+    } finally {
+      setDownloadingCell(null);
+    }
   };
 
-  const handleDownloadStageAll = () => {
-    if (!stageGridCount || !stageComposite) return;
-    void handleDownloadAllCellsAt(stageComposite, stageGridCount);
+  const handleDownloadStageAll = async () => {
+    const url = stageComposite;
+    const count = stageGridCount;
+    if (!url || !count) return;
+    setSplitting(true);
+    try {
+      let detection = activeDetection;
+      if (!detection) {
+        detection = await detectGridFromUrl(url, count);
+        setStageDetection({ url, count, detection });
+      }
+      for (let i = 0; i < detection.cells.length; i += 1) {
+        const rect = detection.cells[i];
+        if (!rect) continue;
+        const dataUrl = await cropGridRegion(url, rect);
+        downloadDataUrl(dataUrl, `mooncoda-${i + 1}.png`);
+        // 给浏览器一点间隔，否则连续下载容易被拦
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "分格下载失败");
+    } finally {
+      setSplitting(false);
+    }
   };
 
   const handleDownloadStageSelected = () => {
@@ -772,7 +844,7 @@ export function ExtImageGenView({
       toast.error("当前不是宫格结果");
       return;
     }
-    handleDownloadStageCell(stageSelectedCell);
+    void handleDownloadStageCell(stageSelectedCell);
   };
 
   // ---------------------------------------------------------------------
@@ -1206,7 +1278,9 @@ export function ExtImageGenView({
                     ) : null}
                     {stageGridCount ? (
                       <span className="text-[11px] text-zinc-400">
-                        点一格可单独下载 / 下单
+                        {detecting
+                          ? "正在识别分镜位置…"
+                          : "点一格可单独下载 / 下单"}
                       </span>
                     ) : null}
                   </div>
@@ -1227,11 +1301,16 @@ export function ExtImageGenView({
                           key={cell.key}
                           url={stageComposite}
                           index={cell.index}
+                          rect={activeDetection?.cells[cell.index]}
+                          imageWidth={activeDetection?.width}
+                          imageHeight={activeDetection?.height}
                           cols={stageGridLayout?.cols ?? 2}
                           rows={stageGridLayout?.rows ?? 2}
                           selected={stageSelectedCell === cell.index}
                           onSelect={() => handleSelectStageCell(cell.index)}
-                          onDownload={() => handleDownloadStageCell(cell.index)}
+                          onDownload={() =>
+                            void handleDownloadStageCell(cell.index)
+                          }
                           downloading={downloadingCell === cell.key}
                         />
                       ))}
