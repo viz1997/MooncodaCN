@@ -140,7 +140,7 @@ describe("免登录页组件", () => {
     const src = read(VIEW);
     expect(src).toContain("body.maskId = selectedMask");
     // 2026-12-01：prompt 先过宫格后缀（appendGridPrompt），再按需带上
-    expect(src).toContain("body.prompt = finalPrompt");
+    expect(src).toContain("body.prompt = userPromptBlock");
     // 尺寸和模型由服务端定（模板推荐 + 白名单兜底）
     expect(src).not.toContain("body.size");
     expect(src).not.toContain("body.model");

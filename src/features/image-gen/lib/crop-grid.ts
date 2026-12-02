@@ -1,31 +1,35 @@
 /**
- * 宫格图「分格」—— 识别实际分镜位置并裁出局部（2026-12-02 升级）
+ * 宫格图「分格」—— 识别每个分镜的实际内容区域（2026-12-02 重写）
  *
- * 早期版本按「图片宽高 ÷ N」等分裁切。真实模型出的宫格图经常带：
- *   - 外边距（白边 / 底色边）
- *   - 分镜之间的间隔条（gutter）
- *   - 轻微偏移（不是精确的 1/2、1/3 切分）
- * 等分裁出来就会把隔壁分镜切进来、或者带一条白边。
+ * ## 为什么又重写
  *
- * 现在：
- *   1. **智能识别**（`detectGridCells`）—— 纯函数，输入 RGBA 像素：
- *      - 从图片四边估出背景色；
- *      - 按列 / 行算「背景色覆盖率」，找出每条预期分界附近的**整列/整行
- *        背景带**（真实的间隔条 / 白边）；
- *      - 用这些带定位每个分镜的实际矩形；
- *      - 识别不出来 / 结果不合理 ⇒ 退回等分（confidence = 0）。
- *   2. **按矩形裁**（`cropGridRegion`）—— 预览用 CSS background 按同一个
- *      矩形取景，下载用 canvas 按同一个矩形裁剪。两边口径完全一致。
+ * 前两版分别按「等分」和「背景色分隔带」切，真实效果图里还是会切到内容：
+ *   - 分镜是圆形徽章 / 主体，外圈有柔和阴影，背景色带并不干净；
+ *   - 模型有时**根本没出宫格**（一整张单图），任何切分都会把画面切成局部。
+ *
+ * 现在的口径：
+ *
+ * 1. **先判断这张图到底是不是宫格**
+ *    - 估背景色（图片四边的众数颜色）；
+ *    - 在每个名义单元格里找「强内容」（与背景色差 > 60）；
+ *    - 检查内部边界两侧：如果两侧都是强内容、且颜色接近（同一个物体跨过
+ *      边界），说明是一整张单图 ⇒ **不分割**，整张显示；
+ *    - 边框颜色不统一 / 某些格子没有内容 ⇒ 也不猜，整张显示。
+ * 2. **是宫格才切，且切的是「内容包围盒」**
+ *    - 每个名义单元格里，取所有内容像素的 bbox（用更宽松的阈值，把阴影/
+ *      浅色边缘也算进去 —— 宁可多留一点背景，也不切内容）；
+ *    - bbox 外扩一点 padding 再裁；预览和下载用**同一个矩形**。
+ *
+ * 识别不出来 / 不是宫格时：`isGrid = false`，`cells = [整张图]`，页面整张
+ * 显示（可下载 / 引用 / 下单），不会再切成局部。
  *
  * ## 为什么走同源代理
  *
- * R2 公网 URL 没配 `Access-Control-Allow-Origin` ⇒ 直接画到 canvas 会污染，
- * `toDataURL()` / `getImageData()` 抛 SecurityError；加 `crossOrigin="anonymous"`
- * 又直接 onerror。远程 URL 一律走 `/api/image-gen/thumbnail` 同源代理 → blob
- * URL → 画图，双向同源，不污染。
+ * R2 公网 URL 没配 `Access-Control-Allow-Origin` ⇒ canvas 会被污染，
+ * `getImageData()` / `toDataURL()` 抛 SecurityError。远程图统一走
+ * `/api/image-gen/thumbnail` 同源代理 → blob URL → 画图。
  *
- * 纯浏览器工具（document / canvas）⇒ 只能在客户端用；`detectGridCells`
- * 是零依赖纯函数，可以进单元测试。
+ * `detectGridCells` 是零依赖纯函数，可以进单元测试。
  */
 
 import { loadImageElement } from "@/features/canvas/lib/stitch-images";
@@ -40,16 +44,17 @@ export interface GridRect {
 
 /** 宫格识别结果 */
 export interface GridDetection {
-  /** 原图宽高（像素） */
   width: number;
   height: number;
-  /** 每个分镜的实际矩形（row-major） */
+  /** 分镜矩形；**不是宫格时只有一个 = 整张图** */
   cells: GridRect[];
-  /** 0..1 —— 识别到的分隔边比例；0 = 退回等分 */
+  /** 0..1 —— 宫格判定的置信度 */
   confidence: number;
+  /** 这张图是不是可分割的宫格 */
+  isGrid: boolean;
 }
 
-/** 候选数 → 行列布局（跟 QuadrantGridPicker 的 layoutOf 同一口径） */
+/** 候选数 → 行列布局 */
 export function gridLayoutOf(
   candidateCount: number
 ): { cols: number; rows: number } | null {
@@ -59,7 +64,7 @@ export function gridLayoutOf(
   return null;
 }
 
-/** 等分矩形 —— 识别失败时的兜底 */
+/** 等分矩形 —— 仅作为测试 / 兜底参考 */
 export function equalGridRects(
   width: number,
   height: number,
@@ -92,7 +97,7 @@ interface BackgroundEstimate {
   dominance: number;
 }
 
-/** 从图片四边估算背景色（宫格外边距 / 间隔条的常见颜色） */
+/** 从图片四边估算背景色 */
 function estimateBackground(
   pixels: Uint8ClampedArray,
   width: number,
@@ -148,215 +153,174 @@ function estimateBackground(
   };
 }
 
-/** 每一列 / 每一行的「背景色覆盖率」（0..1） */
-function computeBgScores(
-  pixels: Uint8ClampedArray,
-  width: number,
-  height: number,
-  bg: BackgroundEstimate,
-  tolerance: number
-): { cols: Float32Array; rows: Float32Array } {
-  const tol2 = tolerance * tolerance;
-  const cols = new Float32Array(width);
-  const rows = new Float32Array(height);
-
-  const isBg = (x: number, y: number): boolean => {
-    const i = (y * width + x) * 4;
-    const dr = (pixels[i] ?? 0) - bg.r;
-    const dg = (pixels[i + 1] ?? 0) - bg.g;
-    const db = (pixels[i + 2] ?? 0) - bg.b;
-    return dr * dr + dg * dg + db * db <= tol2;
-  };
-
-  const stepY = Math.max(1, Math.floor(height / 240));
-  for (let x = 0; x < width; x += 1) {
-    let hits = 0;
-    let total = 0;
-    for (let y = 0; y < height; y += stepY) {
-      if (isBg(x, y)) hits += 1;
-      total += 1;
-    }
-    cols[x] = total > 0 ? hits / total : 0;
-  }
-
-  const stepX = Math.max(1, Math.floor(width / 240));
-  for (let y = 0; y < height; y += 1) {
-    let hits = 0;
-    let total = 0;
-    for (let x = 0; x < width; x += stepX) {
-      if (isBg(x, y)) hits += 1;
-      total += 1;
-    }
-    rows[y] = total > 0 ? hits / total : 0;
-  }
-
-  return { cols, rows };
-}
-
-interface BoundaryBand {
-  start: number;
-  end: number;
-  detected: boolean;
-}
+const STRONG_TOLERANCE = 60;
+const BBOX_TOLERANCE = 38;
+const BG_MIN_DOMINANCE = 0.5;
+const CELL_MIN_CONTENT_RATIO = 0.005;
+const CONTINUITY_LIMIT = 0.2;
 
 /**
- * 在预期分界附近找一条「整列 / 整行都是背景色」的带。
- *
- * 找到的是间隔条（gutter）或白边的**整段范围**；裁剪时左格止于带起点、
- * 右格始于带终点，间隔条就被排除掉了。
- */
-function findBoundaryBand(
-  scores: Float32Array,
-  expected: number,
-  search: number,
-  strong: number
-): BoundaryBand {
-  const lo = Math.max(0, Math.round(expected - search));
-  const hi = Math.min(scores.length - 1, Math.round(expected + search));
-
-  let best: { start: number; end: number; dist: number } | null = null;
-  let runStart = -1;
-  for (let i = lo; i <= hi + 1; i += 1) {
-    const on = i <= hi && (scores[i] ?? 0) >= strong;
-    if (on && runStart < 0) runStart = i;
-    if (!on && runStart >= 0) {
-      const start = runStart;
-      const end = i - 1;
-      const center = (start + end) / 2;
-      const dist = Math.abs(center - expected);
-      if (
-        !best ||
-        dist < best.dist ||
-        (dist === best.dist && end - start > best.end - best.start)
-      ) {
-        best = { start, end, dist };
-      }
-      runStart = -1;
-    }
-  }
-
-  if (!best) {
-    return {
-      start: Math.round(expected),
-      end: Math.round(expected),
-      detected: false,
-    };
-  }
-  return { start: best.start, end: best.end, detected: true };
-}
-
-/**
- * 智能识别宫格分镜位置（纯函数）。
- *
- * @param pixels          RGBA 像素（长度 = width * height * 4）
- * @param width           图片宽（分析用分辨率）
- * @param height          图片高
- * @param candidateCount  2 / 4 / 9
+ * 判断这张图是不是宫格、以及每个宫格的实际内容矩形（纯函数）。
  */
 export function detectGridCells(
   pixels: Uint8ClampedArray,
   width: number,
   height: number,
-  candidateCount: number,
-  opts: { tolerance?: number } = {}
+  candidateCount: number
 ): GridDetection {
+  const whole: GridRect = { x: 0, y: 0, width, height };
   const fallback: GridDetection = {
     width,
     height,
-    cells: equalGridRects(width, height, candidateCount),
+    cells: [whole],
     confidence: 0,
+    isGrid: false,
   };
+
   const layout = gridLayoutOf(candidateCount);
-  if (!layout || width < 8 || height < 8) return fallback;
+  if (!layout || width < 16 || height < 16) return fallback;
 
-  const tolerance = opts.tolerance ?? 30;
   const background = estimateBackground(pixels, width, height);
-  // 边框颜色不够统一 ⇒ 分不清「背景」和「内容」，不猜，退回等分
-  if (!background || background.dominance < 0.6) return fallback;
+  if (!background || background.dominance < BG_MIN_DOMINANCE) return fallback;
 
-  const { cols: colScores, rows: rowScores } = computeBgScores(
-    pixels,
-    width,
-    height,
-    background,
-    tolerance
-  );
+  const distSq = (x: number, y: number): number => {
+    const i = (y * width + x) * 4;
+    const dr = (pixels[i] ?? 0) - background.r;
+    const dg = (pixels[i + 1] ?? 0) - background.g;
+    const db = (pixels[i + 2] ?? 0) - background.b;
+    return dr * dr + dg * dg + db * db;
+  };
+  const strongTol2 = STRONG_TOLERANCE * STRONG_TOLERANCE;
+  const bboxTol2 = BBOX_TOLERANCE * BBOX_TOLERANCE;
+  const isStrong = (x: number, y: number) => distSq(x, y) > strongTol2;
+  const isContent = (x: number, y: number) => distSq(x, y) > bboxTol2;
 
-  const strong = 0.97;
+  const nominal = equalGridRects(width, height, candidateCount);
   const cellW = width / layout.cols;
   const cellH = height / layout.rows;
-  // 搜索范围给宽一点：分界偏得多也能找到背景带（切点仍落在背景上，安全）
-  const searchX = Math.max(3, Math.round(cellW * 0.35));
-  const searchY = Math.max(3, Math.round(cellH * 0.35));
+  const sampleStep = Math.max(1, Math.floor(Math.min(width, height) / 200));
 
-  // 整张图几乎全是背景色 ⇒ 没有内容可切，退回等分
-  let allBgCols = true;
-  for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 200))) {
-    if ((colScores[x] ?? 0) < strong - 0.05) {
-      allBgCols = false;
-      break;
+  // 1) 每个格子都要有足够多的强内容；否则不像宫格
+  for (const cell of nominal) {
+    let strongCount = 0;
+    let total = 0;
+    for (let y = cell.y; y < cell.y + cell.height; y += sampleStep) {
+      for (let x = cell.x; x < cell.x + cell.width; x += sampleStep) {
+        if (isStrong(x, y)) strongCount += 1;
+        total += 1;
+      }
+    }
+    if (total > 0 && strongCount / total < CELL_MIN_CONTENT_RATIO) {
+      return fallback;
     }
   }
-  let allBgRows = true;
-  for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 200))) {
-    if ((rowScores[y] ?? 0) < strong - 0.05) {
-      allBgRows = false;
-      break;
-    }
-  }
-  if (allBgCols && allBgRows) return fallback;
 
-  // 切点放在「背景带的正中间」—— 切点永远落在背景像素上,不会切到分镜内容。
-  // 宽白底（分镜本身也是白底）最多让每格多留一点白,不会缺内容。
-  const xCuts: number[] = [];
-  let found = 0;
+  // 2) 内部边界两侧如果是「同一块内容」⇒ 这是单图，不是宫格
+  const d = Math.max(2, Math.round(cellW * 0.01));
+  const colorDistSq = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number
+  ): number => {
+    const ai = (ay * width + ax) * 4;
+    const bi = (by * width + bx) * 4;
+    const dr = (pixels[ai] ?? 0) - (pixels[bi] ?? 0);
+    const dg = (pixels[ai + 1] ?? 0) - (pixels[bi + 1] ?? 0);
+    const db = (pixels[ai + 2] ?? 0) - (pixels[bi + 2] ?? 0);
+    return dr * dr + dg * dg + db * db;
+  };
+  const similarTol2 = 60 * 60;
+
   for (let k = 1; k < layout.cols; k += 1) {
-    const expected = (width * k) / layout.cols;
-    const band = findBoundaryBand(colScores, expected, searchX, strong);
-    if (band.detected) found += 1;
-    xCuts.push(
-      band.detected
-        ? Math.round((band.start + band.end) / 2)
-        : Math.round(expected)
-    );
-  }
-
-  const yCuts: number[] = [];
-  for (let k = 1; k < layout.rows; k += 1) {
-    const expected = (height * k) / layout.rows;
-    const band = findBoundaryBand(rowScores, expected, searchY, strong);
-    if (band.detected) found += 1;
-    yCuts.push(
-      band.detected
-        ? Math.round((band.start + band.end) / 2)
-        : Math.round(expected)
-    );
-  }
-
-  // 外边距**不往里收** —— 白边留着最多是不好看,往里收可能切到分镜内容。
-  const xEdges: number[] = [0, ...xCuts, width];
-  const yEdges: number[] = [0, ...yCuts, height];
-
-  const minCellW = Math.max(2, Math.floor(width / (layout.cols * 3)));
-  const minCellH = Math.max(2, Math.floor(height / (layout.rows * 3)));
-
-  const cells: GridRect[] = [];
-  for (let row = 0; row < layout.rows; row += 1) {
-    for (let col = 0; col < layout.cols; col += 1) {
-      const x0 = xEdges[col] ?? 0;
-      const x1 = xEdges[col + 1] ?? width;
-      const y0 = yEdges[row] ?? 0;
-      const y1 = yEdges[row + 1] ?? height;
-      const w = x1 - x0;
-      const h = y1 - y0;
-      if (w < minCellW || h < minCellH) return fallback;
-      cells.push({ x: x0, y: y0, width: w, height: h });
+    const cut = Math.round((width * k) / layout.cols);
+    let total = 0;
+    let similar = 0;
+    for (let y = 0; y < height; y += sampleStep) {
+      total += 1;
+      if (
+        isStrong(cut - d, y) &&
+        isStrong(cut + d, y) &&
+        colorDistSq(cut - d, y, cut + d, y) <= similarTol2
+      ) {
+        similar += 1;
+      }
     }
+    if (total > 0 && similar / total > CONTINUITY_LIMIT) return fallback;
+  }
+  for (let k = 1; k < layout.rows; k += 1) {
+    const cut = Math.round((height * k) / layout.rows);
+    let total = 0;
+    let similar = 0;
+    for (let x = 0; x < width; x += sampleStep) {
+      total += 1;
+      if (
+        isStrong(x, cut - d) &&
+        isStrong(x, cut + d) &&
+        colorDistSq(x, cut - d, x, cut + d) <= similarTol2
+      ) {
+        similar += 1;
+      }
+    }
+    if (total > 0 && similar / total > CONTINUITY_LIMIT) return fallback;
   }
 
-  const boundaries = layout.cols - 1 + layout.rows - 1;
-  const confidence = boundaries > 0 ? found / boundaries : 0;
-  return { width, height, cells, confidence };
+  // 3) 每个格子的内容包围盒（在名义单元格 ±2% 内找，轻微越界也能包住）
+  const maxOverlap = Math.max(1, Math.round(Math.min(cellW, cellH) * 0.02));
+  const boxes: GridRect[] = [];
+  for (const cell of nominal) {
+    const x0 = Math.max(0, cell.x - maxOverlap);
+    const y0 = Math.max(0, cell.y - maxOverlap);
+    const x1 = Math.min(width, cell.x + cell.width + maxOverlap);
+    const y1 = Math.min(height, cell.y + cell.height + maxOverlap);
+    let minX = x1;
+    let maxX = x0 - 1;
+    let minY = y1;
+    let maxY = y0 - 1;
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        if (!isContent(x, y)) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < minX || maxY < minY) return fallback;
+    boxes.push({
+      x: minX,
+      y: minY,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+    });
+  }
+
+  // 四个 / 九个格子的大小应该在同一量级，否则不像宫格
+  const areas = boxes.map((b) => b.width * b.height);
+  const maxArea = Math.max(...areas);
+  const minArea = Math.max(1, Math.min(...areas));
+  if (maxArea / minArea > 4) return fallback;
+
+  // 4) 外扩一点点 padding（宁可多留背景，也不切内容），
+  //    但**最多越过名义单元格 2%**，避免把隔壁分镜带进来。
+  const cells = boxes.map((box, i) => {
+    const nominalCell = nominal[i]!;
+    const pad = Math.max(
+      2,
+      Math.round(Math.min(box.width, box.height) * 0.015)
+    );
+    const leftLimit = nominalCell.x - maxOverlap;
+    const topLimit = nominalCell.y - maxOverlap;
+    const rightLimit = nominalCell.x + nominalCell.width + maxOverlap;
+    const bottomLimit = nominalCell.y + nominalCell.height + maxOverlap;
+    const x = Math.max(0, leftLimit, box.x - pad);
+    const y = Math.max(0, topLimit, box.y - pad);
+    const right = Math.min(width, rightLimit, box.x + box.width + pad);
+    const bottom = Math.min(height, bottomLimit, box.y + box.height + pad);
+    return { x, y, width: right - x, height: bottom - y };
+  });
+
+  return { width, height, cells, confidence: 1, isGrid: true };
 }
 
 // ============================================
@@ -365,7 +329,7 @@ export function detectGridCells(
 
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 const detectionCache = new Map<string, Promise<GridDetection>>();
-const ANALYSIS_MAX = 1024;
+const ANALYSIS_MAX = 512;
 
 function loadCachedImage(url: string): Promise<HTMLImageElement> {
   let pending = imageCache.get(url);
@@ -377,10 +341,7 @@ function loadCachedImage(url: string): Promise<HTMLImageElement> {
   return pending;
 }
 
-/**
- * 加载图片 → 缩到分析分辨率 → 智能识别 → 把矩形换算回原图坐标。
- * 同一个 URL + 候选数只算一次。
- */
+/** 加载图片 → 缩到分析分辨率 → 识别 → 矩形换算回原图坐标 */
 export function detectGridFromUrl(
   url: string,
   candidateCount: 4 | 9
@@ -412,6 +373,7 @@ export function detectGridFromUrl(
         width,
         height,
         confidence: detected.confidence,
+        isGrid: detected.isGrid,
         cells: detected.cells.map((rect) => ({
           x: Math.round(rect.x * inverse),
           y: Math.round(rect.y * inverse),
@@ -451,8 +413,7 @@ export async function cropGridRegion(
 /**
  * 老接口：按等分裁第 `cellIdx` 格。
  *
- * @deprecated 页面现在用 `detectGridFromUrl` + `cropGridRegion` 按实际位置裁；
- * 这个保留给单元测试 / 兜底调用。
+ * @deprecated 页面现在用 `detectGridFromUrl` + `cropGridRegion`；保留给测试/兜底。
  */
 export async function cropGridCell(
   url: string,

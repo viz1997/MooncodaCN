@@ -24,6 +24,17 @@ export function isGridCompositeCandidateCount(candidateCount: number): boolean {
   return candidateCount === 4 || candidateCount === 9;
 }
 
+/** 宫格布局指令（4 / 9）；其它候选数返回空串 */
+export function buildGridInstruction(candidateCount: number): string {
+  if (candidateCount === 4) {
+    return "以 2×2 四宫格布局，单张图内含 4 个候选方案（每格独立构图、风格一致、互不重叠）";
+  }
+  if (candidateCount === 9) {
+    return "以 3×3 九宫格布局，单张图内含 9 个候选方案（每格独立构图、风格一致、互不重叠）";
+  }
+  return "";
+}
+
 /**
  * 给 prompt 追加宫格布局指令。
  *
@@ -34,11 +45,6 @@ export function appendGridPrompt(
   prompt: string,
   candidateCount: number
 ): string {
-  if (candidateCount === 4) {
-    return `${prompt}，以 2×2 四宫格布局，单张图内含 4 个候选方案（每格独立构图、风格一致、互不重叠）`;
-  }
-  if (candidateCount === 9) {
-    return `${prompt}，以 3×3 九宫格布局，单张图内含 9 个候选方案（每格独立构图、风格一致、互不重叠）`;
-  }
-  return prompt;
+  const instruction = buildGridInstruction(candidateCount);
+  return instruction ? `${prompt}，${instruction}` : prompt;
 }

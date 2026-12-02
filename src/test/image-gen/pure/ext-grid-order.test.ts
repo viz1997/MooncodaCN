@@ -107,10 +107,22 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("gridCountOf");
   });
 
-  it("提交前追加宫格后缀（用户没写追加提示词也发）", () => {
+  it("宫格指令 + 用户输入放到模板前面（promptFirst，避免被截断）", () => {
     const src = read(VIEW);
-    expect(src).toContain("appendGridPrompt(trimmed");
-    expect(src).toContain("body.prompt = finalPrompt");
+    expect(src).toContain("buildGridInstruction(gridCount");
+    expect(src).toContain("body.prompt = userPromptBlock");
+    expect(src).toContain("body.promptFirst = true");
+    // 服务端真的支持前置
+    const route = read("src/app/api/image-gen/submit/route.ts");
+    expect(route).toContain("promptFirst?: boolean");
+    expect(route).toContain("body.promptFirst");
+  });
+
+  it("识别不是宫格时整张显示，不硬切", () => {
+    const src = read(VIEW);
+    expect(src).toContain("stageIsGrid");
+    expect(src).toContain("未识别到可分割的宫格，按整张显示");
+    expect(src).toContain("activeDetection?.isGrid");
   });
 
   it("出图后把拼接大图切成可见的分镜卡（点一格可下单）", () => {
@@ -154,9 +166,7 @@ describe("/ext 的下单入口", () => {
 
   it("宫格下单带上当前选中的分镜索引", () => {
     const src = read(VIEW);
-    expect(src).toContain(
-      "selectedCell: stageGridCount ? stageSelectedCell : 0"
-    );
+    expect(src).toContain("selectedCell: stageIsGrid ? stageSelectedCell : 0");
   });
 
   it("刷新页面后仍能从历史记录下单（不依赖当前结果）", () => {
@@ -188,7 +198,7 @@ describe("/ext 的历史即时性与参考图", () => {
     const src = read(VIEW);
     expect(src).toContain(`current:\${jobId}`);
     expect(src).toContain("isCurrent");
-    expect(src).toContain("返回当前");
+    expect(src).toContain("当前结果");
     expect(src).toContain("当前");
   });
 
@@ -200,6 +210,21 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).toContain("/api/public/upload");
     expect(src).toContain("引用整张原图");
     expect(src).toContain("onQuote");
+  });
+
+  it("参考图可以点开放大预览", () => {
+    const src = read(VIEW);
+    expect(src).toContain("setPreviewUrl(url)");
+    expect(src).toContain("previewUrl");
+    expect(src).toContain("关闭预览");
+  });
+
+  it("不再有顶部 header，品牌放进左侧面板；舞台有「当前 / 历史」切换", () => {
+    const src = read(VIEW);
+    expect(src).not.toContain("<header");
+    expect(src).toContain("品牌 / 配额");
+    expect(src).toContain("当前结果");
+    expect(src).toContain("历史预览");
   });
 });
 

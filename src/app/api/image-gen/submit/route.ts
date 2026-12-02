@@ -66,6 +66,13 @@ interface PublicGenerateRequest {
   imageUrls?: string[];
   maskId?: string;
   prompt?: string;
+  /**
+   * 2026-12-02：把 prompt 放到模板 prompt **前面**（默认追加在末尾）。
+   *
+   * 模板动辄上千字，追加在末尾容易被上游截断 —— 用户改了提示词也看不出来。
+   * 代理商免登录页用它把「宫格指令 + 用户输入」顶到最前面。
+   */
+  promptFirst?: boolean;
   size?: string;
   params?: Record<string, string>; // 用户填入的变量取值,优先于 defaultValue
   /**
@@ -253,12 +260,18 @@ export async function POST(req: NextRequest) {
           resolvedPrompt = `${stylePrompt}\n\n${resolvedPrompt}`;
         }
         prompt = userPrompt
-          ? `${resolvedPrompt}\n\n${userPrompt}`
+          ? body.promptFirst
+            ? `${userPrompt}\n\n${resolvedPrompt}`
+            : `${resolvedPrompt}\n\n${userPrompt}`
           : resolvedPrompt;
       } else if (userPrompt) {
         // 模板无 prompt 但用户填了 → 用用户 prompt 兜底;若同时带了
-        // stylePrompt 也保留为前置(同上 prepend 兜底逻辑)。
-        prompt = stylePrompt ? `${stylePrompt}\n\n${userPrompt}` : userPrompt;
+        // stylePrompt 也保留(默认前置, promptFirst 时放到用户输入之后)。
+        prompt = stylePrompt
+          ? body.promptFirst
+            ? `${userPrompt}\n\n${stylePrompt}`
+            : `${stylePrompt}\n\n${userPrompt}`
+          : userPrompt;
       } else if (stylePrompt) {
         // 极端兜底:模板没 prompt、用户也没填、但有 stylePrompt → 仅用风
         // 格 prompt 出图(罕见,降级不阻断)

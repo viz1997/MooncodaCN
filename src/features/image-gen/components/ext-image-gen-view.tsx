@@ -57,7 +57,7 @@ import {
   type GridRect,
   gridLayoutOf,
 } from "@/features/image-gen/lib/crop-grid";
-import { appendGridPrompt } from "@/features/image-gen/lib/grid-prompt";
+import { buildGridInstruction } from "@/features/image-gen/lib/grid-prompt";
 import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
 import { cn } from "@/lib/utils";
 
@@ -368,6 +368,8 @@ export function ExtImageGenView({
   const [downloadingCell, setDownloadingCell] = useState<string | null>(null);
   /** 正在「引用为参考图」的分镜 key */
   const [quotingCell, setQuotingCell] = useState<string | null>(null);
+  /** 参考图放大预览 */
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   // 下单上下文（当前结果 / 历史共用）+ 历史宫格里选中的分镜
   const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
@@ -656,10 +658,14 @@ export function ExtImageGenView({
     const body: Record<string, unknown> = {};
     if (selectedMask) body.maskId = selectedMask;
     const trimmed = prompt.trim();
-    // 宫格模板：prompt 末尾追加布局指令（与工作台同一份措辞）。
-    // 用户没写追加提示词时也发（只有后缀），服务端拼在模板 prompt 后面。
-    const finalPrompt = appendGridPrompt(trimmed, gridCount ?? 1);
-    if (finalPrompt) body.prompt = finalPrompt;
+    // 宫格指令 + 用户输入放到模板 prompt **前面**（promptFirst）。
+    // 模板动辄上千字，追加在末尾容易被上游截断，用户改了也看不出来。
+    const instruction = buildGridInstruction(gridCount ?? 1);
+    const userPromptBlock = [instruction, trimmed].filter(Boolean).join("\n\n");
+    if (userPromptBlock) {
+      body.prompt = userPromptBlock;
+      body.promptFirst = true;
+    }
     if (selectedMask && requiredVars.length > 0) {
       const next: Record<string, string> = {};
       for (const v of requiredVars) {
@@ -857,6 +863,23 @@ export function ExtImageGenView({
     stageDetection.count === stageGridCount
       ? stageDetection.detection
       : null;
+  /** 识别出来确实是宫格才分割；否则整张显示（避免把单图切成局部） */
+  const stageIsGrid = Boolean(stageGridCount && activeDetection?.isGrid);
+
+  const focusStage = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      mainRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewUrl(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewUrl]);
 
   const handleSelectStageCell = (index: number) => {
     if (activeHistory) {
@@ -966,7 +989,7 @@ export function ExtImageGenView({
     setOrderContext({
       template: stageTemplate,
       previewUrl: stageComposite,
-      selectedCell: stageGridCount ? stageSelectedCell : 0,
+      selectedCell: stageIsGrid ? stageSelectedCell : 0,
       referenceImageUrls: activeHistory ? [] : refImages,
     });
     setSpecOpen(true);
@@ -1010,40 +1033,38 @@ export function ExtImageGenView({
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 lg:overflow-hidden">
-      {/* ---------------- 顶栏 ---------------- */}
-      <header className="h-14 shrink-0 border-b border-zinc-200/80 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur flex items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-8 w-8 shrink-0 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-sm shadow-violet-500/30">
-            <Sparkles className="h-4 w-4 text-white" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-baseline gap-1.5 min-w-0">
-              <span className="font-semibold text-sm tracking-tight">
-                Mooncoda
-              </span>
-              <span className="text-[11px] text-zinc-400 truncate">
-                · {agentName}
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-400 leading-tight">
-              代理商专属链接 · 免登录
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {quota ? (
-            <span className="inline-flex items-center text-[11px] px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/60 text-zinc-600 dark:text-zinc-300">
-              {quota.unlimited
-                ? "本月不限次"
-                : `本月剩余 ${quota.remaining} 次`}
-            </span>
-          ) : null}
-        </div>
-      </header>
-
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         {/* ---------------- 左栏：输入 ---------------- */}
         <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-white dark:bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
+          {/* 品牌 / 配额 —— 原来在顶部 header，现在统一放进左侧面板 */}
+          <div className="shrink-0 px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-8 w-8 shrink-0 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-sm shadow-violet-500/30">
+                <Sparkles className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className="font-semibold text-sm tracking-tight">
+                    Mooncoda
+                  </span>
+                  <span className="text-[11px] text-zinc-400 truncate">
+                    · {agentName}
+                  </span>
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-tight">
+                  代理商专属链接 · 免登录
+                </p>
+              </div>
+            </div>
+            {quota ? (
+              <span className="inline-flex items-center text-[11px] px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/60 text-zinc-600 dark:text-zinc-300 shrink-0">
+                {quota.unlimited
+                  ? "本月不限次"
+                  : `本月剩余 ${quota.remaining} 次`}
+              </span>
+            ) : null}
+          </div>
+
           <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-5 py-5 space-y-6">
             {/* 模板 */}
             <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
@@ -1259,12 +1280,19 @@ export function ExtImageGenView({
                     key={url}
                     className="relative h-16 w-16 rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800"
                   >
-                    {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                    <img
-                      src={url}
-                      alt="参考图"
-                      className="w-full h-full object-cover"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setPreviewUrl(url)}
+                      aria-label="查看参考图"
+                      className="block h-full w-full cursor-zoom-in"
+                    >
+                      {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                      <img
+                        src={url}
+                        alt="参考图"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
                     <button
                       type="button"
                       aria-label="移除参考图"
@@ -1374,30 +1402,54 @@ export function ExtImageGenView({
               {/* 预览舞台 */}
               <section className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                  <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-                    {activeHistory ? "历史预览" : "生成结果"}
-                  </h2>
-                  <div className="flex items-center gap-2">
-                    {activeHistory ? (
-                      <button
-                        type="button"
-                        onClick={() => setActiveHistory(null)}
-                        className="text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-                      >
-                        返回当前
-                      </button>
-                    ) : null}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+                      {activeHistory ? "历史预览" : "生成结果"}
+                    </h2>
                     {stageGridCount ? (
                       <span className="text-[11px] text-zinc-400">
                         {detecting
                           ? "正在识别分镜位置…"
-                          : "点一格可单独下载 / 下单"}
+                          : stageIsGrid
+                            ? "点一格可单独下载 / 下单"
+                            : "未识别到可分割的宫格，按整张显示"}
                       </span>
                     ) : null}
                   </div>
+                  {results.length > 0 ? (
+                    <div className="flex items-center rounded-lg bg-zinc-100 dark:bg-zinc-800 p-0.5 text-[11px] shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveHistory(null);
+                          focusStage();
+                        }}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 transition-colors",
+                          !activeHistory
+                            ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
+                            : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                        )}
+                      >
+                        当前结果
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeHistory}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 transition-colors",
+                          activeHistory
+                            ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
+                            : "text-zinc-400 cursor-default"
+                        )}
+                      >
+                        历史预览
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
 
-                {stageGridCount && stageComposite ? (
+                {stageIsGrid && stageComposite ? (
                   <div className="space-y-3">
                     <div
                       className={cn(
@@ -1598,13 +1650,17 @@ export function ExtImageGenView({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() =>
-                          isCurrent
-                            ? setActiveHistory(null)
-                            : setActiveHistory(item)
-                        }
+                        onClick={() => {
+                          if (isCurrent) {
+                            setActiveHistory(null);
+                          } else {
+                            setActiveHistory(item);
+                          }
+                          focusStage();
+                        }}
                         className={cn(
                           "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
+                          isCurrent && "sticky left-0 z-10",
                           active
                             ? "border-violet-500 ring-2 ring-violet-500/30"
                             : "border-zinc-200 dark:border-zinc-800 hover:border-violet-300 dark:hover:border-violet-700"
@@ -1665,6 +1721,40 @@ export function ExtImageGenView({
         }}
         onConfirm={(spec) => void handleConfirmOrder(spec)}
       />
+
+      {/* 参考图放大预览（点缩略图打开，点背景 / Esc 关闭） */}
+      {previewUrl ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+          onClick={() => setPreviewUrl(null)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Escape" ||
+              event.key === "Enter" ||
+              event.key === " "
+            ) {
+              setPreviewUrl(null);
+            }
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewUrl(null)}
+            aria-label="关闭预览"
+            className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          {/* biome-ignore lint/performance/noImgElement: 动态参考图预览 */}
+          <img
+            src={previewUrl}
+            alt="参考图预览"
+            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

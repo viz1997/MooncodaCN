@@ -1,15 +1,13 @@
 /**
- * 宫格智能识别（2026-12-02）
+ * 宫格识别（2026-12-02 重写）
  *
- * 工作室的要求：「宫格图分割要按照实际位置，把图片局部给裁剪，需要智能识别」+
- * 「还是会分割到效果图内容导致局部」。
+ * 工作室反复报「切到了效果图内容」「单图被切成局部」。现在的判定：
  *
- * 判定口径（第二次修正后）：
- *   - 切点放在**背景带的正中间** ⇒ 切点永远落在背景像素上，不会切进分镜内容；
- *   - 外边距不往里收 ⇒ 宁可多留白，也不切内容；
- *   - 识别不出来（边框颜色不统一 / 纯色图）⇒ 退回等分。
- *
- * 这一组用合成图验证：实际矩形、偏移间隔条、内容完整性、兜底。
+ *   1. **先判断是不是宫格** —— 每个名义格子都要有强内容；内部边界两侧
+ *      如果是同一块内容（颜色连续），说明是一整张单图 ⇒ 不分割；
+ *   2. **是宫格才切内容包围盒** —— 每个格子取实际内容 bbox，外扩一点点，
+ *      预览和下载用同一个矩形；
+ *   3. 不是宫格 / 识别不了 ⇒ `isGrid = false`，cells = 整张图，页面整张显示。
  */
 
 import { describe, expect, it } from "vitest";
@@ -56,7 +54,7 @@ function makeImage(
   return data;
 }
 
-const WHITE: Rgb = [255, 255, 255];
+const BEIGE: Rgb = [230, 220, 210];
 const RED: Rgb = [200, 30, 30];
 const GREEN: Rgb = [30, 160, 60];
 const BLUE: Rgb = [40, 70, 200];
@@ -66,10 +64,6 @@ const CYAN: Rgb = [30, 170, 190];
 const ORANGE: Rgb = [230, 120, 30];
 const PINK: Rgb = [220, 90, 150];
 const TEAL: Rgb = [40, 130, 120];
-
-function expectClose(actual: number, expected: number, tolerance = 3): void {
-  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
-}
 
 /** 分镜矩形**完整包含**原始内容（不能切到内容） */
 function expectContains(
@@ -83,108 +77,86 @@ function expectContains(
 }
 
 describe("detectGridCells", () => {
-  it("2×2：切点落在背景带中间，四格内容都完整", () => {
-    // 400×400：外边距 20，间隔条 20，每格 170
+  it("2×2：认出是宫格，每格内容完整", () => {
     const content = [
-      { x: 20, y: 20, w: 170, h: 170 },
-      { x: 210, y: 20, w: 170, h: 170 },
-      { x: 20, y: 210, w: 170, h: 170 },
-      { x: 210, y: 210, w: 170, h: 170 },
+      { x: 30, y: 30, w: 130, h: 130 },
+      { x: 240, y: 30, w: 130, h: 130 },
+      { x: 30, y: 240, w: 130, h: 130 },
+      { x: 240, y: 240, w: 130, h: 130 },
     ];
     const colors = [RED, GREEN, BLUE, YELLOW];
     const data = makeImage(
       400,
       400,
-      WHITE,
+      BEIGE,
       content.map((c, i) => ({ ...c, color: colors[i]! }))
     );
 
     const result = detectGridCells(data, 400, 400, 4);
+    expect(result.isGrid).toBe(true);
     expect(result.cells).toHaveLength(4);
-    expect(result.confidence).toBeGreaterThan(0);
-
-    // 竖切在 200、横切在 200（间隔条 190..209 / 190..209 的中点附近）
-    expectClose(result.cells[0]!.x + result.cells[0]!.width, 200);
-    expectClose(result.cells[0]!.y + result.cells[0]!.height, 200);
 
     result.cells.forEach((cell, i) => {
       expectContains(cell, content[i]!);
+      // 不应该把整张图切成四等份 —— 每格要贴着内容
+      expect(cell.width).toBeLessThan(220);
+      expect(cell.height).toBeLessThan(220);
     });
   });
 
-  it("3×3：九格内容都完整，切点在间隔条里", () => {
-    // 300×300：外边距 15，间隔条 12，每格 82
-    const xs = [15, 109, 203];
-    const ys = [15, 109, 203];
+  it("3×3：认出九格，内容完整", () => {
+    const xs = [20, 120, 220];
+    const ys = [20, 120, 220];
     const colors = [RED, GREEN, BLUE, YELLOW, PURPLE, CYAN, ORANGE, PINK, TEAL];
     const content: Array<{ x: number; y: number; w: number; h: number }> = [];
     for (let row = 0; row < 3; row += 1) {
       for (let col = 0; col < 3; col += 1) {
-        content.push({ x: xs[col]!, y: ys[row]!, w: 82, h: 82 });
+        content.push({ x: xs[col]!, y: ys[row]!, w: 60, h: 60 });
       }
     }
     const data = makeImage(
       300,
       300,
-      WHITE,
+      BEIGE,
       content.map((c, i) => ({ ...c, color: colors[i]! }))
     );
 
     const result = detectGridCells(data, 300, 300, 9);
+    expect(result.isGrid).toBe(true);
     expect(result.cells).toHaveLength(9);
-    expect(result.confidence).toBeGreaterThan(0);
-
-    // 竖切 ≈ 103 / 197（间隔条 97..108、191..202 的中点）
-    expectClose(result.cells[0]!.width, 103, 4);
-    expectClose(result.cells[1]!.width, 94, 4);
-
     result.cells.forEach((cell, i) => {
       expectContains(cell, content[i]!);
     });
   });
 
-  it("间隔条偏移：切点跟着实际位置走，仍然不切内容", () => {
-    // 500×500：左内容 20..259，间隔条 260..279，右内容 280..479
-    const left = { x: 20, y: 20, w: 240, h: 460 };
-    const right = { x: 280, y: 20, w: 200, h: 460 };
-    const data = makeImage(500, 500, WHITE, [
-      { ...left, color: RED },
-      { ...right, color: GREEN },
+  it("一整张单图跨过中线 ⇒ 不分割，返回整张", () => {
+    // 一个 200×200 的大色块，正好跨过 x=200 / y=200
+    const data = makeImage(400, 400, BEIGE, [
+      { x: 100, y: 100, w: 200, h: 200, color: RED },
     ]);
 
-    const result = detectGridCells(data, 500, 500, 2);
-    expect(result.cells).toHaveLength(2);
-    expect(result.confidence).toBeGreaterThan(0);
-
-    // 切点必须在两段内容之间（260..279），不能落进任一侧内容
-    const cut = result.cells[0]!.x + result.cells[0]!.width;
-    expect(cut).toBeGreaterThan(left.x + left.w - 1);
-    expect(cut).toBeLessThan(right.x + 1);
-    expectClose(cut, 270, 6);
-
-    expectContains(result.cells[0]!, left);
-    expectContains(result.cells[1]!, right);
+    const result = detectGridCells(data, 400, 400, 4);
+    expect(result.isGrid).toBe(false);
+    expect(result.cells).toEqual([{ x: 0, y: 0, width: 400, height: 400 }]);
   });
 
-  it("没有边距 / 边框颜色不统一 ⇒ 退回等分（不猜）", () => {
-    // 四块直接铺满，边框是四种颜色 ⇒ 分不清背景
-    const data = makeImage(200, 200, WHITE, [
+  it("整张图都是同一个颜色 ⇒ 不分割", () => {
+    const data = makeImage(200, 200, BEIGE, []);
+    const result = detectGridCells(data, 200, 200, 4);
+    expect(result.isGrid).toBe(false);
+    expect(result.cells).toHaveLength(1);
+  });
+
+  it("边框颜色不统一（分不清背景）⇒ 不分割", () => {
+    const data = makeImage(200, 200, BEIGE, [
       { x: 0, y: 0, w: 100, h: 100, color: RED },
       { x: 100, y: 0, w: 100, h: 100, color: GREEN },
       { x: 0, y: 100, w: 100, h: 100, color: BLUE },
       { x: 100, y: 100, w: 100, h: 100, color: YELLOW },
     ]);
-
     const result = detectGridCells(data, 200, 200, 4);
-    expect(result.confidence).toBe(0);
-    expect(result.cells).toEqual(equalGridRects(200, 200, 4));
-  });
-
-  it("整张图都是同一个颜色 ⇒ 退回等分", () => {
-    const data = makeImage(200, 200, WHITE, []);
-    const result = detectGridCells(data, 200, 200, 4);
-    expect(result.confidence).toBe(0);
-    expect(result.cells).toEqual(equalGridRects(200, 200, 4));
+    expect(result.isGrid).toBe(false);
+    expect(result.cells).toHaveLength(1);
   });
 });
 
