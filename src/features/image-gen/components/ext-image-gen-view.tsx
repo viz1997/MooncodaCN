@@ -65,8 +65,8 @@ import { cn } from "@/lib/utils";
 const POLL_INTERVAL_MS = 3000;
 /** 轮询最长等待（毫秒）—— 超过就告诉用户「生成超时」 */
 const POLL_TIMEOUT_MS = 5 * 60 * 1000;
-/** 参考图上限 —— 跟生图接口 `imageUrls.max(10)` / 工作台同一口径 */
-const MAX_REF_IMAGES = 10;
+/** 参考图上限 —— 工作室要求最多 3 张 */
+const MAX_REF_IMAGES = 3;
 
 /** 模板条目（只取本页用得到的字段） */
 interface ExtTemplate {

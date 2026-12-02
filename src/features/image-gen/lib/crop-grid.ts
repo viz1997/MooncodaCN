@@ -197,7 +197,6 @@ export function detectGridCells(
 
   const nominal = equalGridRects(width, height, candidateCount);
   const cellW = width / layout.cols;
-  const cellH = height / layout.rows;
   const sampleStep = Math.max(1, Math.floor(Math.min(width, height) / 200));
 
   // 1) 每个格子都要有足够多的强内容；否则不像宫格
@@ -265,14 +264,13 @@ export function detectGridCells(
     if (total > 0 && similar / total > CONTINUITY_LIMIT) return fallback;
   }
 
-  // 3) 每个格子的内容包围盒（在名义单元格 ±2% 内找，轻微越界也能包住）
-  const maxOverlap = Math.max(1, Math.round(Math.min(cellW, cellH) * 0.02));
+  // 3) 每个格子的内容包围盒（**只在名义单元格内部找**，不抢隔壁内容）
   const boxes: GridRect[] = [];
   for (const cell of nominal) {
-    const x0 = Math.max(0, cell.x - maxOverlap);
-    const y0 = Math.max(0, cell.y - maxOverlap);
-    const x1 = Math.min(width, cell.x + cell.width + maxOverlap);
-    const y1 = Math.min(height, cell.y + cell.height + maxOverlap);
+    const x0 = cell.x;
+    const y0 = cell.y;
+    const x1 = cell.x + cell.width;
+    const y1 = cell.y + cell.height;
     let minX = x1;
     let maxX = x0 - 1;
     let minY = y1;
@@ -301,22 +299,24 @@ export function detectGridCells(
   const minArea = Math.max(1, Math.min(...areas));
   if (maxArea / minArea > 4) return fallback;
 
-  // 4) 外扩一点点 padding（宁可多留背景，也不切内容），
-  //    但**最多越过名义单元格 2%**，避免把隔壁分镜带进来。
+  // 4) padding 只能往里给，**绝不越过名义单元格边界** ——
+  //    否则上一格的裁切会带进下一格的内容（截图里看到的「下一行徽章顶部」）。
   const cells = boxes.map((box, i) => {
     const nominalCell = nominal[i]!;
     const pad = Math.max(
       2,
       Math.round(Math.min(box.width, box.height) * 0.015)
     );
-    const leftLimit = nominalCell.x - maxOverlap;
-    const topLimit = nominalCell.y - maxOverlap;
-    const rightLimit = nominalCell.x + nominalCell.width + maxOverlap;
-    const bottomLimit = nominalCell.y + nominalCell.height + maxOverlap;
-    const x = Math.max(0, leftLimit, box.x - pad);
-    const y = Math.max(0, topLimit, box.y - pad);
-    const right = Math.min(width, rightLimit, box.x + box.width + pad);
-    const bottom = Math.min(height, bottomLimit, box.y + box.height + pad);
+    const x = Math.max(nominalCell.x, box.x - pad);
+    const y = Math.max(nominalCell.y, box.y - pad);
+    const right = Math.min(
+      nominalCell.x + nominalCell.width,
+      box.x + box.width + pad
+    );
+    const bottom = Math.min(
+      nominalCell.y + nominalCell.height,
+      box.y + box.height + pad
+    );
     return { x, y, width: right - x, height: bottom - y };
   });
 

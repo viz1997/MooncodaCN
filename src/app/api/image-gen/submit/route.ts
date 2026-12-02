@@ -409,12 +409,12 @@ export async function POST(req: NextRequest) {
       ...(Array.isArray(body.imageUrls) ? body.imageUrls : []),
       ...(body.imageUrl ? [body.imageUrl] : []),
     ];
-    // 与 internalGenerateSchema imageUrls.max(10) / 工作台同一个上限
-    if (refImageUrls.length > 10) {
+    // 工作室要求的参考图上限：最多 3 张（防止误传整组宫格）
+    if (refImageUrls.length > 3) {
       return NextResponse.json(
         {
           success: false,
-          error: "参考图最多 10 张",
+          error: "参考图最多 3 张",
           code: "TOO_MANY_REFERENCE_IMAGES",
         },
         { status: 400 }
