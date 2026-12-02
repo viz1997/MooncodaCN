@@ -48,11 +48,15 @@ const HELPER = "src/lib/require-external-api-key.ts";
 describe("任务归属（写）", () => {
   it("image_job 有 external_key_id 列（可空）", () => {
     const src = read(SCHEMA);
-    expect(src).toContain('externalKeyId: text("external_key_id")');
+    const start = src.indexOf("export const imageJob = pgTable");
+    const next = src.indexOf("\nexport const", start + 10);
+    const block = src.slice(start, next > 0 ? next : undefined);
+    const line = block
+      .split("\n")
+      .find((l) => l.includes('externalKeyId: text("external_key_id")'));
+    expect(line).toBeTruthy();
     // 可空 = 普通登录用户的任务没有归属，老任务也不回填
-    expect(src).not.toContain(
-      'externalKeyId: text("external_key_id").notNull()'
-    );
+    expect(line).not.toContain("notNull");
   });
 
   it("createImageJob 接受并写入 externalKeyId", () => {

@@ -15,9 +15,10 @@
  */
 
 import { App, Button, Input } from "antd";
-import { ImagePlus, Trash2, Upload } from "lucide-react";
+import { FolderOpen, ImagePlus, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { AdminAssetPickerDialog } from "@/features/image-gen/admin/components/admin-asset-picker-dialog";
 import { useDropZone } from "@/features/shared/hooks/use-drop-zone";
 import { cn } from "@/lib/utils";
 
@@ -43,6 +44,7 @@ export function ImageUploadInput({
   const { message } = App.useApp();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const current = (value ?? "").trim();
 
   const uploadFile = async (file: File) => {
@@ -125,6 +127,13 @@ export function ImageUploadInput({
             >
               上传图片
             </Button>
+            <Button
+              size="small"
+              onClick={() => setPickerOpen(true)}
+              icon={<FolderOpen className="h-3.5 w-3.5" />}
+            >
+              从资产库选择
+            </Button>
             {current ? (
               <Button
                 size="small"
@@ -156,6 +165,15 @@ export function ImageUploadInput({
           const file = e.target.files?.[0];
           if (file) void uploadFile(file);
           if (inputRef.current) inputRef.current.value = "";
+        }}
+      />
+
+      <AdminAssetPickerDialog
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        onPick={(url) => {
+          onChange?.(url);
+          message.success("已从资产库选择封面图");
         }}
       />
     </div>

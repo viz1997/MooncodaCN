@@ -306,10 +306,14 @@ describe("POST /api/image-gen/orders", () => {
 describe("订单归属列", () => {
   it("prompt_order 有 external_key_id（可空）", () => {
     const src = read(SCHEMA);
-    expect(src).toContain('externalKeyId: text("external_key_id")');
-    expect(src).not.toContain(
-      'externalKeyId: text("external_key_id").notNull()'
-    );
+    const start = src.indexOf("export const promptOrder = pgTable");
+    const next = src.indexOf("\nexport const", start + 10);
+    const block = src.slice(start, next > 0 ? next : undefined);
+    const line = block
+      .split("\n")
+      .find((l) => l.includes('externalKeyId: text("external_key_id")'));
+    expect(line).toBeTruthy();
+    expect(line).not.toContain("notNull");
   });
 
   it("迁移脚本幂等 + dry-run + 不回填", () => {

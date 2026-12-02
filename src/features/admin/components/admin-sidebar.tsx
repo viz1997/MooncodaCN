@@ -22,6 +22,8 @@
 import { Avatar, Divider, Popover } from "antd";
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronRight,
   ChevronsUpDown,
   LogOut,
   Monitor,
@@ -88,6 +90,14 @@ export function AdminSidebar() {
 
   // Popover 开关状态
   const [open, setOpen] = useState(false);
+
+  // 子菜单展开 / 收起（默认展开；点右侧箭头收起）
+  const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>(
+    {}
+  );
+  const toggleItem = (href: string) => {
+    setCollapsedItems((prev) => ({ ...prev, [href]: !prev[href] }));
+  };
 
   /**
    * 获取用户名首字母作为头像回退
@@ -160,23 +170,42 @@ export function AdminSidebar() {
                       pathname === c.href || pathname.startsWith(`${c.href}/`)
                   ) ?? false;
                 const Icon = item.icon;
+                const collapsed = collapsedItems[item.href] ?? false;
+                const hasChildren = Boolean(item.children?.length);
                 return (
                   <div key={item.href}>
-                    <Link
-                      href={item.href}
-                      className={cn(
-                        "flex items-center gap-3 rounded-md px-2 py-2 text-sm font-medium transition-colors",
-                        isActive || isChildActive
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                          : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                      )}
-                    >
-                      {Icon && <Icon className="h-4 w-4" />}
-                      {getNavTitle(item.title)}
-                    </Link>
-                    {item.children && (
+                    <div className="flex items-center gap-1">
+                      <Link
+                        href={item.href}
+                        className={cn(
+                          "flex flex-1 items-center gap-3 rounded-md px-2 py-2 text-sm font-medium transition-colors",
+                          isActive || isChildActive
+                            ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                            : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                        )}
+                      >
+                        {Icon && <Icon className="h-4 w-4" />}
+                        {getNavTitle(item.title)}
+                      </Link>
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleItem(item.href)}
+                          aria-label={collapsed ? "展开子菜单" : "收起子菜单"}
+                          aria-expanded={!collapsed}
+                          className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" />
+                          )}
+                        </button>
+                      ) : null}
+                    </div>
+                    {hasChildren && !collapsed ? (
                       <div className="ml-4 mt-1 space-y-1 border-l border-sidebar-border pl-2">
-                        {item.children.map((child) => {
+                        {item.children?.map((child) => {
                           const childActive =
                             pathname === child.href ||
                             pathname.startsWith(`${child.href}/`);
@@ -200,7 +229,7 @@ export function AdminSidebar() {
                           );
                         })}
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 );
               })}

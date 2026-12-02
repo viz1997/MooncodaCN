@@ -24,6 +24,7 @@
     "migrate:apply-catalog-dictionary": "tsx scripts/apply-catalog-dictionary-schema.ts",
     "migrate:apply-coupon": "tsx scripts/apply-coupon-schema.ts",
     "migrate:apply-currency": "tsx scripts/apply-currency-schema.ts",
+    "migrate:apply-external-library": "tsx scripts/apply-external-library-schema.ts",
     "migrate:apply-image-job-external-key": "tsx scripts/apply-image-job-external-key-schema.ts",
     "migrate:apply-payment-channel": "tsx scripts/apply-payment-channel-schema.ts",
     "migrate:apply-payment-setting": "tsx scripts/apply-payment-setting-schema.ts",

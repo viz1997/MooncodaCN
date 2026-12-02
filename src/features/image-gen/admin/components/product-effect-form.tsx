@@ -31,9 +31,7 @@ import {
 import {
   createProductEffectAdminAction,
   listProductLinesAdminAction,
-  listPromptTemplatePricesAction,
   updateProductEffectAdminAction,
-  updatePromptTemplatePricesAction,
 } from "@/features/image-gen/admin/actions";
 import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import type { CatalogDictionaryView } from "@/features/image-gen/lib/catalog-dictionary-view";
@@ -95,7 +93,7 @@ export function ProductEffectForm({
   const [style, setStyle] = useState(initialData?.config?.style ?? "custom");
   const [color, setColor] = useState(initialData?.config?.color ?? "");
   const [material, setMaterial] = useState(initialData?.config?.material ?? "");
-  const [price, setPrice] = useState(initialData?.price ?? 0);
+  const price = initialData?.price ?? 0;
   const [status, setStatus] = useState<"active" | "inactive">(
     initialData?.status ?? "active"
   );
@@ -156,35 +154,6 @@ export function ProductEffectForm({
     Array<{ id: string; name: string; productTypeCode: string | null }>
   >([]);
 
-  // 2026-09-12：按规格定价（basePrice + Σ matching rule.delta）。
-  // 价格规则挂在 promptTemplate 上（prompt_template_price），admin 编辑
-  // productEffect 时同时维护绑定模板的规则。priceRules 用 record 是因为
-  // 同一 specKey 唯一，每行直接 specKey 索引；保存时 list<PriceRule> 输出。
-  // 加载时机：mount 时若 initialData.promptTemplateId 有值；切换 promptTemplateId 时。
-  const [priceRules, setPriceRules] = useState<
-    Record<string, { priceDelta: number; label: string }>
-  >({});
-  const [basePriceSnapshot, setBasePriceSnapshot] = useState<number>(0);
-  const [pricesLoaded, setPricesLoaded] = useState(false);
-
-  /**
-   * 按 specKey 拼当前规则 delta（默认 0）。
-   */
-  const getDelta = (specKey: string): number =>
-    priceRules[specKey]?.priceDelta ?? 0;
-
-  /**
-   * 更新某 specKey 的 delta（label 保留，admin 没改 label 时不丢）。
-   */
-  const setDelta = (specKey: string, delta: number) => {
-    setPriceRules((prev) => ({
-      ...prev,
-      [specKey]: {
-        priceDelta: delta,
-        label: prev[specKey]?.label ?? "",
-      },
-    }));
-  };
 
   // 加载产品线 + promptTemplate 列表（mount 一次）
   useEffect(() => {
@@ -225,46 +194,6 @@ export function ProductEffectForm({
     };
   }, []);
 
-  // 2026-09-12：按 promptTemplateId 加载 / 刷新价格规则。
-  // - initialData.promptTemplateId mount 时回填
-  // - 用户切换 promptTemplateId 时重新加载（防交叉污染）
-  // - 新建模式下 promptTemplateId 为空 → 不加载（用户先选模板后才有规则）
-  useEffect(() => {
-    if (!promptTemplateId) {
-      setPriceRules({});
-      setBasePriceSnapshot(0);
-      setPricesLoaded(false);
-      return;
-    }
-    let cancelled = false;
-    setPricesLoaded(false);
-    (async () => {
-      try {
-        const res = await listPromptTemplatePricesAction({
-          templateId: promptTemplateId,
-        });
-        if (cancelled) return;
-        const rules = res?.data?.rules ?? [];
-        const next: Record<string, { priceDelta: number; label: string }> = {};
-        for (const r of rules) {
-          next[r.specKey] = { priceDelta: r.priceDelta, label: r.label };
-        }
-        setPriceRules(next);
-        setBasePriceSnapshot(res?.data?.basePrice ?? 0);
-      } catch {
-        // 加载失败保留空规则，保存时会写空集（清空模板所有规则 → 退回基础价）
-        if (!cancelled) {
-          setPriceRules({});
-          setBasePriceSnapshot(0);
-        }
-      } finally {
-        if (!cancelled) setPricesLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [promptTemplateId]);
 
   const { executeAsync: createEffectAsync, isPending: isCreating } = useAction(
     createProductEffectAdminAction
@@ -274,12 +203,8 @@ export function ProductEffectForm({
     updateProductEffectAdminAction
   );
 
-  // 2026-09-12：价格规则独立保存（挂在 promptTemplate 上，与 productEffect 表分离）。
-  // 同样串行 await；失败抛错让 handleSubmit 兜底 toast。
-  const { executeAsync: updatePricesAsync, isPending: isUpdatingPrices } =
-    useAction(updatePromptTemplatePricesAction);
 
-  const isPending = isCreating || isUpdating || isUpdatingPrices;
+  const isPending = isCreating || isUpdating;
 
   // 切换产品线选中
   const toggleProductLine = (id: string) => {
@@ -337,27 +262,14 @@ export function ProductEffectForm({
       promptTemplateId,
     };
 
-    // 2026-09-12：价格规则 list（specKey + delta + label）。
-    // - 只存非 0 的 delta 进 list（DB 端 price_delta 默认 0，省点行）
-    // - 全 0 时 rules=[]，updatePromptTemplatePrices 会整体清空该模板规则
-    // - admin 在 UI 没改的 specKey（priceRules 里没记录）也按 0 处理，不写入
-    const rules = Object.entries(priceRules)
-      .filter(([, v]) => v.priceDelta !== 0 || v.label.trim() !== "")
-      .map(([specKey, v]) => ({
-        specKey,
-        priceDelta: v.priceDelta,
-        label: v.label,
-      }));
 
     try {
-      // 1. productEffect 写入
+      // productEffect 写入
       if (isEdit) {
         await updateEffectAsync({ maskId, updates: payload });
       } else {
         await createEffectAsync(payload);
       }
-      // 2. promptTemplate 价格规则写入（独立表，promptTemplateId 已必填）
-      await updatePricesAsync({ templateId: promptTemplateId, rules });
       message.success(isEdit ? "更新成功" : "创建成功");
       if (onSaved) {
         onSaved();
@@ -444,23 +356,14 @@ export function ProductEffectForm({
         />
       </Form.Item>
 
-      <div className="grid grid-cols-2 gap-4">
-        <Form.Item label="预览图">
-          <ImageUploadInput
-            value={previewUrl}
-            onChange={setPreviewUrl}
-            label="预览图"
-            placeholder="也可以直接粘贴图片 URL"
-          />
-        </Form.Item>
-        <Form.Item label="价格（分）">
-          <Input
-            type="number"
-            value={price}
-            onChange={(e) => setPrice(Number(e.target.value))}
-          />
-        </Form.Item>
-      </div>
+      <Form.Item label="预览图">
+        <ImageUploadInput
+          value={previewUrl}
+          onChange={setPreviewUrl}
+          label="预览图"
+          placeholder="也可以直接粘贴图片 URL"
+        />
+      </Form.Item>
 
       <Form.Item label="指定模型（可选）">
         <Select
@@ -835,183 +738,6 @@ export function ProductEffectForm({
           </div>
         )}
 
-      {/* 2026-09-12：定价（对账核心字段，按规格加价）
-         - 挂在 promptTemplate 上（prompt_template_price 表），与 productEffect 表独立
-         - 本单总扣 = basePrice（promptTemplate.price） + Σ(matching rule.delta)
-         - 4 个子区域（按 specKey 维度）：尺寸 / 配件 / 皮革色 / 保护套
-         - 始终展示字典全量（尺寸 = 各型号尺寸的并集 / 配件 = 全局配件清单 +
-           5 色皮革 + exposed/pvc），与 allowed 子集解耦：admin 即使在「规格」段
-           没勾某个尺寸，也能在这里预填 delta（运行时用户选不到就不命中 = 不影响）
-         - 仅在选了 promptTemplateId 时显示（无模板的 productEffect 无意义）*/}
-      {promptTemplateId && (
-        <div className="rounded-lg border bg-rose-500/5 px-4 py-3 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-medium">定价（按规格加价）</div>
-            <div className="text-xs text-muted-foreground">
-              基础价 {basePriceSnapshot} 积分 · 当前加价合计{" "}
-              {Object.values(priceRules).reduce(
-                (sum, r) => sum + r.priceDelta,
-                0
-              )}{" "}
-              · 预览{" "}
-              <span className="font-mono font-semibold text-rose-700">
-                {basePriceSnapshot +
-                  Object.values(priceRules).reduce(
-                    (sum, r) => sum + r.priceDelta,
-                    0
-                  )}
-              </span>{" "}
-              积分
-            </div>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            delta = 该规格命中时的加价（可负）。basePrice 在 promptTemplate
-            详情页编辑，本表单只管理加价规则。
-          </div>
-
-          {!pricesLoaded ? (
-            <div className="text-xs text-muted-foreground py-2">
-              正在加载价格规则…
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {/* 尺寸子区 */}
-              <div>
-                <div className="text-xs font-medium mb-1.5">尺寸</div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {catalog.allSizes.map((s) => {
-                    const specKey = `size:${s}`;
-                    const delta = getDelta(specKey);
-                    return (
-                      <div
-                        key={specKey}
-                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
-                      >
-                        <span className="text-xs font-mono">{s}cm</span>
-                        <Input
-                          type="number"
-                          size="small"
-                          value={delta}
-                          onChange={(e) =>
-                            setDelta(specKey, Number(e.target.value))
-                          }
-                          className="!w-20"
-                          placeholder="0"
-                        />
-                        <span className="text-[10px] text-muted-foreground">
-                          积分
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 配件子区 */}
-              <div>
-                <div className="text-xs font-medium mb-1.5">配件</div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {catalog.allAccessories.map((a) => {
-                    const specKey = `accessory:${a.code}`;
-                    const delta = getDelta(specKey);
-                    return (
-                      <div
-                        key={specKey}
-                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
-                      >
-                        <span className="text-xs">{a.name}</span>
-                        <Input
-                          type="number"
-                          size="small"
-                          value={delta}
-                          onChange={(e) =>
-                            setDelta(specKey, Number(e.target.value))
-                          }
-                          className="!w-20"
-                          placeholder="0"
-                        />
-                        <span className="text-[10px] text-muted-foreground">
-                          积分
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 皮革色子区 */}
-              <div>
-                <div className="text-xs font-medium mb-1.5">皮革颜色</div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {LEATHER_COLORS.map((c) => {
-                    const specKey = `leather_color:${c.code}`;
-                    const delta = getDelta(specKey);
-                    return (
-                      <div
-                        key={specKey}
-                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
-                      >
-                        <span
-                          aria-hidden
-                          className="h-3 w-3 rounded-full border shrink-0"
-                          style={{ backgroundColor: c.swatch }}
-                        />
-                        <span className="text-xs truncate">{c.name}</span>
-                        <Input
-                          type="number"
-                          size="small"
-                          value={delta}
-                          onChange={(e) =>
-                            setDelta(specKey, Number(e.target.value))
-                          }
-                          className="!w-16"
-                          placeholder="0"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 保护套子区（始终展示 2 行，admin 可为未开启的能力预配价格） */}
-              <div>
-                <div className="text-xs font-medium mb-1.5">保护套类型</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      ["protection:exposed", "实物外露"],
-                      ["protection:pvc", "PVC 保护"],
-                    ] as const
-                  ).map(([specKey, label]) => {
-                    const delta = getDelta(specKey);
-                    return (
-                      <div
-                        key={specKey}
-                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
-                      >
-                        <span className="text-xs">{label}</span>
-                        <Input
-                          type="number"
-                          size="small"
-                          value={delta}
-                          onChange={(e) =>
-                            setDelta(specKey, Number(e.target.value))
-                          }
-                          className="!w-20"
-                          placeholder="0"
-                        />
-                        <span className="text-[10px] text-muted-foreground">
-                          积分
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
       <Form.Item label="场景">
         <Select

@@ -41,6 +41,29 @@ describe("封面上传组件", () => {
     expect(src).toContain("onChange");
   });
 
+  it("可以从资产库选择已有图片", () => {
+    const src = read(UPLOAD_INPUT);
+    expect(src).toContain("从资产库选择");
+    expect(src).toContain("AdminAssetPickerDialog");
+    const picker =
+      "src/features/image-gen/admin/components/admin-asset-picker-dialog.tsx";
+    expect(exists(picker)).toBe(true);
+    expect(read(picker)).toContain("adminListFilesAction");
+    expect(read(picker)).toContain("publicUrl");
+    // 只列图片
+    expect(read(picker)).toContain("isImage");
+  });
+
+  it("效果模板不再有积分定价（太复杂，已去掉）", () => {
+    const src = read(
+      "src/features/image-gen/admin/components/product-effect-form.tsx"
+    );
+    expect(src).not.toContain("定价（按规格加价）");
+    expect(src).not.toContain("价格（分）");
+    expect(src).not.toContain("priceRules");
+    expect(src).not.toContain("updatePromptTemplatePricesAction");
+  });
+
   it("四个表单都接上了", () => {
     const files = [
       "src/features/gpt-image/admin/components/template-form-dialog.tsx",

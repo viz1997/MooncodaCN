@@ -2108,6 +2108,73 @@ export type ExternalApiKey = typeof externalApiKey.$inferSelect;
 export type NewExternalApiKey = typeof externalApiKey.$inferInsert;
 
 // ============================================
+// 代理商免登录页的「资产库」—— 参考图 + 常用提示词（2026-12-02）
+// ============================================
+/**
+ * 代理商上传 / 引用过的参考图。
+ *
+ * - 归属：`external_key_id`（`external_api_key.id`，`eak_…`）
+ * - 同一个 key 下同一张图只存一行（unique key+url）
+ * - 页面上「历史参考图」按这张表展示，点一下直接复用，不用重新上传
+ */
+export const externalReferenceImage = pgTable(
+  "external_reference_image",
+  {
+    id: text("id").primaryKey(),
+    externalKeyId: text("external_key_id").notNull(),
+    url: text("url").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => ({
+    keyCreatedIdx: index("external_reference_image_key_idx").on(
+      table.externalKeyId,
+      desc(table.createdAt)
+    ),
+    keyUrlUnique: uniqueIndex("external_reference_image_key_url_uniq").on(
+      table.externalKeyId,
+      table.url
+    ),
+  })
+);
+
+export type ExternalReferenceImage = typeof externalReferenceImage.$inferSelect;
+export type NewExternalReferenceImage =
+  typeof externalReferenceImage.$inferInsert;
+
+/**
+ * 代理商保存的常用提示词。
+ *
+ * - `contentHash` = sha256(content)：唯一索引放 hash 而不是整段文本
+ *   （提示词可能很长，直接索引 text 会超 btree 限制）
+ * - 同一 key + 同一内容只存一行；再次保存会刷新 title / updatedAt
+ */
+export const externalPrompt = pgTable(
+  "external_prompt",
+  {
+    id: text("id").primaryKey(),
+    externalKeyId: text("external_key_id").notNull(),
+    title: text("title").notNull().default(""),
+    content: text("content").notNull(),
+    contentHash: text("content_hash").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => ({
+    keyUpdatedIdx: index("external_prompt_key_idx").on(
+      table.externalKeyId,
+      desc(table.updatedAt)
+    ),
+    keyHashUnique: uniqueIndex("external_prompt_key_hash_uniq").on(
+      table.externalKeyId,
+      table.contentHash
+    ),
+  })
+);
+
+export type ExternalPrompt = typeof externalPrompt.$inferSelect;
+export type NewExternalPrompt = typeof externalPrompt.$inferInsert;
+
+// ============================================
 // 产品配件变体表 (ProductAccessoryVariant) — 2026-10-18 v1.6.0
 // ============================================
 //

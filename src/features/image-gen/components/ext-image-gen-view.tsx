@@ -26,6 +26,7 @@
 
 import {
   AlertCircle,
+  BookmarkPlus,
   Check,
   Download,
   History,
@@ -126,6 +127,17 @@ interface HistoryItem {
   createdAtLabel: string;
 }
 
+/** 资产库：代理商的历史参考图 / 常用提示词 */
+interface LibraryImage {
+  id: string;
+  url: string;
+}
+interface LibraryPrompt {
+  id: string;
+  title: string;
+  content: string;
+}
+
 /**
  * 下单上下文 —— 当前结果 / 历史记录都能下单。
  *
@@ -224,6 +236,10 @@ export function ExtImageGenView({
   const [uploading, setUploading] = useState(false);
   const [history, setHistory] = useState<ExtHistoryJob[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // 资产库（按代理商归属）
+  const [libraryImages, setLibraryImages] = useState<LibraryImage[]>([]);
+  const [libraryPrompts, setLibraryPrompts] = useState<LibraryPrompt[]>([]);
+  const [savingPrompt, setSavingPrompt] = useState(false);
 
   // 宫格 / 下单（2026-12-01）—— 模板与结果在**提交那一刻**快照下来，
   // 用户之后改模板不影响这一单 / 这次分格。
@@ -322,6 +338,78 @@ export function ExtImageGenView({
   useEffect(() => {
     void refreshQuota();
   }, [refreshQuota]);
+
+  // ---------------------------------------------------------------------
+  // 资产库 —— 历史参考图 / 常用提示词（按代理商归属）
+  // ---------------------------------------------------------------------
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const res = await fetch("/api/image-gen/library", {
+        headers: authHeaders,
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        images?: LibraryImage[];
+        prompts?: LibraryPrompt[];
+      };
+      if (!res.ok || !json.success) return;
+      setLibraryImages(Array.isArray(json.images) ? json.images : []);
+      setLibraryPrompts(Array.isArray(json.prompts) ? json.prompts : []);
+    } catch {
+      // 资产库读不到不影响生图
+    }
+  }, [authHeaders]);
+
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  /** 记住一张参考图（上传 / 引用时调用） */
+  const rememberLibraryImage = useCallback(
+    async (url: string) => {
+      try {
+        await fetch("/api/image-gen/library", {
+          method: "POST",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", url }),
+        });
+        void refreshLibrary();
+      } catch {
+        // 存资产库失败不影响当前上传
+      }
+    },
+    [authHeaders, refreshLibrary]
+  );
+
+  /** 保存当前提示词为常用提示词 */
+  const handleSavePrompt = async () => {
+    const content = prompt.trim();
+    if (!content) {
+      toast.error("先写点提示词再保存");
+      return;
+    }
+    setSavingPrompt(true);
+    try {
+      const res = await fetch("/api/image-gen/library", {
+        method: "POST",
+        headers: { ...authHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ kind: "prompt", content }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error ?? "保存失败");
+      }
+      toast.success("提示词已保存");
+      void refreshLibrary();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
 
   // ---------------------------------------------------------------------
   // 拉历史记录（按代理商归属 —— 链接本身就是凭据）
@@ -430,6 +518,8 @@ export function ExtImageGenView({
     }
     setRefImages((prev) => [...prev, url]);
     toast.success("已加入参考图");
+    // 记进资产库，下次不用重新上传
+    void rememberLibraryImage(url);
   };
 
   // ---------------------------------------------------------------------
@@ -462,6 +552,7 @@ export function ExtImageGenView({
           continue;
         }
         setRefImages((prev) => [...prev, json.url as string]);
+        void rememberLibraryImage(json.url as string);
       }
     } catch {
       toast.error("参考图上传失败，请稍后重试");
@@ -1066,15 +1157,48 @@ export function ExtImageGenView({
                 }
                 className="text-xs resize-none rounded-xl min-h-[96px]"
               />
-              {selectedMask ? (
-                <p className="text-[10px] text-zinc-400">
-                  模板提示词由服务端拼接，你的这段追加在后面。
-                </p>
-              ) : (
-                <p className="text-[10px] text-zinc-400">
-                  不选模板时，这里写的内容就是完整提示词。
-                </p>
-              )}
+              <div className="flex items-start justify-between gap-2">
+                {selectedMask ? (
+                  <p className="text-[10px] text-zinc-400">
+                    模板提示词由服务端拼接，你的这段放在模板前面。
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-zinc-400">
+                    不选模板时，这里写的内容就是完整提示词。
+                  </p>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 shrink-0 px-2 text-[10px]"
+                  onClick={() => void handleSavePrompt()}
+                  disabled={savingPrompt || !prompt.trim()}
+                >
+                  <BookmarkPlus className="h-3 w-3" />
+                  {savingPrompt ? "保存中…" : "保存提示词"}
+                </Button>
+              </div>
+
+              {libraryPrompts.length > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] text-zinc-400">
+                    常用提示词（点击填入）
+                  </div>
+                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                    {libraryPrompts.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setPrompt(item.content)}
+                        title={item.content}
+                        className="max-w-full truncate rounded-full border border-zinc-200 px-2.5 py-1 text-[10px] text-zinc-600 hover:border-violet-300 hover:text-violet-600 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-violet-700 dark:hover:text-violet-300"
+                      >
+                        {item.title || item.content.slice(0, 24)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </section>
 
             {/* 参考图 */}
@@ -1152,6 +1276,42 @@ export function ExtImageGenView({
               <p className="text-[10px] text-zinc-400">
                 点击或拖入图片，最多 {MAX_REF_IMAGES} 张
               </p>
+
+              {libraryImages.length > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1 text-[10px] text-zinc-400">
+                    <History className="h-3 w-3" />
+                    历史参考图（点击复用）
+                  </div>
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {libraryImages.map((item) => {
+                      const selected = refImages.includes(item.url);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => addReferenceUrl(item.url)}
+                          title={selected ? "已在参考图中" : "加入参考图"}
+                          className={cn(
+                            "relative h-12 w-12 shrink-0 overflow-hidden rounded-md border transition-colors",
+                            selected
+                              ? "border-violet-500 ring-2 ring-violet-500/30"
+                              : "border-zinc-200 hover:border-violet-300 dark:border-zinc-800 dark:hover:border-violet-700"
+                          )}
+                        >
+                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                          <img
+                            src={item.url}
+                            alt="历史参考图"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               <input
                 ref={fileInputRef}
                 type="file"
