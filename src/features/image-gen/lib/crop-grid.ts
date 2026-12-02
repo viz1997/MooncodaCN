@@ -209,8 +209,7 @@ function findBoundaryBand(
   scores: Float32Array,
   expected: number,
   search: number,
-  strong: number,
-  maxTrim: number
+  strong: number
 ): BoundaryBand {
   const lo = Math.max(0, Math.round(expected - search));
   const hi = Math.min(scores.length - 1, Math.round(expected + search));
@@ -243,36 +242,7 @@ function findBoundaryBand(
       detected: false,
     };
   }
-
-  // 背景带可能一路延伸进「本身也是白底」的分镜里 —— 用 maxTrim 限制裁剪量，
-  // 宁可多留一点边，也不要把分镜内容切掉。
-  const start = Math.max(best.start, Math.round(expected - maxTrim));
-  const end = Math.min(best.end, Math.round(expected + maxTrim));
-  if (end < start) {
-    return {
-      start: Math.round(expected),
-      end: Math.round(expected),
-      detected: false,
-    };
-  }
-  return { start, end, detected: true };
-}
-
-/** 从图片边缘往里数「连续背景列 / 行」的宽度（外边距） */
-function outerMargin(
-  scores: Float32Array,
-  fromStart: boolean,
-  limit: number,
-  strong: number
-): number {
-  const max = Math.min(Math.max(0, limit), scores.length);
-  let count = 0;
-  for (let k = 0; k < max; k += 1) {
-    const idx = fromStart ? k : scores.length - 1 - k;
-    if ((scores[idx] ?? 0) >= strong) count += 1;
-    else break;
-  }
-  return count;
+  return { start: best.start, end: best.end, detected: true };
 }
 
 /**
@@ -302,7 +272,7 @@ export function detectGridCells(
   const tolerance = opts.tolerance ?? 30;
   const background = estimateBackground(pixels, width, height);
   // 边框颜色不够统一 ⇒ 分不清「背景」和「内容」，不猜，退回等分
-  if (!background || background.dominance < 0.35) return fallback;
+  if (!background || background.dominance < 0.6) return fallback;
 
   const { cols: colScores, rows: rowScores } = computeBgScores(
     pixels,
@@ -312,15 +282,12 @@ export function detectGridCells(
     tolerance
   );
 
-  const strong = 0.9;
+  const strong = 0.97;
   const cellW = width / layout.cols;
   const cellH = height / layout.rows;
-  const searchX = Math.max(3, Math.round(cellW * 0.18));
-  const searchY = Math.max(3, Math.round(cellH * 0.18));
-  const trimX = Math.max(2, Math.round(cellW * 0.12));
-  const trimY = Math.max(2, Math.round(cellH * 0.12));
-  const outerX = Math.max(2, Math.round(cellW * 0.2));
-  const outerY = Math.max(2, Math.round(cellH * 0.2));
+  // 搜索范围给宽一点：分界偏得多也能找到背景带（切点仍落在背景上，安全）
+  const searchX = Math.max(3, Math.round(cellW * 0.35));
+  const searchY = Math.max(3, Math.round(cellH * 0.35));
 
   // 整张图几乎全是背景色 ⇒ 没有内容可切，退回等分
   let allBgCols = true;
@@ -339,44 +306,36 @@ export function detectGridCells(
   }
   if (allBgCols && allBgRows) return fallback;
 
-  const xBands: BoundaryBand[] = [];
+  // 切点放在「背景带的正中间」—— 切点永远落在背景像素上,不会切到分镜内容。
+  // 宽白底（分镜本身也是白底）最多让每格多留一点白,不会缺内容。
+  const xCuts: number[] = [];
   let found = 0;
   for (let k = 1; k < layout.cols; k += 1) {
-    const band = findBoundaryBand(
-      colScores,
-      (width * k) / layout.cols,
-      searchX,
-      strong,
-      trimX
-    );
+    const expected = (width * k) / layout.cols;
+    const band = findBoundaryBand(colScores, expected, searchX, strong);
     if (band.detected) found += 1;
-    xBands.push(band);
+    xCuts.push(
+      band.detected
+        ? Math.round((band.start + band.end) / 2)
+        : Math.round(expected)
+    );
   }
-  const yBands: BoundaryBand[] = [];
+
+  const yCuts: number[] = [];
   for (let k = 1; k < layout.rows; k += 1) {
-    const band = findBoundaryBand(
-      rowScores,
-      (height * k) / layout.rows,
-      searchY,
-      strong,
-      trimY
-    );
+    const expected = (height * k) / layout.rows;
+    const band = findBoundaryBand(rowScores, expected, searchY, strong);
     if (band.detected) found += 1;
-    yBands.push(band);
+    yCuts.push(
+      band.detected
+        ? Math.round((band.start + band.end) / 2)
+        : Math.round(expected)
+    );
   }
 
-  const leftMargin = outerMargin(colScores, true, outerX, strong);
-  const rightMargin = outerMargin(colScores, false, outerX, strong);
-  const topMargin = outerMargin(rowScores, true, outerY, strong);
-  const bottomMargin = outerMargin(rowScores, false, outerY, strong);
-
-  const xEdges: number[] = [leftMargin];
-  for (const band of xBands) xEdges.push(band.start, band.end + 1);
-  xEdges.push(width - rightMargin);
-
-  const yEdges: number[] = [topMargin];
-  for (const band of yBands) yEdges.push(band.start, band.end + 1);
-  yEdges.push(height - bottomMargin);
+  // 外边距**不往里收** —— 白边留着最多是不好看,往里收可能切到分镜内容。
+  const xEdges: number[] = [0, ...xCuts, width];
+  const yEdges: number[] = [0, ...yCuts, height];
 
   const minCellW = Math.max(2, Math.floor(width / (layout.cols * 3)));
   const minCellH = Math.max(2, Math.floor(height / (layout.rows * 3)));
@@ -384,10 +343,10 @@ export function detectGridCells(
   const cells: GridRect[] = [];
   for (let row = 0; row < layout.rows; row += 1) {
     for (let col = 0; col < layout.cols; col += 1) {
-      const x0 = xEdges[col * 2] ?? 0;
-      const x1 = xEdges[col * 2 + 1] ?? width;
-      const y0 = yEdges[row * 2] ?? 0;
-      const y1 = yEdges[row * 2 + 1] ?? height;
+      const x0 = xEdges[col] ?? 0;
+      const x1 = xEdges[col + 1] ?? width;
+      const y0 = yEdges[row] ?? 0;
+      const y1 = yEdges[row + 1] ?? height;
       const w = x1 - x0;
       const h = y1 - y0;
       if (w < minCellW || h < minCellH) return fallback;

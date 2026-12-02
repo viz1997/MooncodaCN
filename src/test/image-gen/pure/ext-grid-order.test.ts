@@ -183,6 +183,26 @@ describe("/ext 的下单入口", () => {
   });
 });
 
+describe("/ext 的历史即时性与参考图", () => {
+  it("新生成的结果立刻出现在历史条里（并标记「当前」）", () => {
+    const src = read(VIEW);
+    expect(src).toContain(`current:\${jobId}`);
+    expect(src).toContain("isCurrent");
+    expect(src).toContain("返回当前");
+    expect(src).toContain("当前");
+  });
+
+  it("可以把分镜 / 整张图引用为参考图", () => {
+    const src = read(VIEW);
+    expect(src).toContain("handleQuoteStageCell");
+    expect(src).toContain("handleQuoteStageOriginal");
+    expect(src).toContain("uploadReferenceBlob");
+    expect(src).toContain("/api/public/upload");
+    expect(src).toContain("引用整张原图");
+    expect(src).toContain("onQuote");
+  });
+});
+
 // ============================================
 // 4. 订单接口 —— 只认外部凭据，归属写 external_key_id
 // ============================================

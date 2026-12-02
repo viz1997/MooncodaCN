@@ -1,17 +1,15 @@
 /**
  * 宫格智能识别（2026-12-02）
  *
- * 工作室的要求：「宫格图分割要按照实际位置，把图片局部给裁剪，需要智能识别」。
+ * 工作室的要求：「宫格图分割要按照实际位置，把图片局部给裁剪，需要智能识别」+
+ * 「还是会分割到效果图内容导致局部」。
  *
- * 模型出的宫格图经常不是精确等分：有外边距、分镜之间的间隔条、甚至偏移。
- * `detectGridCells` 会从像素里找这些分隔带，按**实际矩形**切分镜；识别不出来
- * 才退回等分。
+ * 判定口径（第二次修正后）：
+ *   - 切点放在**背景带的正中间** ⇒ 切点永远落在背景像素上，不会切进分镜内容；
+ *   - 外边距不往里收 ⇒ 宁可多留白，也不切内容；
+ *   - 识别不出来（边框颜色不统一 / 纯色图）⇒ 退回等分。
  *
- * 这一组用合成图验证：
- *   1. 2×2（外边距 + 间隔条）→ 每个分镜的实际矩形
- *   2. 3×3 同理
- *   3. 间隔条不在正中 → 跟着实际位置走，而不是死按 1/2
- *   4. 没有边距 / 边框颜色不统一 → 退回等分（不猜）
+ * 这一组用合成图验证：实际矩形、偏移间隔条、内容完整性、兜底。
  */
 
 import { describe, expect, it } from "vitest";
@@ -19,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import {
   detectGridCells,
   equalGridRects,
+  type GridRect,
 } from "@/features/image-gen/lib/crop-grid";
 
 type Rgb = [number, number, number];
@@ -72,75 +71,99 @@ function expectClose(actual: number, expected: number, tolerance = 3): void {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
 }
 
+/** 分镜矩形**完整包含**原始内容（不能切到内容） */
+function expectContains(
+  cell: GridRect,
+  content: { x: number; y: number; w: number; h: number }
+): void {
+  expect(cell.x).toBeLessThanOrEqual(content.x);
+  expect(cell.y).toBeLessThanOrEqual(content.y);
+  expect(cell.x + cell.width).toBeGreaterThanOrEqual(content.x + content.w);
+  expect(cell.y + cell.height).toBeGreaterThanOrEqual(content.y + content.h);
+}
+
 describe("detectGridCells", () => {
-  it("2×2：按外边距 + 间隔条的实际位置切", () => {
+  it("2×2：切点落在背景带中间，四格内容都完整", () => {
     // 400×400：外边距 20，间隔条 20，每格 170
-    const data = makeImage(400, 400, WHITE, [
-      { x: 20, y: 20, w: 170, h: 170, color: RED },
-      { x: 210, y: 20, w: 170, h: 170, color: GREEN },
-      { x: 20, y: 210, w: 170, h: 170, color: BLUE },
-      { x: 210, y: 210, w: 170, h: 170, color: YELLOW },
-    ]);
-
-    const result = detectGridCells(data, 400, 400, 4);
-    expect(result.cells).toHaveLength(4);
-    expect(result.confidence).toBeGreaterThan(0);
-
-    const expected = [
+    const content = [
       { x: 20, y: 20, w: 170, h: 170 },
       { x: 210, y: 20, w: 170, h: 170 },
       { x: 20, y: 210, w: 170, h: 170 },
       { x: 210, y: 210, w: 170, h: 170 },
     ];
+    const colors = [RED, GREEN, BLUE, YELLOW];
+    const data = makeImage(
+      400,
+      400,
+      WHITE,
+      content.map((c, i) => ({ ...c, color: colors[i]! }))
+    );
+
+    const result = detectGridCells(data, 400, 400, 4);
+    expect(result.cells).toHaveLength(4);
+    expect(result.confidence).toBeGreaterThan(0);
+
+    // 竖切在 200、横切在 200（间隔条 190..209 / 190..209 的中点附近）
+    expectClose(result.cells[0]!.x + result.cells[0]!.width, 200);
+    expectClose(result.cells[0]!.y + result.cells[0]!.height, 200);
+
     result.cells.forEach((cell, i) => {
-      const want = expected[i]!;
-      expectClose(cell.x, want.x);
-      expectClose(cell.y, want.y);
-      expectClose(cell.width, want.w);
-      expectClose(cell.height, want.h);
+      expectContains(cell, content[i]!);
     });
   });
 
-  it("3×3：九格的实际矩形都识别得到", () => {
+  it("3×3：九格内容都完整，切点在间隔条里", () => {
     // 300×300：外边距 15，间隔条 12，每格 82
-    const data = makeImage(300, 300, WHITE, [
-      { x: 15, y: 15, w: 82, h: 82, color: RED },
-      { x: 109, y: 15, w: 82, h: 82, color: GREEN },
-      { x: 203, y: 15, w: 82, h: 82, color: BLUE },
-      { x: 15, y: 109, w: 82, h: 82, color: YELLOW },
-      { x: 109, y: 109, w: 82, h: 82, color: PURPLE },
-      { x: 203, y: 109, w: 82, h: 82, color: CYAN },
-      { x: 15, y: 203, w: 82, h: 82, color: ORANGE },
-      { x: 109, y: 203, w: 82, h: 82, color: PINK },
-      { x: 203, y: 203, w: 82, h: 82, color: TEAL },
-    ]);
+    const xs = [15, 109, 203];
+    const ys = [15, 109, 203];
+    const colors = [RED, GREEN, BLUE, YELLOW, PURPLE, CYAN, ORANGE, PINK, TEAL];
+    const content: Array<{ x: number; y: number; w: number; h: number }> = [];
+    for (let row = 0; row < 3; row += 1) {
+      for (let col = 0; col < 3; col += 1) {
+        content.push({ x: xs[col]!, y: ys[row]!, w: 82, h: 82 });
+      }
+    }
+    const data = makeImage(
+      300,
+      300,
+      WHITE,
+      content.map((c, i) => ({ ...c, color: colors[i]! }))
+    );
 
     const result = detectGridCells(data, 300, 300, 9);
     expect(result.cells).toHaveLength(9);
     expect(result.confidence).toBeGreaterThan(0);
 
-    const xs = [15, 109, 203];
-    const ys = [15, 109, 203];
+    // 竖切 ≈ 103 / 197（间隔条 97..108、191..202 的中点）
+    expectClose(result.cells[0]!.width, 103, 4);
+    expectClose(result.cells[1]!.width, 94, 4);
+
     result.cells.forEach((cell, i) => {
-      expectClose(cell.x, xs[i % 3]!, 4);
-      expectClose(cell.y, ys[Math.floor(i / 3)]!, 4);
-      expectClose(cell.width, 82, 4);
-      expectClose(cell.height, 82, 4);
+      expectContains(cell, content[i]!);
     });
   });
 
-  it("间隔条不在正中 ⇒ 跟着实际位置走", () => {
-    // 400×400：左边 160、间隔条 40（180..219）、右边 160
-    const data = makeImage(400, 400, WHITE, [
-      { x: 20, y: 20, w: 160, h: 360, color: RED },
-      { x: 220, y: 20, w: 160, h: 360, color: GREEN },
+  it("间隔条偏移：切点跟着实际位置走，仍然不切内容", () => {
+    // 500×500：左内容 20..259，间隔条 260..279，右内容 280..479
+    const left = { x: 20, y: 20, w: 240, h: 460 };
+    const right = { x: 280, y: 20, w: 200, h: 460 };
+    const data = makeImage(500, 500, WHITE, [
+      { ...left, color: RED },
+      { ...right, color: GREEN },
     ]);
 
-    const result = detectGridCells(data, 400, 400, 2);
+    const result = detectGridCells(data, 500, 500, 2);
     expect(result.cells).toHaveLength(2);
-    expectClose(result.cells[0]!.width, 160, 4);
-    expectClose(result.cells[1]!.x, 220, 4);
-    expectClose(result.cells[1]!.width, 159, 4);
+    expect(result.confidence).toBeGreaterThan(0);
+
+    // 切点必须在两段内容之间（260..279），不能落进任一侧内容
+    const cut = result.cells[0]!.x + result.cells[0]!.width;
+    expect(cut).toBeGreaterThan(left.x + left.w - 1);
+    expect(cut).toBeLessThan(right.x + 1);
+    expectClose(cut, 270, 6);
+
+    expectContains(result.cells[0]!, left);
+    expectContains(result.cells[1]!, right);
   });
 
   it("没有边距 / 边框颜色不统一 ⇒ 退回等分（不猜）", () => {

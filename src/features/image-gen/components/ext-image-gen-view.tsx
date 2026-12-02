@@ -30,6 +30,7 @@ import {
   Download,
   History,
   Image as ImageIcon,
+  ImagePlus,
   LayoutGrid,
   Loader2,
   ShoppingBag,
@@ -173,6 +174,8 @@ function GridCellCard({
   onSelect,
   onDownload,
   downloading,
+  onQuote,
+  quoting,
 }: {
   url: string;
   index: number;
@@ -186,6 +189,9 @@ function GridCellCard({
   onSelect?: () => void;
   onDownload?: () => void;
   downloading?: boolean;
+  /** 引用这一格当参考图 */
+  onQuote?: () => void;
+  quoting?: boolean;
 }) {
   const col = index % cols;
   const row = Math.floor(index / cols);
@@ -261,6 +267,23 @@ function GridCellCard({
             <Loader2 className="h-3 w-3 animate-spin" />
           ) : (
             <Download className="h-3 w-3" />
+          )}
+        </button>
+      ) : null}
+
+      {onQuote ? (
+        <button
+          type="button"
+          onClick={onQuote}
+          disabled={quoting}
+          aria-label={`引用分镜 ${index + 1} 为参考图`}
+          title="引用为参考图"
+          className="absolute right-1.5 top-9 flex h-6 w-6 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur hover:bg-black/70 disabled:opacity-50"
+        >
+          {quoting ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <ImagePlus className="h-3 w-3" />
           )}
         </button>
       ) : null}
@@ -343,6 +366,8 @@ export function ExtImageGenView({
   const [splitting, setSplitting] = useState(false);
   /** 正在下载的分镜 key（当前结果用 `cur-<i>`，历史用 `<jobId>-<i>`） */
   const [downloadingCell, setDownloadingCell] = useState<string | null>(null);
+  /** 正在「引用为参考图」的分镜 key */
+  const [quotingCell, setQuotingCell] = useState<string | null>(null);
 
   // 下单上下文（当前结果 / 历史共用）+ 历史宫格里选中的分镜
   const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
@@ -488,23 +513,35 @@ export function ExtImageGenView({
    * 历史记录 —— 只展示有结果的任务，并跳过「当前这一单」
    * （它已经在上面的「生成结果」里，避免同一批图出现两次）。
    */
-  const historyItems = useMemo(
-    () =>
-      history
-        .filter(
-          (job) =>
-            job.id !== jobId &&
-            job.status === "completed" &&
-            job.resultUrls.length > 0
-        )
-        .map((job) => ({
-          id: job.id,
-          maskId: job.maskId,
-          urls: job.resultUrls,
-          createdAtLabel: formatHistoryTime(job.createdAt),
-        })),
-    [history, jobId]
-  );
+  const historyItems = useMemo<HistoryItem[]>(() => {
+    const fromServer: HistoryItem[] = history
+      .filter(
+        (job) =>
+          job.status === "completed" &&
+          job.resultUrls.length > 0 &&
+          job.id !== jobId
+      )
+      .map((job) => ({
+        id: job.id,
+        maskId: job.maskId,
+        urls: job.resultUrls,
+        createdAtLabel: formatHistoryTime(job.createdAt),
+      }));
+
+    // 当前这一单**立刻**作为第一条历史出现（不依赖 history 接口 / 刷新）。
+    // 点别的历史缩略图后，再点这条「当前」就回到当前结果。
+    if (results.length === 0) return fromServer;
+    const current: HistoryItem = {
+      id: jobId ? `current:${jobId}` : "current",
+      maskId: lastTemplate?.id ?? selectedMask,
+      urls: results,
+      createdAtLabel: "刚刚",
+    };
+    const deduped = fromServer.filter(
+      (item) => item.urls[0] !== current.urls[0]
+    );
+    return [current, ...deduped];
+  }, [history, jobId, results, lastTemplate, selectedMask]);
 
   /**
    * 模板封面加载失败 ⇒ 摘掉封面，卡片退回「纯文字」形态。
@@ -514,6 +551,45 @@ export function ExtImageGenView({
     setTemplates((prev) =>
       prev.map((t) => (t.id === id ? { ...t, cover: null } : t))
     );
+  };
+
+  /** 把一张图加入「参考图」（去重 + 上限） */
+  const addReferenceUrl = (url: string) => {
+    if (refImages.includes(url)) {
+      toast.info("这张图已经在参考图里了");
+      return;
+    }
+    if (refImages.length >= MAX_REF_IMAGES) {
+      toast.error(`最多 ${MAX_REF_IMAGES} 张参考图`);
+      return;
+    }
+    setRefImages((prev) => [...prev, url]);
+    toast.success("已加入参考图");
+  };
+
+  /** 裁剪出来的分镜是 dataURL —— 先传成持久 URL，提交生图时服务端才取得到 */
+  const uploadReferenceBlob = async (
+    blob: Blob,
+    filename: string
+  ): Promise<string> => {
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([blob], filename, { type: blob.type || "image/png" })
+    );
+    const res = await fetch("/api/public/upload", {
+      method: "POST",
+      body: form,
+    });
+    const json = (await res.json()) as {
+      success?: boolean;
+      url?: string;
+      error?: string;
+    };
+    if (!res.ok || !json.success || !json.url) {
+      throw new Error(json.error ?? "参考图上传失败");
+    }
+    return json.url;
   };
 
   // ---------------------------------------------------------------------
@@ -845,6 +921,41 @@ export function ExtImageGenView({
       return;
     }
     void handleDownloadStageCell(stageSelectedCell);
+  };
+
+  /** 引用某一格分镜作为下一次生成的参考图（裁切 → 上传 → 加进参考图） */
+  const handleQuoteStageCell = async (index: number) => {
+    const url = stageComposite;
+    const count = stageGridCount;
+    if (!url || !count) return;
+    const key = activeHistory ? `${activeHistory.id}-${index}` : `cur-${index}`;
+    setQuotingCell(key);
+    try {
+      let detection = activeDetection;
+      if (!detection) {
+        detection = await detectGridFromUrl(url, count);
+        setStageDetection({ url, count, detection });
+      }
+      const rect = detection.cells[index];
+      if (!rect) throw new Error("无法识别分镜位置");
+      const dataUrl = await cropGridRegion(url, rect);
+      const blob = await (await fetch(dataUrl)).blob();
+      const publicUrl = await uploadReferenceBlob(
+        blob,
+        `reference-${Date.now()}.png`
+      );
+      addReferenceUrl(publicUrl);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "引用失败");
+    } finally {
+      setQuotingCell(null);
+    }
+  };
+
+  /** 引用整张效果图（宫格时是整张拼接大图）作为参考图 */
+  const handleQuoteStageOriginal = () => {
+    if (!stageComposite) return;
+    addReferenceUrl(stageComposite);
   };
 
   // ---------------------------------------------------------------------
@@ -1312,6 +1423,8 @@ export function ExtImageGenView({
                             void handleDownloadStageCell(cell.index)
                           }
                           downloading={downloadingCell === cell.key}
+                          onQuote={() => void handleQuoteStageCell(cell.index)}
+                          quoting={quotingCell === cell.key}
                         />
                       ))}
                     </div>
@@ -1343,6 +1456,15 @@ export function ExtImageGenView({
                         <Download className="h-3.5 w-3.5" />
                         {splitting ? "分割中…" : "下载全部分镜"}
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleQuoteStageOriginal}
+                        disabled={!stageComposite}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        引用整张原图
+                      </Button>
                       <a
                         href={downloadProxyUrl(
                           stageComposite,
@@ -1371,7 +1493,7 @@ export function ExtImageGenView({
                             alt={`生成结果 ${idx + 1}`}
                             className="w-full aspect-square object-cover"
                           />
-                          <div className="p-2">
+                          <div className="flex items-center gap-2 p-2">
                             <a
                               href={downloadProxyUrl(
                                 url,
@@ -1384,6 +1506,14 @@ export function ExtImageGenView({
                               <Download className="h-3 w-3" />
                               下载
                             </a>
+                            <button
+                              type="button"
+                              onClick={() => addReferenceUrl(url)}
+                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                            >
+                              <ImagePlus className="h-3 w-3" />
+                              引用
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -1460,12 +1590,19 @@ export function ExtImageGenView({
                       ? (templates.find((t) => t.id === item.maskId) ?? null)
                       : null;
                     const count = gridCountOf(template);
-                    const active = activeHistory?.id === item.id;
+                    const isCurrent = item.id.startsWith("current");
+                    const active = activeHistory
+                      ? activeHistory.id === item.id
+                      : isCurrent;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setActiveHistory(item)}
+                        onClick={() =>
+                          isCurrent
+                            ? setActiveHistory(null)
+                            : setActiveHistory(item)
+                        }
                         className={cn(
                           "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
                           active
@@ -1488,6 +1625,11 @@ export function ExtImageGenView({
                           <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[8px] text-white backdrop-blur">
                             <LayoutGrid className="h-2 w-2" />
                             {count}
+                          </span>
+                        ) : null}
+                        {isCurrent ? (
+                          <span className="absolute bottom-1 left-1 rounded bg-violet-500/90 px-1 py-0.5 text-[8px] text-white">
+                            当前
                           </span>
                         ) : null}
                       </button>
