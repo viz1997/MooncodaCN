@@ -770,6 +770,7 @@ export function ExtImageGenView({
   } | null>(null);
   const [cropBusy, setCropBusy] = useState(false);
   const [quotingCrop, setQuotingCrop] = useState(false);
+  const [cropDragging, setCropDragging] = useState(false);
 
   // 换图时清空选区（stageComposite 只作触发条件）
   // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置选区」
@@ -794,6 +795,7 @@ export function ExtImageGenView({
     if (!point) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragStartRef.current = point;
+    setCropDragging(true);
     setCropRect({ x: point.x, y: point.y, width: 0, height: 0 });
   };
 
@@ -814,6 +816,7 @@ export function ExtImageGenView({
 
   const handleCropPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     dragStartRef.current = null;
+    setCropDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -821,6 +824,23 @@ export function ExtImageGenView({
       prev && (prev.width < 0.01 || prev.height < 0.01) ? null : prev
     );
   };
+
+  /** 选区旁的浮动操作条位置（右边放不下就放左边） */
+  const cropToolbarStyle = useMemo(() => {
+    if (!cropRect) return undefined;
+    const placeRight = cropRect.x + cropRect.width < 0.6;
+    return placeRight
+      ? {
+          left: `${(cropRect.x + cropRect.width) * 100}%`,
+          top: `${cropRect.y * 100}%`,
+          transform: "translate(8px, -50%)",
+        }
+      : {
+          right: `${(1 - cropRect.x) * 100}%`,
+          top: `${cropRect.y * 100}%`,
+          transform: "translate(-8px, -50%)",
+        };
+  }, [cropRect]);
 
   /** 裁剪结果（dataURL）先传成持久 URL，提交生图时服务端才取得到 */
   const uploadReferenceBlob = async (
@@ -1019,7 +1039,7 @@ export function ExtImageGenView({
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex gap-2 overflow-x-auto pb-1">
                 {visibleTemplates.map((t) => {
                   const selected = selectedMask === t.id;
                   const gridCount = gridCountOf(t);
@@ -1032,7 +1052,7 @@ export function ExtImageGenView({
                         setParams({});
                       }}
                       className={cn(
-                        "group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all",
+                        "group relative flex w-24 shrink-0 flex-col overflow-hidden rounded-xl border text-left transition-all",
                         selected
                           ? "border-violet-500 ring-2 ring-violet-500/20 bg-violet-500/[0.04]"
                           : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-violet-300 dark:hover:border-violet-700"
@@ -1040,7 +1060,7 @@ export function ExtImageGenView({
                     >
                       {/* 有图才放图；没有封面就不留占位块（纯文字卡） */}
                       {t.cover ? (
-                        <div className="aspect-[4/3] overflow-hidden bg-zinc-100 dark:bg-zinc-800">
+                        <div className="aspect-square overflow-hidden bg-zinc-100 dark:bg-zinc-800">
                           {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
                           <img
                             src={t.cover}
@@ -1055,10 +1075,10 @@ export function ExtImageGenView({
                           "flex-1 px-2.5 py-2",
                           t.cover
                             ? ""
-                            : "min-h-[76px] flex items-center justify-center bg-gradient-to-br from-violet-500/10 via-fuchsia-500/5 to-transparent"
+                            : "min-h-[96px] flex items-center justify-center bg-gradient-to-br from-violet-500/10 via-fuchsia-500/5 to-transparent"
                         )}
                       >
-                        <p className="text-[11px] font-medium leading-tight line-clamp-2">
+                        <p className="text-[10px] font-medium leading-tight line-clamp-2">
                           {t.name}
                         </p>
                       </div>
@@ -1454,56 +1474,62 @@ export function ExtImageGenView({
                         className="block w-full select-none"
                       />
                       {cropRect ? (
-                        <>
-                          <div className="pointer-events-none absolute inset-0 bg-black/40" />
-                          <div
-                            className="pointer-events-none absolute border-2 border-violet-400 bg-violet-400/10"
-                            style={{
-                              left: `${cropRect.x * 100}%`,
-                              top: `${cropRect.y * 100}%`,
-                              width: `${cropRect.width * 100}%`,
-                              height: `${cropRect.height * 100}%`,
-                            }}
-                          />
-                        </>
-                      ) : (
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-black/50 to-transparent p-3">
-                          <span className="text-[11px] text-white/90">
-                            在图上拖拽框选，可下载 / 引用选区
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                        <div
+                          className="pointer-events-none absolute border border-dashed border-violet-400"
+                          style={{
+                            left: `${cropRect.x * 100}%`,
+                            top: `${cropRect.y * 100}%`,
+                            width: `${cropRect.width * 100}%`,
+                            height: `${cropRect.height * 100}%`,
+                          }}
+                        />
+                      ) : null}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {cropRect ? (
-                        <>
-                          <Button
-                            size="sm"
+                      {/* 选区旁边的操作条 —— 让用户知道裁剪后能做什么 */}
+                      {cropRect && !cropDragging ? (
+                        <div
+                          className="absolute z-10 flex items-center gap-0.5 rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
+                          style={cropToolbarStyle}
+                          onPointerDown={(event) => event.stopPropagation()}
+                        >
+                          <button
+                            type="button"
                             onClick={() => void handleDownloadCrop()}
                             disabled={cropBusy}
+                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
                           >
-                            <Download className="h-3.5 w-3.5" />
-                            {cropBusy ? "导出中…" : "下载选区"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
+                            <Download className="h-3 w-3" />
+                            {cropBusy ? "…" : "下载"}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => void handleQuoteCrop()}
                             disabled={quotingCrop}
+                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
                           >
-                            <ImagePlus className="h-3.5 w-3.5" />
-                            {quotingCrop ? "上传中…" : "引用选区"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
+                            <ImagePlus className="h-3 w-3" />
+                            {quotingCrop ? "…" : "引用"}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setCropRect(null)}
+                            aria-label="清除选区"
+                            className="rounded p-1 hover:bg-white/15"
                           >
-                            清除选区
-                          </Button>
-                        </>
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
                       ) : null}
+                    </div>
+
+                    {cropRect ? (
+                      <p className="text-[10px] text-zinc-400">
+                        选区 {Math.round(cropRect.width * 100)}% ×{" "}
+                        {Math.round(cropRect.height * 100)}%
+                      </p>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
                         onClick={handleOpenSpec}
@@ -1573,69 +1599,70 @@ export function ExtImageGenView({
                   </div>
                 ) : null}
               </section>
+              {/* 历史条 —— 横向缩略图，点一张载入上面的舞台 */}
+              {historyItems.length > 0 ? (
+                <div className="mt-6 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                  <div className="mx-auto w-full max-w-3xl">
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        <History className="h-3.5 w-3.5" />
+                        最近生成 · {historyItems.length}
+                      </div>
+                      <span className="text-[10px] text-zinc-400">
+                        本链接共用
+                      </span>
+                    </div>
+                    <div className="flex gap-2.5 overflow-x-auto pb-1">
+                      {historyItems.map((item) => {
+                        const isCurrent = item.id.startsWith("current");
+                        const active = activeHistory
+                          ? activeHistory.id === item.id
+                          : isCurrent;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              if (isCurrent) {
+                                setActiveHistory(null);
+                              } else {
+                                setActiveHistory(item);
+                              }
+                              focusStage();
+                            }}
+                            className={cn(
+                              "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
+                              isCurrent && "sticky left-0 z-10",
+                              active
+                                ? "border-violet-500 ring-2 ring-violet-500/30"
+                                : "border-zinc-200 dark:border-zinc-800 hover:border-violet-300 dark:hover:border-violet-700"
+                            )}
+                            title={item.createdAtLabel}
+                          >
+                            {item.urls[0] ? (
+                              // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
+                              <img
+                                src={item.urls[0]}
+                                alt={item.createdAtLabel}
+                                className="aspect-square w-full object-cover"
+                              />
+                            ) : (
+                              <span className="block aspect-square w-full" />
+                            )}
+                            {isCurrent ? (
+                              <span className="absolute bottom-1 left-1 rounded bg-violet-500/90 px-1 py-0.5 text-[8px] text-white">
+                                当前
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
-
-          {/* 历史条 —— 横向缩略图，点一张载入上面的舞台 */}
-          {historyItems.length > 0 ? (
-            <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-4 sm:px-6 py-3 backdrop-blur">
-              <div className="mx-auto w-full max-w-3xl">
-                <div className="mb-2 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                    <History className="h-3.5 w-3.5" />
-                    最近生成 · {historyItems.length}
-                  </div>
-                  <span className="text-[10px] text-zinc-400">本链接共用</span>
-                </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {historyItems.map((item) => {
-                    const isCurrent = item.id.startsWith("current");
-                    const active = activeHistory
-                      ? activeHistory.id === item.id
-                      : isCurrent;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          if (isCurrent) {
-                            setActiveHistory(null);
-                          } else {
-                            setActiveHistory(item);
-                          }
-                          focusStage();
-                        }}
-                        className={cn(
-                          "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
-                          isCurrent && "sticky left-0 z-10",
-                          active
-                            ? "border-violet-500 ring-2 ring-violet-500/30"
-                            : "border-zinc-200 dark:border-zinc-800 hover:border-violet-300 dark:hover:border-violet-700"
-                        )}
-                        title={item.createdAtLabel}
-                      >
-                        {item.urls[0] ? (
-                          // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
-                          <img
-                            src={item.urls[0]}
-                            alt={item.createdAtLabel}
-                            className="aspect-square w-full object-cover"
-                          />
-                        ) : (
-                          <span className="block aspect-square w-full" />
-                        )}
-                        {isCurrent ? (
-                          <span className="absolute bottom-1 left-1 rounded bg-violet-500/90 px-1 py-0.5 text-[8px] text-white">
-                            当前
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : null}
         </main>
       </div>
 

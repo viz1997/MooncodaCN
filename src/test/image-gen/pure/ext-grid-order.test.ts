@@ -141,10 +141,29 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("handleDownloadCrop");
     expect(src).toContain("handleQuoteCrop");
     expect(src).toContain("cropImageRegionByRatio");
-    expect(src).toContain("下载选区");
-    expect(src).toContain("引用选区");
     expect(src).toContain("uploadReferenceBlob");
     expect(src).toContain("/api/public/upload");
+  });
+
+  it("操作条跟着选区走（不是藏在最下面）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("cropToolbarStyle");
+    expect(src).toContain("cropRect && !cropDragging");
+    expect(src).toContain("清除选区");
+  });
+
+  it("历史记录在滚动区里，不再用固定底栏挡按钮", () => {
+    const src = read(VIEW);
+    expect(src).not.toContain(
+      "shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/90"
+    );
+    expect(src).toContain("mt-6 border-t border-zinc-200 pt-4");
+  });
+
+  it("模板改成横向滚动的小卡片", () => {
+    const src = read(VIEW);
+    expect(src).toContain("flex gap-2 overflow-x-auto");
+    expect(src).toContain("w-24 shrink-0");
   });
 
   it("历史记录点缩略图载入舞台后同样能手动框选", () => {
