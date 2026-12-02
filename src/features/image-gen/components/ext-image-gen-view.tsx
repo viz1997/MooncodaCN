@@ -41,7 +41,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { QuadrantGridPicker } from "@/components/quadrant-grid-picker";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { PromptVariable } from "@/db/image-gen-types";
@@ -52,6 +51,7 @@ import {
 import {
   cropGridCell,
   downloadDataUrl,
+  gridLayoutOf,
 } from "@/features/image-gen/lib/crop-grid";
 import { appendGridPrompt } from "@/features/image-gen/lib/grid-prompt";
 import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
@@ -130,6 +130,88 @@ function formatHistoryTime(iso: string): string {
   });
 }
 
+/**
+ * 单个分镜卡 —— 用 CSS 背景把拼接大图「切成」一格来预览。
+ *
+ * 预览不走 canvas（远程 R2 没配 CORS，canvas 会被污染）；真下载时才走
+ * `cropGridCell()`（同源代理 → blob → canvas）。
+ */
+function GridCellCard({
+  url,
+  index,
+  cols,
+  rows,
+  selected,
+  onSelect,
+  onDownload,
+  downloading,
+}: {
+  url: string;
+  index: number;
+  cols: number;
+  rows: number;
+  selected?: boolean;
+  onSelect?: () => void;
+  onDownload?: () => void;
+  downloading?: boolean;
+}) {
+  const col = index % cols;
+  const row = Math.floor(index / cols);
+  const posX = cols > 1 ? (col / (cols - 1)) * 100 : 0;
+  const posY = rows > 1 ? (row / (rows - 1)) * 100 : 0;
+
+  return (
+    <div
+      className={cn(
+        "group relative aspect-square overflow-hidden rounded-xl border bg-zinc-100 dark:bg-zinc-800",
+        selected
+          ? "border-violet-500 ring-2 ring-violet-500/30"
+          : "border-zinc-200 dark:border-zinc-800"
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-label={`分镜 ${index + 1}`}
+        aria-pressed={onSelect ? Boolean(selected) : undefined}
+        className={cn(
+          "block h-full w-full",
+          onSelect ? "cursor-pointer" : "cursor-default"
+        )}
+      >
+        <span
+          className="block h-full w-full bg-no-repeat"
+          style={{
+            backgroundImage: `url("${url}")`,
+            backgroundSize: `${cols * 100}% ${rows * 100}%`,
+            backgroundPosition: `${posX}% ${posY}%`,
+          }}
+        />
+      </button>
+
+      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[9px] text-white backdrop-blur">
+        分镜 {index + 1}
+      </span>
+
+      {onDownload ? (
+        <button
+          type="button"
+          onClick={onDownload}
+          disabled={downloading}
+          aria-label={`下载分镜 ${index + 1}`}
+          className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur hover:bg-black/70 disabled:opacity-50"
+        >
+          {downloading ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Download className="h-3 w-3" />
+          )}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface ExtImageGenViewProps {
   /** 代理商 id（`eak_…`）—— 同时是这一页的鉴权凭据 */
   agentId: string;
@@ -206,11 +288,27 @@ export function ExtImageGenView({
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderNo, setOrderNo] = useState<string | null>(null);
   const [splitting, setSplitting] = useState(false);
+  /** 正在下载的分镜 key（当前结果用 `cur-<i>`，历史用 `<jobId>-<i>`） */
+  const [downloadingCell, setDownloadingCell] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   /** 鉴权头 —— 所有请求统一带代理商 id */
   const authHeaders = useMemo(() => ({ "x-api-key": agentId }), [agentId]);
+
+  // 手机端：提交 / 出图后把结果区滚进视野（桌面端右侧本来就在旁边）
+  useEffect(() => {
+    if (
+      phase !== "submitting" &&
+      phase !== "polling" &&
+      phase !== "completed"
+    ) {
+      return;
+    }
+    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    mainRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [phase]);
 
   // ---------------------------------------------------------------------
   // 拉模板（服务端已按白名单过滤）
@@ -342,6 +440,7 @@ export function ExtImageGenView({
         )
         .map((job) => ({
           id: job.id,
+          maskId: job.maskId,
           urls: job.resultUrls,
           createdAtLabel: formatHistoryTime(job.createdAt),
         })),
@@ -557,32 +656,30 @@ export function ExtImageGenView({
   // ---------------------------------------------------------------------
   // 宫格分割 —— 把拼接大图裁成单个分镜下载
   // ---------------------------------------------------------------------
-  const handleDownloadCell = async () => {
-    if (!gridCandidateCount || selectedCell === null || results[0] == null) {
-      toast.error("请先选一个分镜");
-      return;
-    }
-    setSplitting(true);
+  /** 下载某一格（当前结果 / 历史共用） */
+  const handleDownloadGridCell = async (
+    url: string,
+    count: 4 | 9,
+    index: number,
+    key: string
+  ) => {
+    setDownloadingCell(key);
     try {
-      const dataUrl = await cropGridCell(
-        results[0],
-        gridCandidateCount,
-        selectedCell
-      );
-      downloadDataUrl(dataUrl, `mooncoda-${selectedCell + 1}.png`);
+      const dataUrl = await cropGridCell(url, count, index);
+      downloadDataUrl(dataUrl, `mooncoda-${index + 1}.png`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "分格下载失败");
     } finally {
-      setSplitting(false);
+      setDownloadingCell(null);
     }
   };
 
-  const handleDownloadAllCells = async () => {
-    if (!gridCandidateCount || results[0] == null) return;
+  /** 一次下载整组（当前结果 / 历史共用） */
+  const handleDownloadAllCellsAt = async (url: string, count: 4 | 9) => {
     setSplitting(true);
     try {
-      for (let i = 0; i < gridCandidateCount; i += 1) {
-        const dataUrl = await cropGridCell(results[0], gridCandidateCount, i);
+      for (let i = 0; i < count; i += 1) {
+        const dataUrl = await cropGridCell(url, count, i);
         downloadDataUrl(dataUrl, `mooncoda-${i + 1}.png`);
         // 给浏览器一点间隔，否则连续下载容易被拦
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -592,6 +689,26 @@ export function ExtImageGenView({
     } finally {
       setSplitting(false);
     }
+  };
+
+  const handleDownloadCell = () => {
+    const url = results[0] ?? null;
+    if (!gridCandidateCount || selectedCell === null || !url) {
+      toast.error("请先选一个分镜");
+      return;
+    }
+    void handleDownloadGridCell(
+      url,
+      gridCandidateCount,
+      selectedCell,
+      `cur-${selectedCell}`
+    );
+  };
+
+  const handleDownloadAllCells = () => {
+    const url = results[0] ?? null;
+    if (!gridCandidateCount || !url) return;
+    void handleDownloadAllCellsAt(url, gridCandidateCount);
   };
 
   // ---------------------------------------------------------------------
@@ -642,6 +759,18 @@ export function ExtImageGenView({
 
   /** 宫格结果只有一张拼接大图；普通结果是 N 张 */
   const compositeUrl = results[0] ?? null;
+  /** 宫格行列（4 = 2×2，9 = 3×3） */
+  const gridLayout = gridCandidateCount
+    ? gridLayoutOf(gridCandidateCount)
+    : null;
+  /** 当前结果的宫格 cell 列表（key 用下标 + 语义前缀，别把裸下标丢给 React） */
+  const gridCells =
+    gridCandidateCount && compositeUrl
+      ? Array.from({ length: gridCandidateCount }, (_, i) => ({
+          index: i,
+          key: `cur-${i}`,
+        }))
+      : [];
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 lg:overflow-hidden">
@@ -678,10 +807,10 @@ export function ExtImageGenView({
 
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         {/* ---------------- 左栏：输入 ---------------- */}
-        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-white dark:bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
-          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-5 space-y-6">
+        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-zinc-50 dark:bg-zinc-950 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-3 sm:p-4 space-y-3">
             {/* 模板 */}
-            <section className="space-y-2.5">
+            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   <ImageIcon className="h-3.5 w-3.5" />
@@ -799,7 +928,7 @@ export function ExtImageGenView({
 
             {/* 模板必填变量 */}
             {requiredVars.length > 0 ? (
-              <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+              <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   模板参数
                 </div>
@@ -852,7 +981,7 @@ export function ExtImageGenView({
             ) : null}
 
             {/* 提示词 —— 两种模式同一个框，label/必填性随模板切换 */}
-            <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 {selectedMask ? "追加提示词" : "提示词"}
                 {selectedMask ? null : <span className="text-red-500">*</span>}
@@ -880,7 +1009,7 @@ export function ExtImageGenView({
             </section>
 
             {/* 参考图 */}
-            <section className="space-y-2.5 border-t border-zinc-100 dark:border-zinc-800 pt-5">
+            <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 sm:p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   <Upload className="h-3.5 w-3.5" />
@@ -939,7 +1068,7 @@ export function ExtImageGenView({
           </div>
 
           {/* 底部固定条：主出口 */}
-          <div className="shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-3 sm:p-4">
+          <div className="sticky bottom-0 z-10 lg:static shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-3 sm:p-4 backdrop-blur">
             <Button
               onClick={() => void handleGenerate()}
               disabled={!canGenerate}
@@ -960,7 +1089,10 @@ export function ExtImageGenView({
         </aside>
 
         {/* ---------------- 右栏：结果 ---------------- */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:min-h-0 lg:overflow-y-auto">
+        <main
+          ref={mainRef}
+          className="flex-1 min-w-0 p-4 sm:p-6 lg:min-h-0 lg:overflow-y-auto scroll-mt-2"
+        >
           {error ? (
             <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
@@ -1006,15 +1138,34 @@ export function ExtImageGenView({
 
               {gridCandidateCount && compositeUrl ? (
                 <div className="space-y-3">
-                  <div className="relative aspect-square w-full max-w-xl mx-auto">
-                    <QuadrantGridPicker
-                      compositeUrl={compositeUrl}
-                      candidateCount={gridCandidateCount}
-                      selectedCell={selectedCell}
-                      onSelect={setSelectedCell}
-                      className="h-full w-full"
-                      ariaLabel="生成结果宫格，点击选择一个分镜"
-                    />
+                  <div
+                    className={cn(
+                      "grid gap-2.5 sm:gap-3",
+                      gridCandidateCount === 9
+                        ? "grid-cols-2 sm:grid-cols-3"
+                        : "grid-cols-2"
+                    )}
+                  >
+                    {gridCells.map((cell) => (
+                      <GridCellCard
+                        key={cell.key}
+                        url={compositeUrl}
+                        index={cell.index}
+                        cols={gridLayout?.cols ?? 2}
+                        rows={gridLayout?.rows ?? 2}
+                        selected={selectedCell === cell.index}
+                        onSelect={() => setSelectedCell(cell.index)}
+                        onDownload={() =>
+                          void handleDownloadGridCell(
+                            compositeUrl,
+                            gridCandidateCount,
+                            cell.index,
+                            cell.key
+                          )
+                        }
+                        downloading={downloadingCell === cell.key}
+                      />
+                    ))}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -1118,42 +1269,101 @@ export function ExtImageGenView({
                 <span className="text-[10px] text-zinc-400">本链接共用</span>
               </div>
               <div className="space-y-5">
-                {historyItems.map((item) => (
-                  <div key={item.id} className="space-y-2">
-                    <div className="text-[11px] text-zinc-400">
-                      {item.createdAtLabel}
-                    </div>
-                    <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                      {item.urls.map((url, idx) => (
-                        <div
-                          key={url}
-                          className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
-                        >
-                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                          <img
-                            src={url}
-                            alt={`历史生成 ${idx + 1}`}
-                            className="w-full aspect-square object-cover"
-                          />
-                          <div className="p-2">
-                            <a
-                              href={downloadProxyUrl(
-                                url,
-                                `mooncoda-${idx + 1}.png`
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                            >
-                              <Download className="h-3 w-3" />
-                              下载
-                            </a>
-                          </div>
+                {historyItems.map((item) => {
+                  const template = item.maskId
+                    ? (templates.find((t) => t.id === item.maskId) ?? null)
+                    : null;
+                  const count = gridCountOf(template);
+                  const layout = count ? gridLayoutOf(count) : null;
+                  const composite = item.urls[0] ?? null;
+                  const cells =
+                    count && composite
+                      ? Array.from({ length: count }, (_, i) => ({
+                          index: i,
+                          key: `${item.id}-${i}`,
+                        }))
+                      : [];
+
+                  return (
+                    <div key={item.id} className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="text-[11px] text-zinc-400">
+                          {item.createdAtLabel}
                         </div>
-                      ))}
+                        {count && composite ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleDownloadAllCellsAt(composite, count)
+                            }
+                            disabled={splitting}
+                            className="text-[10px] text-violet-600 hover:text-violet-700 disabled:opacity-50 dark:text-violet-300"
+                          >
+                            下载全部 {count} 格
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {count && layout && composite ? (
+                        <div
+                          className={cn(
+                            "grid gap-2.5",
+                            count === 9 ? "grid-cols-3" : "grid-cols-2"
+                          )}
+                        >
+                          {cells.map((cell) => (
+                            <GridCellCard
+                              key={cell.key}
+                              url={composite}
+                              index={cell.index}
+                              cols={layout.cols}
+                              rows={layout.rows}
+                              onDownload={() =>
+                                void handleDownloadGridCell(
+                                  composite,
+                                  count,
+                                  cell.index,
+                                  cell.key
+                                )
+                              }
+                              downloading={downloadingCell === cell.key}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                          {item.urls.map((url, idx) => (
+                            <div
+                              key={url}
+                              className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900"
+                            >
+                              {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                              <img
+                                src={url}
+                                alt={`历史生成 ${idx + 1}`}
+                                className="w-full aspect-square object-cover"
+                              />
+                              <div className="p-2">
+                                <a
+                                  href={downloadProxyUrl(
+                                    url,
+                                    `mooncoda-${idx + 1}.png`
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  下载
+                                </a>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           ) : null}

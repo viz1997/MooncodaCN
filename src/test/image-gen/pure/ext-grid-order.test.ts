@@ -8,8 +8,8 @@
  * 这一组守住四件事：
  *
  *   1. **一份措辞** —— 宫格后缀只在 `lib/grid-prompt.ts` 里，工作台与 /ext 共用
- *   2. **宫格入口** —— /ext 读 template 的 outputMode / candidateCount，出图后挂
- *      QuadrantGridPicker，能裁单格 / 全部下载
+ *   2. **宫格入口** —— /ext 读 template 的 outputMode / candidateCount，出图后
+ *      把拼接大图切成可见的分镜卡，能裁单格 / 全部下载（历史记录里也能切）
  *   3. **下单入口** —— SpecModal + POST /api/image-gen/orders（走外部凭据，
  *      不要求登录）
  *   4. **订单归属** —— `prompt_order.external_key_id` + `created_by = null`，
@@ -113,10 +113,18 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("body.prompt = finalPrompt");
   });
 
-  it("出图后挂 QuadrantGridPicker（点一格）", () => {
+  it("出图后把拼接大图切成可见的分镜卡（点一格可下单）", () => {
     const src = read(VIEW);
-    expect(src).toContain("QuadrantGridPicker");
-    expect(src).toContain("selectedCell={selectedCell}");
+    expect(src).toContain("GridCellCard");
+    expect(src).toContain("gridLayoutOf");
+    expect(src).toContain("分镜 {index + 1}");
+    expect(src).toContain("onSelect={() => setSelectedCell(cell.index)}");
+  });
+
+  it("历史记录里的宫格也能切（不是只有当前结果）", () => {
+    const src = read(VIEW);
+    expect(src).toContain("templates.find((t) => t.id === item.maskId)");
+    expect(src).toContain("下载全部 {count} 格");
   });
 
   it("能裁单格 / 全部下载（走同源代理，不污染 canvas）", () => {
