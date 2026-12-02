@@ -16,6 +16,7 @@ import {
   ListOrdered,
   type LucideIcon,
   Package,
+  Plug,
   Scale,
   ScrollText,
   Settings,
@@ -310,6 +311,14 @@ export const adminNav: NavGroup[] = [
             title: "淘宝链接",
             href: "/admin/taobao-links",
             icon: Link2,
+          },
+          // 2026-12-02：商城接入 —— 「生图记录」要查商城后端(Mooncada / Go)
+          // 的只读接口，地址 + 平台管理员 token 在这里保存（存 DB，改完即时
+          // 生效，不用重新部署）。回退链：DB → 环境变量 → 未配置。
+          {
+            title: "商城接入",
+            href: "/admin/shop-settings",
+            icon: Plug,
           },
         ],
       },

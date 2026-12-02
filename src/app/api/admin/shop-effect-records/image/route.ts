@@ -24,11 +24,8 @@
 import { headers } from "next/headers";
 import { type NextRequest, NextResponse } from "next/server";
 
-import {
-  getShopAdminConfig,
-  isShopAdminConfigured,
-} from "@/features/shop-effect-records/lib/admin-client";
 import { isAllowedUpstreamPath } from "@/features/shop-effect-records/lib/normalize";
+import { getResolvedShopAdminSettings } from "@/features/shop-effect-records/lib/settings-store";
 import { withApiLogging } from "@/lib/api-logger";
 import { auth } from "@/lib/auth";
 
@@ -60,7 +57,8 @@ async function handle(request: NextRequest) {
     );
   }
 
-  if (!isShopAdminConfigured()) {
+  const settings = await getResolvedShopAdminSettings();
+  if (!settings.configured) {
     return NextResponse.json(
       { success: false, error: "商城后端未配置", code: "NOT_CONFIGURED" },
       { status: 503 }
@@ -75,17 +73,9 @@ async function handle(request: NextRequest) {
     );
   }
 
-  const config = getShopAdminConfig();
-  if (!config) {
-    return NextResponse.json(
-      { success: false, error: "商城后端未配置", code: "NOT_CONFIGURED" },
-      { status: 503 }
-    );
-  }
-
   let upstream: Response;
   try {
-    upstream = await fetch(`${config.baseUrl}${upstreamPath}`, {
+    upstream = await fetch(`${settings.apiBase}${upstreamPath}`, {
       method: "GET",
       // 图片路径自带访问 token，不需要管理员 Token 头
       cache: "no-store",

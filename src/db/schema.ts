@@ -4078,6 +4078,45 @@ export type PaymentSettingRow = typeof paymentSetting.$inferSelect;
 export type NewPaymentSettingRow = typeof paymentSetting.$inferInsert;
 
 /* -------------------------------------------------------------------------- */
+/*  商城接入（Mooncada / Go 生图记录的只读查询）                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 商城接入设置 —— **键值对**（2026-12-02）
+ *
+ * 工作室要「在本站查询 / 下载商城的生图记录，不用去那个项目」。
+ * 那个后端（Mooncada / Go）有自己的一套管理员鉴权 ⇒ 本站要访问它，
+ * 需要两个值：
+ *
+ * | 键 | 装什么 |
+ * |---|---|
+ * | `api_base` | 商城后端地址（http/https，可带子路径） |
+ * | `admin_token` | 平台管理员 token（对方的 `Token` 头） |
+ *
+ * ## 为什么放 DB，而不是环境变量
+ *
+ * 跟支付设置 / 站点设置同一个理由：**改一次不用重新部署**。而且 token
+ * 是敏感值 —— 后台只回显「已配置（…abcd）」，原文只在服务端读。
+ *
+ * ## 回退链（逐字段）
+ *
+ * `DB 这一行 → 环境变量 SHOP_ADMIN_API_BASE / SHOP_ADMIN_TOKEN → 未配置`
+ *
+ * 一行**存了**（哪怕是空串）就赢过环境变量；**没有这一行**才看环境变量。
+ * 后台「删除配置」= 把两行都删掉 ⇒ 回退环境变量。
+ */
+export const shopAdminSetting = pgTable("shop_admin_setting", {
+  /** 键 —— 见 `features/shop-effect-records/lib/settings.ts` */
+  key: text("key").primaryKey(),
+  /** 值 —— 地址 / token 都存字符串 */
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export type ShopAdminSettingRow = typeof shopAdminSetting.$inferSelect;
+export type NewShopAdminSettingRow = typeof shopAdminSetting.$inferInsert;
+
+/* -------------------------------------------------------------------------- */
 /*  物流                                                                        */
 /* -------------------------------------------------------------------------- */
 

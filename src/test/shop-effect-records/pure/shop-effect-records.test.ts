@@ -19,7 +19,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  getShopAdminConfig,
   getShopEffectRecordDetail,
   listShopEffectRecords,
   ShopAdminError,
@@ -33,6 +32,12 @@ import {
   normalizeShopEffectRecord,
   unwrapAdminEnvelope,
 } from "@/features/shop-effect-records/lib/normalize";
+import {
+  maskShopAdminSecret,
+  normalizeShopAdminBase,
+  resolveShopAdminSettings,
+  SHOP_ADMIN_SETTING_KEYS,
+} from "@/features/shop-effect-records/lib/settings";
 
 const ROOT = process.cwd();
 
@@ -51,24 +56,14 @@ const VIEW =
   "src/features/shop-effect-records/admin/components/shop-effect-records-admin-view.tsx";
 const ROUTE = "src/app/api/admin/shop-effect-records/image/route.ts";
 const PAGE = "src/app/[locale]/(admin)/admin/shop-effect-records/page.tsx";
-
-const ORIGINAL_ENV = {
-  base: process.env.SHOP_ADMIN_API_BASE,
-  token: process.env.SHOP_ADMIN_TOKEN,
-};
+const SETTINGS_STORE = "src/features/shop-effect-records/lib/settings-store.ts";
+const SETTINGS_VIEW =
+  "src/features/shop-effect-records/admin/components/shop-admin-settings-view.tsx";
+const SETTINGS_PAGE = "src/app/[locale]/(admin)/admin/shop-settings/page.tsx";
+const MIGRATION_SETTING = "scripts/apply-shop-admin-setting-schema.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  if (ORIGINAL_ENV.base === undefined) {
-    delete process.env.SHOP_ADMIN_API_BASE;
-  } else {
-    process.env.SHOP_ADMIN_API_BASE = ORIGINAL_ENV.base;
-  }
-  if (ORIGINAL_ENV.token === undefined) {
-    delete process.env.SHOP_ADMIN_TOKEN;
-  } else {
-    process.env.SHOP_ADMIN_TOKEN = ORIGINAL_ENV.token;
-  }
 });
 
 // ============================================
@@ -194,36 +189,114 @@ describe("信封与字段归一化", () => {
 });
 
 // ============================================
-// 2. 上游客户端
+// 2. 配置解析（纯函数）
+// ============================================
+
+const CONFIG = {
+  baseUrl: "https://shop.example.com",
+  token: "secret-token",
+};
+
+describe("商城接入配置的回退链", () => {
+  it("地址只接受 http / https，末尾斜杠去掉", () => {
+    expect(normalizeShopAdminBase(" https://shop.example.com/// ")).toBe(
+      "https://shop.example.com"
+    );
+    expect(normalizeShopAdminBase("http://10.0.0.1:8080/figcloud/api/")).toBe(
+      "http://10.0.0.1:8080/figcloud/api"
+    );
+    expect(normalizeShopAdminBase("ftp://example.com")).toBeNull();
+    expect(normalizeShopAdminBase("not a url")).toBeNull();
+    expect(normalizeShopAdminBase("")).toBeNull();
+  });
+
+  it("没有 DB 行 ⇒ 用环境变量", () => {
+    const resolved = resolveShopAdminSettings([], {
+      apiBase: "https://env.example.com",
+      adminToken: "env-token",
+    });
+    expect(resolved.configured).toBe(true);
+    expect(resolved.apiBase).toBe("https://env.example.com");
+    expect(resolved.apiBaseSource).toBe("env");
+    expect(resolved.adminTokenSource).toBe("env");
+  });
+
+  it("DB 行赢过环境变量", () => {
+    const resolved = resolveShopAdminSettings(
+      [
+        {
+          key: SHOP_ADMIN_SETTING_KEYS.apiBase,
+          value: "https://db.example.com",
+        },
+        { key: SHOP_ADMIN_SETTING_KEYS.adminToken, value: "db-token" },
+      ],
+      { apiBase: "https://env.example.com", adminToken: "env-token" }
+    );
+    expect(resolved.apiBase).toBe("https://db.example.com");
+    expect(resolved.adminToken).toBe("db-token");
+    expect(resolved.apiBaseSource).toBe("db");
+    expect(resolved.adminTokenSource).toBe("db");
+  });
+
+  it("DB 存了空串 ⇒ 明确关掉，不回退环境变量", () => {
+    const resolved = resolveShopAdminSettings(
+      [
+        { key: SHOP_ADMIN_SETTING_KEYS.apiBase, value: "" },
+        { key: SHOP_ADMIN_SETTING_KEYS.adminToken, value: "" },
+      ],
+      { apiBase: "https://env.example.com", adminToken: "env-token" }
+    );
+    expect(resolved.configured).toBe(false);
+    expect(resolved.apiBaseSource).toBe("db");
+    expect(resolved.apiBase).toBe("");
+    expect(resolved.issue).toContain("地址");
+  });
+
+  it("地址不合法 ⇒ 视为未配置（带一句人话）", () => {
+    const resolved = resolveShopAdminSettings(
+      [{ key: SHOP_ADMIN_SETTING_KEYS.apiBase, value: "javascript:alert(1)" }],
+      { adminToken: "t" }
+    );
+    expect(resolved.configured).toBe(false);
+    expect(resolved.issue).toContain("http");
+  });
+
+  it("token 掩码只给最后 4 位", () => {
+    expect(maskShopAdminSecret("abcdef123456")).toBe("…3456");
+    expect(maskShopAdminSecret("")).toBeNull();
+    expect(maskShopAdminSecret("abc")).toBe("••••");
+  });
+
+  it("API Key 优先于管理员 token", () => {
+    const service = resolveShopAdminSettings(
+      [
+        {
+          key: SHOP_ADMIN_SETTING_KEYS.apiBase,
+          value: "https://db.example.com",
+        },
+        { key: SHOP_ADMIN_SETTING_KEYS.serviceKey, value: "svc-key" },
+        { key: SHOP_ADMIN_SETTING_KEYS.adminToken, value: "admin-token" },
+      ],
+      {}
+    );
+    expect(service.authMode).toBe("service");
+    expect(service.serviceKey).toBe("svc-key");
+
+    const adminOnly = resolveShopAdminSettings(
+      [{ key: SHOP_ADMIN_SETTING_KEYS.adminToken, value: "admin-token" }],
+      { apiBase: "https://env.example.com" }
+    );
+    expect(adminOnly.authMode).toBe("admin");
+    expect(adminOnly.adminToken).toBe("admin-token");
+  });
+});
+
+// ============================================
+// 3. 上游客户端（配置由外面传进来）
 // ============================================
 
 describe("上游客户端", () => {
-  it("没配置 / 地址非法 / 协议不对 ⇒ null", () => {
-    delete process.env.SHOP_ADMIN_API_BASE;
-    delete process.env.SHOP_ADMIN_TOKEN;
-    expect(getShopAdminConfig()).toBeNull();
-
-    process.env.SHOP_ADMIN_API_BASE = "not a url";
-    process.env.SHOP_ADMIN_TOKEN = "t";
-    expect(getShopAdminConfig()).toBeNull();
-
-    process.env.SHOP_ADMIN_API_BASE = "ftp://example.com";
-    expect(getShopAdminConfig()).toBeNull();
-  });
-
-  it("地址末尾斜杠会被剥掉", () => {
-    process.env.SHOP_ADMIN_API_BASE = "https://shop.example.com///";
-    process.env.SHOP_ADMIN_TOKEN = "secret";
-    expect(getShopAdminConfig()).toEqual({
-      baseUrl: "https://shop.example.com",
-      token: "secret",
-    });
-  });
-
   it("列表请求带 Token 头、不带缓存、路径固定", async () => {
-    process.env.SHOP_ADMIN_API_BASE = "https://shop.example.com";
-    process.env.SHOP_ADMIN_TOKEN = "secret-token";
-
     const fetchMock = vi.fn(
       async () =>
         new Response(
@@ -236,7 +309,10 @@ describe("上游客户端", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await listShopEffectRecords({ page: 1, pageSize: 20 });
+    const result = await listShopEffectRecords(
+      { page: 1, pageSize: 20 },
+      CONFIG
+    );
     expect(result.records[0]?.id).toBe("a");
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [
@@ -250,10 +326,37 @@ describe("上游客户端", () => {
     expect(init.cache).toBe("no-store");
   });
 
-  it("401 ⇒ NO_PERMISSION；非 JSON ⇒ BAD_RESPONSE；effectId 非法 ⇒ INVALID_INPUT", async () => {
-    process.env.SHOP_ADMIN_API_BASE = "https://shop.example.com";
-    process.env.SHOP_ADMIN_TOKEN = "secret-token";
+  it("配了 API Key ⇒ 走 service 路径 + X-Effect-Service-Key", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            code: 200,
+            data: { effects: [], total: 0, page: 1, pageSize: 20 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+    );
+    vi.stubGlobal("fetch", fetchMock);
 
+    await listShopEffectRecords(
+      { page: 1, pageSize: 20 },
+      { baseUrl: "https://shop.example.com", serviceKey: "svc-key" }
+    );
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe(
+      "https://shop.example.com/v1/effect/service/list?page=1&pageSize=20"
+    );
+    const headers = init.headers as Record<string, string>;
+    expect(headers["X-Effect-Service-Key"]).toBe("svc-key");
+    expect(headers.Token).toBeUndefined();
+  });
+
+  it("401 ⇒ NO_PERMISSION；非 JSON ⇒ BAD_RESPONSE；effectId 非法 ⇒ INVALID_INPUT", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -264,7 +367,7 @@ describe("上游客户端", () => {
           })
       )
     );
-    await expect(listShopEffectRecords({})).rejects.toMatchObject({
+    await expect(listShopEffectRecords({}, CONFIG)).rejects.toMatchObject({
       code: "NO_PERMISSION",
     });
 
@@ -272,33 +375,19 @@ describe("上游客户端", () => {
       "fetch",
       vi.fn(async () => new Response("<html>oops</html>", { status: 200 }))
     );
-    await expect(listShopEffectRecords({})).rejects.toMatchObject({
+    await expect(listShopEffectRecords({}, CONFIG)).rejects.toMatchObject({
       code: "BAD_RESPONSE",
     });
 
-    await expect(getShopEffectRecordDetail("../etc")).rejects.toBeInstanceOf(
-      ShopAdminError
-    );
+    await expect(
+      getShopEffectRecordDetail("../etc", CONFIG)
+    ).rejects.toBeInstanceOf(ShopAdminError);
   });
 
-  it("没配置就查询 ⇒ NOT_CONFIGURED（不带 token / 不发请求）", async () => {
-    delete process.env.SHOP_ADMIN_API_BASE;
-    delete process.env.SHOP_ADMIN_TOKEN;
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(listShopEffectRecords({})).rejects.toMatchObject({
-      code: "NOT_CONFIGURED",
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("客户端只读环境变量，不把 token 写进返回值 / 日志", () => {
+  it("客户端不读环境变量 / 不碰 DB —— 配置只用传进来的那一份", () => {
     const src = read(CLIENT);
-    expect(src).toContain("SHOP_ADMIN_API_BASE");
-    expect(src).toContain("SHOP_ADMIN_TOKEN");
-    // 不许用构建期内联的 NEXT_PUBLIC_ 前缀读 token
-    expect(src).not.toContain("process.env.NEXT_PUBLIC_");
+    expect(src).not.toContain("process.env");
+    expect(src).not.toContain("@/db");
     expect(src).toContain('cache: "no-store"');
     expect(src).toContain("AbortSignal.timeout");
     // 不记 token
@@ -337,8 +426,7 @@ describe("图片代理路由", () => {
   it("只走白名单路径 + 同域代理 + 支持下载", () => {
     const src = read(ROUTE);
     expect(src).toContain("isAllowedUpstreamPath");
-    expect(src).toContain("getShopAdminConfig");
-    expect(src).toContain("isShopAdminConfigured");
+    expect(src).toContain("getResolvedShopAdminSettings");
     expect(src).toContain('request.nextUrl.searchParams.get("path")');
     expect(src).toContain('searchParams.get("download") === "1"');
     expect(src).toContain("Content-Disposition");
@@ -362,19 +450,119 @@ describe("图片代理路由", () => {
     expect(src).not.toContain("admin-client");
     // 只显示环境变量名做配置提示，不读它的值
     expect(src).not.toContain("process.env.SHOP_ADMIN_TOKEN");
-    expect(src).not.toContain("getShopAdminConfig");
+    expect(src).not.toContain("getResolvedShopAdminSettings");
     expect(src).not.toContain("@/db");
   });
 });
 
 describe("只查 / 只下，不导入", () => {
-  it("整个特性目录没有 DB / Mongo 驱动", () => {
-    for (const file of [CLIENT, NORMALIZE, ACTIONS, VIEW, ROUTE]) {
+  it("查询链路没有 DB / Mongo 驱动（只有设置表是本站的）", () => {
+    for (const file of [CLIENT, NORMALIZE, ROUTE]) {
       const src = read(file);
       expect(src, file).not.toContain("@/db");
       expect(src, file).not.toContain("mongodb");
       expect(src, file).not.toContain("drizzle");
     }
+  });
+
+  it("设置读写只落在本站 shop_admin_setting 表", () => {
+    const src = read(SETTINGS_STORE);
+    expect(src).toContain("shopAdminSetting");
+    expect(src).toContain("describeDbError");
+    expect(src).toContain("cache(");
+    // 不碰对方的 Mongo
+    expect(src).not.toContain("mongodb");
+  });
+});
+
+// ============================================
+// 4. 商城接入设置（地址 + token 存 DB）
+// ============================================
+
+describe("商城接入设置", () => {
+  it("schema 有 shop_admin_setting（key/value）", () => {
+    const src = read("src/db/schema.ts");
+    expect(src).toContain('pgTable("shop_admin_setting"');
+    expect(src).toContain('key: text("key").primaryKey()');
+    expect(src).toContain('value: text("value").notNull()');
+  });
+
+  it("迁移脚本幂等 / dry-run / 不播种", () => {
+    expect(exists(MIGRATION_SETTING)).toBe(true);
+    const src = read(MIGRATION_SETTING);
+    expect(src).toContain("CREATE TABLE IF NOT EXISTS");
+    expect(src).toContain("--dry-run");
+    expect(src).toContain("printDatabaseTarget");
+    // 不写任何一行
+    expect(src).not.toMatch(/INSERT\s+INTO/i);
+  });
+
+  it("package.json + schema-drift 都登记了命令", () => {
+    expect(read("package.json")).toContain(
+      '"migrate:apply-shop-admin-setting"'
+    );
+    const drift = read("src/features/shared/lib/schema-drift.ts");
+    expect(drift).toContain("shop_admin_setting:");
+    expect(drift).toContain('"pnpm migrate:apply-shop-admin-setting"');
+  });
+
+  it("设置 action：读 / 存 / 删，三种都有，且 token 原文不进返回值", () => {
+    const src = read(ACTIONS);
+    expect(src).toContain("adminGetShopAdminSettingsAction");
+    expect(src).toContain("adminSaveShopAdminSettingsAction");
+    expect(src).toContain("adminDeleteShopAdminSettingsAction");
+    expect(src).toContain("saveShopAdminSettings");
+    expect(src).toContain("deleteShopAdminSettings");
+    // 回给浏览器的是 hasServiceKey / tokenHint 这些，不是密钥原文
+    expect(src).toContain(
+      "const { serviceKey, adminToken, ...rest } = settings"
+    );
+    expect(src).toContain("hasServiceKey");
+    expect(src).toContain("serviceKeyHint");
+    expect(src).toContain("hasToken");
+    expect(src).toContain("tokenHint");
+    // 保存前校验地址
+    expect(src).toContain("normalizeShopAdminBase");
+    expect(src).toContain("INVALID_URL");
+  });
+
+  it("设置页存在、不开弹窗、token 不回显", () => {
+    expect(exists(SETTINGS_PAGE)).toBe(true);
+    expect(read(SETTINGS_PAGE)).toContain("ShopAdminSettingsView");
+    const src = read(SETTINGS_VIEW);
+    expect(src).toContain("Input.Password");
+    expect(src).toContain("API Key（推荐）");
+    expect(src).toContain("X-Effect-Service-Key");
+    expect(src).toContain("留空 = 保持已保存的 API Key");
+    expect(src).toContain("留空 = 保持已保存的 token");
+    expect(src).toContain("删除后台配置");
+    expect(src).toContain("serviceKeyHint");
+    expect(src).toContain("tokenHint");
+    // 客户端不读 env / 不 import 服务端 store
+    expect(src).not.toContain("process.env");
+    expect(src).not.toContain("settings-store");
+    expect(src).not.toContain("@/db");
+    // 不展示 token / API Key 原文字段（只看掩码）
+    expect(src).not.toMatch(/view\.token(?!Hint)/);
+    expect(src).not.toMatch(/view\.serviceKey(?!Hint|Source)/);
+  });
+
+  it("导航「设置 → 商城接入」+ 中英文 key", () => {
+    const nav = read("src/config/nav.ts");
+    expect(nav).toContain('title: "商城接入"');
+    expect(nav).toContain('href: "/admin/shop-settings"');
+    expect(read("src/features/admin/components/admin-sidebar.tsx")).toContain(
+      '商城接入: t("nav.shopSettings")'
+    );
+
+    const zh = JSON.parse(read("messages/zh.json")) as {
+      AdminSidebar: { nav: Record<string, string> };
+    };
+    const en = JSON.parse(read("messages/en.json")) as {
+      AdminSidebar: { nav: Record<string, string> };
+    };
+    expect(zh.AdminSidebar.nav.shopSettings).toBe("商城接入");
+    expect(en.AdminSidebar.nav.shopSettings).toBe("Shop Integration");
   });
 });
 

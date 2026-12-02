@@ -106,4 +106,7 @@ export type ShopEffectErrorCode =
   | "INVALID_INPUT"
   | "TIMEOUT"
   | "UPSTREAM_ERROR"
-  | "BAD_RESPONSE";
+  | "BAD_RESPONSE"
+  | "INVALID_URL"
+  | "SAVE_FAILED"
+  | "MIGRATION_MISSING";

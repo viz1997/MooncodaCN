@@ -43,6 +43,7 @@ import type {
   ShopEffectListResult,
   ShopEffectRecord,
 } from "@/features/shop-effect-records/lib/types";
+import { Link } from "@/i18n/routing";
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
   pending: { label: "排队中", color: "default" },
@@ -66,6 +67,9 @@ const ERROR_TEXT: Record<ShopEffectErrorCode, string> = {
   TIMEOUT: "商城后端响应超时",
   UPSTREAM_ERROR: "商城后端返回失败",
   BAD_RESPONSE: "商城后端返回的不是可识别的数据",
+  INVALID_URL: "商城后端地址不合法",
+  SAVE_FAILED: "保存失败",
+  MIGRATION_MISSING: "数据库还没升级",
 };
 
 interface Filters {
@@ -462,16 +466,30 @@ export function ShopEffectRecordsAdminView() {
             message="商城后端还没配置"
             description={
               <div className="space-y-1 text-xs">
-                <p>在部署环境里配上这两个变量后重新部署：</p>
+                <p>
+                  去后台「设置 → 商城接入」保存地址和 API Key（推荐，一次保存、
+                  不用重新部署）；也可以走环境变量：
+                </p>
                 <p>
                   <code>SHOP_ADMIN_API_BASE</code> —— 商城后端地址（http/https）
                 </p>
                 <p>
-                  <code>SHOP_ADMIN_TOKEN</code> —— 商城平台管理员 token
+                  <code>SHOP_ADMIN_SERVICE_KEY</code> —— 固定服务 API
+                  Key（推荐）
+                </p>
+                <p>
+                  <code>SHOP_ADMIN_TOKEN</code> —— 平台管理员
+                  token（兼容旧接口）
                 </p>
                 <p className="text-zinc-500">
-                  token 只放在服务端环境变量里，不会进浏览器。
+                  密钥只放在服务端，不会进浏览器。
                 </p>
+                <Link
+                  href="/admin/shop-settings"
+                  className="inline-block text-blue-600 hover:underline"
+                >
+                  去商城接入设置 →
+                </Link>
               </div>
             }
           />

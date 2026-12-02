@@ -967,6 +967,7 @@
       "siteSettings": "站点设置",
       "paymentSettings": "支付设置",
       "taobaoLinks": "淘宝链接",
+      "shopSettings": "商城接入",
       "shipments": "发货管理",
       "refunds": "退款管理"
     }

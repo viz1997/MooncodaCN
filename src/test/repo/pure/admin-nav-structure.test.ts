@@ -71,7 +71,7 @@ describe("后台侧边栏的分组结构", () => {
     ).toBe(false);
   });
 
-  it("② 「设置」下挂着打印定价 / 站点设置 / 支付设置 / 淘宝链接", () => {
+  it("② 「设置」下挂着打印定价 / 站点设置 / 支付设置 / 淘宝链接 / 商城接入", () => {
     const settings = findTop("设置");
     expect(settings, "找不到顶层项「设置」").toBeDefined();
 
@@ -81,6 +81,8 @@ describe("后台侧边栏的分组结构", () => {
       "支付设置",
       // 2026-11-18:淘宝链接 —— 结算页那条「淘宝下单」跳到哪儿,在这一页配
       "淘宝链接",
+      // 2026-12-02:商城接入 —— 生图记录要查的商城后端地址 + API Key
+      "商城接入",
     ]);
 
     const hrefs = (settings?.children ?? []).map((c) => c.href);
@@ -89,10 +91,17 @@ describe("后台侧边栏的分组结构", () => {
       "/admin/site-settings",
       "/admin/payment-settings",
       "/admin/taobao-links",
+      "/admin/shop-settings",
     ]);
 
-    // 四项都**不许**再留在顶层
-    for (const title of ["打印定价", "站点设置", "支付设置", "淘宝链接"]) {
+    // 五项都**不许**再留在顶层
+    for (const title of [
+      "打印定价",
+      "站点设置",
+      "支付设置",
+      "淘宝链接",
+      "商城接入",
+    ]) {
       expect(
         topLevel().some((item) => item.title === title),
         `「${title}」还在顶层 —— 挪进「设置」了没?`

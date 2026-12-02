@@ -77,6 +77,8 @@ export function AdminSidebar() {
       支付设置: t("nav.paymentSettings"),
       // 2026-11-18:淘宝链接 —— 结算页那条「淘宝下单」跳到哪儿,在这一页配
       淘宝链接: t("nav.taobaoLinks"),
+      // 2026-12-02：商城后端（Mooncada / Go）的接入地址 + 管理员 token
+      商城接入: t("nav.shopSettings"),
       发货管理: t("nav.shipments"),
       退款管理: t("nav.refunds"),
     };
