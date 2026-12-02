@@ -138,17 +138,21 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("templates.find((t) => t.id === item.maskId)");
     expect(src).toContain("setActiveHistory(item)");
     expect(src).toContain("activeHistory ? activeHistory.urls : results");
-    expect(src).toContain("handleDownloadStageAll");
+    expect(src).toContain("stageIsGrid");
   });
 
-  it("按识别出来的实际矩形裁剪（不是死按等分）", () => {
+  it("只在前端虚拟裁剪（不生成 / 上传裁剪图）", () => {
     const src = read(VIEW);
     expect(src).toContain("detectGridFromUrl");
-    expect(src).toContain("cropGridRegion");
     expect(src).toContain("activeDetection");
     expect(src).toContain("rect={activeDetection?.cells[cell.index]}");
-    expect(src).toContain("下载所选分镜");
-    expect(src).toContain("下载全部分镜");
+    // 不实际裁剪
+    expect(src).not.toContain("cropGridRegion(");
+    expect(src).not.toContain("downloadDataUrl");
+    expect(src).not.toContain("下载所选分镜");
+    expect(src).not.toContain("下载全部分镜");
+    // 下载 / 下单都用整张原图
+    expect(src).toContain("下载整张");
   });
 });
 
@@ -202,14 +206,20 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).toContain("当前");
   });
 
-  it("可以把分镜 / 整张图引用为参考图", () => {
+  it("参考图引用整张原图（不实际裁剪分镜）", () => {
     const src = read(VIEW);
-    expect(src).toContain("handleQuoteStageCell");
     expect(src).toContain("handleQuoteStageOriginal");
-    expect(src).toContain("uploadReferenceBlob");
-    expect(src).toContain("/api/public/upload");
+    expect(src).toContain("addReferenceUrl(stageComposite)");
+    expect(src).not.toContain("handleQuoteStageCell");
+    expect(src).not.toContain("uploadReferenceBlob");
     expect(src).toContain("引用整张原图");
-    expect(src).toContain("onQuote");
+  });
+
+  it("参考图支持拖拽上传", () => {
+    const src = read(VIEW);
+    expect(src).toContain("useDropZone");
+    expect(src).toContain("dropHandlers");
+    expect(src).toContain("松开以添加参考图");
   });
 
   it("参考图可以点开放大预览", () => {
