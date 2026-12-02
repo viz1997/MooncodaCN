@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -213,6 +214,58 @@ function normalizeResultUrls(raw: unknown): string[] {
   return [];
 }
 
+/** 轻量弹窗 —— 历史参考图 / 常用提示词 / 历史记录按需打开 */
+function ExtPickerModal({
+  open,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+      onKeyDown={(event) => {
+        if (
+          event.key === "Escape" ||
+          event.key === "Enter" ||
+          event.key === " "
+        ) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="document"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭"
+            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 export function ExtImageGenView({
   agentId,
   agentName,
@@ -250,6 +303,10 @@ export function ExtImageGenView({
   // 只做虚拟裁剪：不实际生成 / 上传裁剪图，所以不需要下载 / 引用分镜的进行态
   /** 参考图放大预览 */
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  /** 历史参考图 / 常用提示词 / 历史记录 —— 弹窗按需加载 */
+  const [picker, setPicker] = useState<"images" | "prompts" | "history" | null>(
+    null
+  );
 
   // 下单上下文（当前结果 / 历史共用）
   const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
@@ -360,10 +417,6 @@ export function ExtImageGenView({
     }
   }, [authHeaders]);
 
-  useEffect(() => {
-    void refreshLibrary();
-  }, [refreshLibrary]);
-
   /** 记住一张参考图（上传 / 引用时调用） */
   const rememberLibraryImage = useCallback(
     async (url: string) => {
@@ -433,9 +486,12 @@ export function ExtImageGenView({
     }
   }, [authHeaders]);
 
+  // 历史参考图 / 常用提示词 / 历史记录都**按需加载** —— 打开对应弹窗才请求，
+  // 不在页面挂载时把三份列表全拉一遍。
   useEffect(() => {
-    void refreshHistory();
-  }, [refreshHistory]);
+    if (picker === "images" || picker === "prompts") void refreshLibrary();
+    if (picker === "history") void refreshHistory();
+  }, [picker, refreshLibrary, refreshHistory]);
 
   // ---------------------------------------------------------------------
   // 选中模板 ⇒ 它自己的必填变量
@@ -683,8 +739,6 @@ export function ExtImageGenView({
           setResults(normalizeResultUrls(job.resultUrls));
           setPhase("completed");
           void refreshQuota();
-          // 这一单刚完成 ⇒ 历史里也要有它（下一轮拉回来）
-          void refreshHistory();
           return;
         }
         if (job.status === "failed") {
@@ -749,13 +803,16 @@ export function ExtImageGenView({
   };
 
   useEffect(() => {
-    if (!previewUrl) return;
+    if (!previewUrl && !picker) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPreviewUrl(null);
+      if (event.key === "Escape") {
+        setPreviewUrl(null);
+        setPicker(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [previewUrl]);
+  }, [previewUrl, picker]);
 
   // ---------------------------------------------------------------------
   // 手动框选裁剪 —— 在效果图上拖一个矩形，之后可下载 / 引用选区
@@ -770,6 +827,7 @@ export function ExtImageGenView({
   } | null>(null);
   const [cropBusy, setCropBusy] = useState(false);
   const [quotingCrop, setQuotingCrop] = useState(false);
+  const [orderingCrop, setOrderingCrop] = useState(false);
   const [cropDragging, setCropDragging] = useState(false);
 
   // 换图时清空选区（stageComposite 只作触发条件）
@@ -898,6 +956,46 @@ export function ExtImageGenView({
     }
   };
 
+  /** 按选区下单 —— 先裁出选区上传，再把这张图作为订单效果图 */
+  const handleOrderCrop = async () => {
+    if (!stageTemplate || !stageComposite || !cropRect) return;
+    setOrderingCrop(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(stageComposite, cropRect);
+      const blob = await (await fetch(dataUrl)).blob();
+      const publicUrl = await uploadReferenceBlob(
+        blob,
+        `order-${Date.now()}.png`
+      );
+      setOrderContext({
+        template: stageTemplate,
+        previewUrl: publicUrl,
+        selectedCell: 0,
+        referenceImageUrls: activeHistory ? [] : refImages,
+      });
+      setSpecOpen(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "提交订单失败");
+    } finally {
+      setOrderingCrop(false);
+    }
+  };
+
+  // 点裁剪区以外的地方 ⇒ 收起选区，不用每次都点关闭按钮
+  const hasCrop = cropRect !== null;
+  useEffect(() => {
+    if (!hasCrop) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const area = cropAreaRef.current;
+      if (area && event.target instanceof Node && area.contains(event.target)) {
+        return;
+      }
+      setCropRect(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [hasCrop]);
+
   /** 引用整张效果图（宫格时是整张拼接大图）作为参考图 */
   const handleQuoteStageOriginal = () => {
     if (!stageComposite) return;
@@ -962,9 +1060,6 @@ export function ExtImageGenView({
           {/* 品牌 / 配额 —— 原来在顶部 header，现在统一放进左侧面板 */}
           <div className="shrink-0 px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-8 w-8 shrink-0 rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-sm shadow-violet-500/30">
-                <Sparkles className="h-4 w-4 text-white" />
-              </div>
               <div className="min-w-0">
                 <div className="flex items-baseline gap-1.5 min-w-0">
                   <span className="font-semibold text-sm tracking-tight">
@@ -1162,9 +1257,34 @@ export function ExtImageGenView({
 
             {/* 提示词 —— 两种模式同一个框，label/必填性随模板切换 */}
             <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                {selectedMask ? "追加提示词" : "提示词"}
-                {selectedMask ? null : <span className="text-red-500">*</span>}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  {selectedMask ? "追加提示词" : "提示词"}
+                  {selectedMask ? null : (
+                    <span className="text-red-500">*</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleSavePrompt()}
+                    disabled={savingPrompt || !prompt.trim()}
+                    title="保存提示词"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-100 hover:text-violet-600 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    {savingPrompt ? "…" : "保存"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPicker("prompts")}
+                    title="常用提示词"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-100 hover:text-violet-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    {libraryPrompts.length > 0 ? libraryPrompts.length : "常用"}
+                  </button>
+                </div>
               </div>
               <Textarea
                 value={prompt}
@@ -1177,48 +1297,15 @@ export function ExtImageGenView({
                 }
                 className="text-xs resize-none rounded-xl min-h-[96px]"
               />
-              <div className="flex items-start justify-between gap-2">
-                {selectedMask ? (
-                  <p className="text-[10px] text-zinc-400">
-                    模板提示词由服务端拼接，你的这段放在模板前面。
-                  </p>
-                ) : (
-                  <p className="text-[10px] text-zinc-400">
-                    不选模板时，这里写的内容就是完整提示词。
-                  </p>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 shrink-0 px-2 text-[10px]"
-                  onClick={() => void handleSavePrompt()}
-                  disabled={savingPrompt || !prompt.trim()}
-                >
-                  <BookmarkPlus className="h-3 w-3" />
-                  {savingPrompt ? "保存中…" : "保存提示词"}
-                </Button>
-              </div>
-
-              {libraryPrompts.length > 0 ? (
-                <div className="space-y-1.5">
-                  <div className="text-[10px] text-zinc-400">
-                    常用提示词（点击填入）
-                  </div>
-                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                    {libraryPrompts.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setPrompt(item.content)}
-                        title={item.content}
-                        className="max-w-full truncate rounded-full border border-zinc-200 px-2.5 py-1 text-[10px] text-zinc-600 hover:border-violet-300 hover:text-violet-600 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-violet-700 dark:hover:text-violet-300"
-                      >
-                        {item.title || item.content.slice(0, 24)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+              {selectedMask ? (
+                <p className="text-[10px] text-zinc-400">
+                  模板提示词由服务端拼接，你的这段放在模板前面。
+                </p>
+              ) : (
+                <p className="text-[10px] text-zinc-400">
+                  不选模板时，这里写的内容就是完整提示词。
+                </p>
+              )}
             </section>
 
             {/* 参考图 */}
@@ -1228,9 +1315,20 @@ export function ExtImageGenView({
                   <Upload className="h-3.5 w-3.5" />
                   参考图
                 </div>
-                <span className="text-[10px] text-zinc-400">
-                  {refImages.length}/{MAX_REF_IMAGES}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-zinc-400">
+                    {refImages.length}/{MAX_REF_IMAGES}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPicker("images")}
+                    title="历史参考图"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-100 hover:text-violet-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    {libraryImages.length > 0 ? libraryImages.length : "历史"}
+                  </button>
+                </div>
               </div>
               <div
                 {...dropHandlers}
@@ -1424,37 +1522,48 @@ export function ExtImageGenView({
                       </span>
                     ) : null}
                   </div>
-                  {results.length > 0 ? (
-                    <div className="flex items-center rounded-lg bg-zinc-100 dark:bg-zinc-800 p-0.5 text-[11px] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveHistory(null);
-                          focusStage();
-                        }}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          !activeHistory
-                            ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
-                            : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-                        )}
-                      >
-                        当前结果
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!activeHistory}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 transition-colors",
-                          activeHistory
-                            ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
-                            : "text-zinc-400 cursor-default"
-                        )}
-                      >
-                        历史预览
-                      </button>
-                    </div>
-                  ) : null}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPicker("history")}
+                      title="历史记录"
+                      className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-violet-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      {history.length > 0 ? history.length : "历史"}
+                    </button>
+                    {results.length > 0 ? (
+                      <div className="flex items-center rounded-lg bg-zinc-100 dark:bg-zinc-800 p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveHistory(null);
+                            focusStage();
+                          }}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 transition-colors",
+                            !activeHistory
+                              ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
+                              : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                          )}
+                        >
+                          当前结果
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!activeHistory}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 transition-colors",
+                            activeHistory
+                              ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
+                              : "text-zinc-400 cursor-default"
+                          )}
+                        >
+                          历史预览
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {stageComposite ? (
@@ -1509,6 +1618,15 @@ export function ExtImageGenView({
                           >
                             <ImagePlus className="h-3 w-3" />
                             {quotingCrop ? "…" : "引用"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleOrderCrop()}
+                            disabled={orderingCrop || !stageTemplate}
+                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                          >
+                            <ShoppingBag className="h-3 w-3" />
+                            {orderingCrop ? "…" : "下单"}
                           </button>
                           <button
                             type="button"
@@ -1636,74 +1754,10 @@ export function ExtImageGenView({
                   </div>
                 ) : null}
               </section>
-              {/* 历史条 —— 横向缩略图，点一张载入上面的舞台 */}
-              {historyItems.length > 0 ? (
-                <div className="mt-6 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-                  <div className="mx-auto w-full max-w-3xl">
-                    <div className="mb-2 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                        <History className="h-3.5 w-3.5" />
-                        最近生成 · {historyItems.length}
-                      </div>
-                      <span className="text-[10px] text-zinc-400">
-                        本链接共用
-                      </span>
-                    </div>
-                    <div className="flex gap-2.5 overflow-x-auto pb-1">
-                      {historyItems.map((item) => {
-                        const isCurrent = item.id.startsWith("current");
-                        const active = activeHistory
-                          ? activeHistory.id === item.id
-                          : isCurrent;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              if (isCurrent) {
-                                setActiveHistory(null);
-                              } else {
-                                setActiveHistory(item);
-                              }
-                              focusStage();
-                            }}
-                            className={cn(
-                              "relative w-20 shrink-0 overflow-hidden rounded-lg border bg-zinc-100 dark:bg-zinc-800 transition-all",
-                              isCurrent && "sticky left-0 z-10",
-                              active
-                                ? "border-violet-500 ring-2 ring-violet-500/30"
-                                : "border-zinc-200 dark:border-zinc-800 hover:border-violet-300 dark:hover:border-violet-700"
-                            )}
-                            title={item.createdAtLabel}
-                          >
-                            {item.urls[0] ? (
-                              // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
-                              <img
-                                src={item.urls[0]}
-                                alt={item.createdAtLabel}
-                                className="aspect-square w-full object-contain"
-                              />
-                            ) : (
-                              <span className="block aspect-square w-full" />
-                            )}
-                            {isCurrent ? (
-                              <span className="absolute bottom-1 left-1 rounded bg-violet-500/90 px-1 py-0.5 text-[8px] text-white">
-                                当前
-                              </span>
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
             </div>
           </div>
         </main>
       </div>
-
-      {/* 规格选择 → 提交订单（链接即身份，免登录） */}
       <SpecModal
         open={specOpen}
         template={
@@ -1726,6 +1780,126 @@ export function ExtImageGenView({
         }}
         onConfirm={(spec) => void handleConfirmOrder(spec)}
       />
+      <ExtPickerModal
+        open={picker === "images"}
+        title="历史参考图"
+        onClose={() => setPicker(null)}
+      >
+        {libraryImages.length === 0 ? (
+          <p className="py-10 text-center text-xs text-zinc-400">
+            还没有历史参考图
+          </p>
+        ) : (
+          <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
+            {libraryImages.map((item) => {
+              const selected = refImages.includes(item.url);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    addReferenceUrl(item.url);
+                    setPicker(null);
+                  }}
+                  className={cn(
+                    "relative overflow-hidden rounded-lg border bg-zinc-100 transition-colors dark:bg-zinc-800",
+                    selected
+                      ? "border-violet-500 ring-2 ring-violet-500/30"
+                      : "border-zinc-200 hover:border-violet-300 dark:border-zinc-800 dark:hover:border-violet-700"
+                  )}
+                >
+                  {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                  <img
+                    src={item.url}
+                    alt="历史参考图"
+                    loading="lazy"
+                    className="aspect-square w-full object-cover"
+                  />
+                  {selected ? (
+                    <span className="absolute left-1 top-1 rounded bg-violet-500 px-1 py-0.5 text-[8px] text-white">
+                      已用
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </ExtPickerModal>
+      <ExtPickerModal
+        open={picker === "prompts"}
+        title="常用提示词"
+        onClose={() => setPicker(null)}
+      >
+        {libraryPrompts.length === 0 ? (
+          <p className="py-10 text-center text-xs text-zinc-400">
+            还没有保存的常用提示词
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {libraryPrompts.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setPrompt(item.content);
+                  setPicker(null);
+                }}
+                className="w-full rounded-lg border border-zinc-200 p-3 text-left transition-colors hover:border-violet-300 dark:border-zinc-800 dark:hover:border-violet-700"
+              >
+                <p className="text-xs font-medium">{item.title || "未命名"}</p>
+                <p className="mt-1 line-clamp-3 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {item.content}
+                </p>
+              </button>
+            ))}
+          </div>
+        )}
+      </ExtPickerModal>
+      <ExtPickerModal
+        open={picker === "history"}
+        title="历史记录"
+        onClose={() => setPicker(null)}
+      >
+        {historyItems.length === 0 ? (
+          <p className="py-10 text-center text-xs text-zinc-400">
+            {historyLoading ? "加载中…" : "还没有历史记录"}
+          </p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            {historyItems.map((item) => {
+              const isCurrent = item.id.startsWith("current");
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveHistory(isCurrent ? null : item);
+                    setPicker(null);
+                    focusStage();
+                  }}
+                  className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 text-left transition-colors hover:border-violet-300 dark:border-zinc-800 dark:bg-zinc-800 dark:hover:border-violet-700"
+                >
+                  {item.urls[0] ? (
+                    // biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化
+                    <img
+                      src={item.urls[0]}
+                      alt={item.createdAtLabel}
+                      loading="lazy"
+                      className="aspect-square w-full object-contain"
+                    />
+                  ) : (
+                    <span className="block aspect-square w-full" />
+                  )}
+                  <p className="truncate px-1.5 py-1 text-[9px] text-zinc-500 dark:text-zinc-400">
+                    {isCurrent ? "当前结果" : item.createdAtLabel}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </ExtPickerModal>
 
       {/* 参考图放大预览（点缩略图打开，点背景 / Esc 关闭） */}
       {previewUrl ? (

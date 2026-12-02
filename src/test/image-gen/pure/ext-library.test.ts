@@ -59,12 +59,12 @@ describe("资产库接口", () => {
 });
 
 describe("页面上复用资产库", () => {
-  it("挂载时拉取资产库", () => {
+  it("资产库按需加载（打开对应弹窗才拉取）", () => {
     const src = read(VIEW);
     expect(src).toContain("/api/image-gen/library");
     expect(src).toContain("refreshLibrary");
-    expect(src).toContain("libraryImages");
-    expect(src).toContain("libraryPrompts");
+    expect(src).toContain('if (picker === "images" || picker === "prompts")');
+    expect(src).toContain('if (picker === "history")');
   });
 
   it("上传 / 引用参考图时自动记住", () => {
@@ -74,18 +74,26 @@ describe("页面上复用资产库", () => {
     expect(src).toContain("void rememberLibraryImage(url)");
   });
 
-  it("可以保存当前提示词，并点击常用提示词填入", () => {
+  it("可以保存当前提示词，并在弹窗里选择常用提示词", () => {
     const src = read(VIEW);
     expect(src).toContain("handleSavePrompt");
-    expect(src).toContain("保存提示词");
-    expect(src).toContain("常用提示词（点击填入）");
+    expect(src).toContain('picker === "prompts"');
     expect(src).toContain("setPrompt(item.content)");
   });
 
-  it("历史参考图点一下就加进当前参考图", () => {
+  it("历史参考图在弹窗里点一下加进当前参考图", () => {
     const src = read(VIEW);
-    expect(src).toContain("历史参考图（点击复用）");
+    expect(src).toContain('picker === "images"');
+    expect(src).toContain('title="历史参考图"');
     expect(src).toContain("addReferenceUrl(item.url)");
+  });
+
+  it("三个历史入口都是图标 + 弹窗，不直接堆在页面上", () => {
+    const src = read(VIEW);
+    expect(src).toContain("ExtPickerModal");
+    expect(src).toContain('setPicker("images")');
+    expect(src).toContain('setPicker("prompts")');
+    expect(src).toContain('setPicker("history")');
   });
 });
 

@@ -145,19 +145,30 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("/api/public/upload");
   });
 
-  it("操作条跟着选区走（不是藏在最下面）", () => {
+  it("操作条跟着选区走（下载 / 引用 / 下单）", () => {
     const src = read(VIEW);
     expect(src).toContain("cropToolbarStyle");
     expect(src).toContain("cropRect && !cropDragging");
+    expect(src).toContain("handleDownloadCrop");
+    expect(src).toContain("handleQuoteCrop");
+    expect(src).toContain("handleOrderCrop");
     expect(src).toContain("清除选区");
   });
 
-  it("历史记录在滚动区里，不再用固定底栏挡按钮", () => {
+  it("点裁剪区以外会收起选区", () => {
+    const src = read(VIEW);
+    expect(src).toContain('document.addEventListener("pointerdown"');
+    expect(src).toContain("area.contains(event.target)");
+    expect(src).toContain("setCropRect(null)");
+  });
+
+  it("历史记录改成右上角图标 + 弹窗，不再堆在页面里", () => {
     const src = read(VIEW);
     expect(src).not.toContain(
       "shrink-0 border-t border-zinc-200 dark:border-zinc-800 bg-white/90"
     );
-    expect(src).toContain("mt-6 border-t border-zinc-200 pt-4");
+    expect(src).toContain('setPicker("history")');
+    expect(src).toContain('picker === "history"');
   });
 
   it("模板改成横向滚动的小卡片", () => {
@@ -178,7 +189,7 @@ describe("/ext 的宫格入口", () => {
 
   it("历史记录点缩略图载入舞台后同样能手动框选", () => {
     const src = read(VIEW);
-    expect(src).toContain("setActiveHistory(item)");
+    expect(src).toContain("setActiveHistory(isCurrent ? null : item)");
     expect(src).toContain("activeHistory ? activeHistory.urls : results");
     expect(src).toContain("stageComposite");
   });
@@ -207,7 +218,7 @@ describe("/ext 的下单入口", () => {
     expect(src).toContain("maskId: ctx.template.id");
     expect(src).toContain("demoPreviewUrl: ctx.previewUrl");
     expect(src).toContain("selectedCell: ctx.selectedCell");
-    expect(src).toContain("setActiveHistory(item)");
+    expect(src).toContain("setActiveHistory(isCurrent ? null : item)");
     expect(src).toContain("选择此效果下单");
   });
 
