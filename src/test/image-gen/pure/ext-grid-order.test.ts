@@ -118,41 +118,40 @@ describe("/ext 的宫格入口", () => {
     expect(route).toContain("body.promptFirst");
   });
 
-  it("识别不是宫格时整张显示，不硬切", () => {
+  it("没有自动分镜 / 自动切割 —— 只显示整张效果图", () => {
     const src = read(VIEW);
-    expect(src).toContain("stageIsGrid");
-    expect(src).toContain("未识别到可分割的宫格，按整张显示");
-    expect(src).toContain("activeDetection?.isGrid");
+    expect(src).not.toContain("GridCellCard");
+    expect(src).not.toContain("detectGridFromUrl");
+    expect(src).not.toContain("stageIsGrid");
+    expect(src).not.toContain("分镜 {index + 1}");
   });
 
-  it("出图后把拼接大图切成可见的分镜卡（点一格可下单）", () => {
+  it("支持在效果图上手动拖拽框选（虚拟选区）", () => {
     const src = read(VIEW);
-    expect(src).toContain("GridCellCard");
-    expect(src).toContain("gridLayoutOf");
-    expect(src).toContain("分镜 {index + 1}");
-    expect(src).toContain("onSelect={() => handleSelectStageCell(cell.index)}");
+    expect(src).toContain("cropAreaRef");
+    expect(src).toContain("handleCropPointerDown");
+    expect(src).toContain("handleCropPointerMove");
+    expect(src).toContain("handleCropPointerUp");
+    expect(src).toContain("setCropRect");
+    expect(src).toContain("在图上拖拽框选");
   });
 
-  it("历史记录里的宫格也能切（点缩略图载入舞台）", () => {
+  it("选区可以下载 / 引用为参考图", () => {
     const src = read(VIEW);
-    expect(src).toContain("templates.find((t) => t.id === item.maskId)");
+    expect(src).toContain("handleDownloadCrop");
+    expect(src).toContain("handleQuoteCrop");
+    expect(src).toContain("cropImageRegionByRatio");
+    expect(src).toContain("下载选区");
+    expect(src).toContain("引用选区");
+    expect(src).toContain("uploadReferenceBlob");
+    expect(src).toContain("/api/public/upload");
+  });
+
+  it("历史记录点缩略图载入舞台后同样能手动框选", () => {
+    const src = read(VIEW);
     expect(src).toContain("setActiveHistory(item)");
     expect(src).toContain("activeHistory ? activeHistory.urls : results");
-    expect(src).toContain("stageIsGrid");
-  });
-
-  it("只在前端虚拟裁剪（不生成 / 上传裁剪图）", () => {
-    const src = read(VIEW);
-    expect(src).toContain("detectGridFromUrl");
-    expect(src).toContain("activeDetection");
-    expect(src).toContain("rect={activeDetection?.cells[cell.index]}");
-    // 不实际裁剪
-    expect(src).not.toContain("cropGridRegion(");
-    expect(src).not.toContain("downloadDataUrl");
-    expect(src).not.toContain("下载所选分镜");
-    expect(src).not.toContain("下载全部分镜");
-    // 下载 / 下单都用整张原图
-    expect(src).toContain("下载整张");
+    expect(src).toContain("stageComposite");
   });
 });
 
@@ -168,9 +167,8 @@ describe("/ext 的下单入口", () => {
     expect(src).toContain("handleConfirmOrder");
   });
 
-  it("宫格下单带上当前选中的分镜索引", () => {
-    const src = read(VIEW);
-    expect(src).toContain("selectedCell: stageIsGrid ? stageSelectedCell : 0");
+  it("下单针对整张效果图（selectedCell 传 0）", () => {
+    expect(read(VIEW)).toContain("selectedCell: 0");
   });
 
   it("刷新页面后仍能从历史记录下单（不依赖当前结果）", () => {
@@ -181,7 +179,7 @@ describe("/ext 的下单入口", () => {
     expect(src).toContain("demoPreviewUrl: ctx.previewUrl");
     expect(src).toContain("selectedCell: ctx.selectedCell");
     expect(src).toContain("setActiveHistory(item)");
-    expect(src).toContain("选择此分镜下单");
+    expect(src).toContain("选择此效果下单");
   });
 
   it("提交到 /api/image-gen/orders，带代理商凭据头", () => {
@@ -206,13 +204,13 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).toContain("当前");
   });
 
-  it("参考图引用整张原图（不实际裁剪分镜）", () => {
+  it("支持整张引用 + 选区引用", () => {
     const src = read(VIEW);
     expect(src).toContain("handleQuoteStageOriginal");
     expect(src).toContain("addReferenceUrl(stageComposite)");
-    expect(src).not.toContain("handleQuoteStageCell");
-    expect(src).not.toContain("uploadReferenceBlob");
     expect(src).toContain("引用整张原图");
+    expect(src).toContain("handleQuoteCrop");
+    expect(src).toContain("uploadReferenceBlob");
   });
 
   it("参考图支持拖拽上传", () => {

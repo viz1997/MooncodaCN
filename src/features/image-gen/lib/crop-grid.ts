@@ -436,6 +436,27 @@ export async function cropGridCell(
   return cropGridRegion(url, rect);
 }
 
+/**
+ * 按**相对坐标**（0..1）裁一块 —— 给「手动框选」用。
+ *
+ * 用户在效果图上拖出的矩形存成比例，跟展示尺寸无关；真正下载 / 引用时
+ * 再换算成原图像素。
+ */
+export async function cropImageRegionByRatio(
+  url: string,
+  region: { x: number; y: number; width: number; height: number }
+): Promise<string> {
+  const img = await loadCachedImage(url);
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  return cropGridRegion(url, {
+    x: region.x * iw,
+    y: region.y * ih,
+    width: region.width * iw,
+    height: region.height * ih,
+  });
+}
+
 /** 触发浏览器下载一个 dataURL */
 export function downloadDataUrl(dataUrl: string, filename: string): void {
   const a = document.createElement("a");

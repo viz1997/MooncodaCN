@@ -39,7 +39,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -50,10 +57,8 @@ import {
   type SpecSelection,
 } from "@/features/image-gen/components/spec-modal";
 import {
-  detectGridFromUrl,
-  type GridDetection,
-  type GridRect,
-  gridLayoutOf,
+  cropImageRegionByRatio,
+  downloadDataUrl,
 } from "@/features/image-gen/lib/crop-grid";
 import { buildGridInstruction } from "@/features/image-gen/lib/grid-prompt";
 import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
@@ -155,99 +160,6 @@ function formatHistoryTime(iso: string): string {
   });
 }
 
-/**
- * 单个分镜卡 —— 用 CSS 背景"虚拟裁剪"出一格来预览。
- *
- * 只做前端展示：不生成裁剪后的图片、不上传、不写 canvas。
- * 下载 / 下单都使用整张原图（下单时把分镜索引作为 selections 传给服务端）。
- */
-function GridCellCard({
-  url,
-  index,
-  rect,
-  imageWidth,
-  imageHeight,
-  cols,
-  rows,
-  selected,
-  onSelect,
-}: {
-  url: string;
-  index: number;
-  /** 智能识别出来的实际矩形；没有时退回等分 */
-  rect?: GridRect | undefined;
-  imageWidth?: number | undefined;
-  imageHeight?: number | undefined;
-  cols: number;
-  rows: number;
-  selected?: boolean;
-  onSelect?: () => void;
-}) {
-  const col = index % cols;
-  const row = Math.floor(index / cols);
-  const hasRect =
-    rect !== undefined && imageWidth !== undefined && imageHeight !== undefined;
-
-  const rectW = Math.max(1, rect?.width ?? 1);
-  const rectH = Math.max(1, rect?.height ?? 1);
-  const bgSize = hasRect
-    ? `${((imageWidth ?? 0) / rectW) * 100}% ${((imageHeight ?? 0) / rectH) * 100}%`
-    : `${cols * 100}% ${rows * 100}%`;
-
-  const freeX = (imageWidth ?? 0) - rectW;
-  const freeY = (imageHeight ?? 0) - rectH;
-  const posX = hasRect
-    ? freeX > 0
-      ? ((rect?.x ?? 0) / freeX) * 100
-      : 0
-    : cols > 1
-      ? (col / (cols - 1)) * 100
-      : 0;
-  const posY = hasRect
-    ? freeY > 0
-      ? ((rect?.y ?? 0) / freeY) * 100
-      : 0
-    : rows > 1
-      ? (row / (rows - 1)) * 100
-      : 0;
-
-  return (
-    <div
-      style={{ aspectRatio: hasRect ? `${rectW} / ${rectH}` : "1 / 1" }}
-      className={cn(
-        "group relative overflow-hidden rounded-xl border bg-zinc-100 dark:bg-zinc-800",
-        selected
-          ? "border-violet-500 ring-2 ring-violet-500/30"
-          : "border-zinc-200 dark:border-zinc-800"
-      )}
-    >
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-label={`分镜 ${index + 1}`}
-        aria-pressed={onSelect ? Boolean(selected) : undefined}
-        className={cn(
-          "block h-full w-full",
-          onSelect ? "cursor-pointer" : "cursor-default"
-        )}
-      >
-        <span
-          className="block h-full w-full bg-no-repeat"
-          style={{
-            backgroundImage: `url("${url}")`,
-            backgroundSize: bgSize,
-            backgroundPosition: `${posX}% ${posY}%`,
-          }}
-        />
-      </button>
-
-      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[9px] text-white backdrop-blur">
-        分镜 {index + 1}
-      </span>
-    </div>
-  );
-}
-
 export interface ExtImageGenViewProps {
   /** 代理商 id（`eak_…`）—— 同时是这一页的鉴权凭据 */
   agentId: string;
@@ -316,7 +228,6 @@ export function ExtImageGenView({
   // 宫格 / 下单（2026-12-01）—— 模板与结果在**提交那一刻**快照下来，
   // 用户之后改模板不影响这一单 / 这次分格。
   const [lastTemplate, setLastTemplate] = useState<ExtTemplate | null>(null);
-  const [selectedCell, setSelectedCell] = useState<number | null>(null);
   const [specOpen, setSpecOpen] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderNo, setOrderNo] = useState<string | null>(null);
@@ -324,9 +235,8 @@ export function ExtImageGenView({
   /** 参考图放大预览 */
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  // 下单上下文（当前结果 / 历史共用）+ 历史宫格里选中的分镜
+  // 下单上下文（当前结果 / 历史共用）
   const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
-  const [historyCells, setHistoryCells] = useState<Record<string, number>>({});
   /** 从历史条里点开的任务 —— 有值时舞台展示它（而不是当前结果） */
   const [activeHistory, setActiveHistory] = useState<HistoryItem | null>(null);
 
@@ -584,7 +494,6 @@ export function ExtImageGenView({
       : null;
     const gridCount = gridCountOf(chosen);
     setLastTemplate(chosen);
-    setSelectedCell(gridCount ? 0 : null);
 
     // 只发服务端需要的字段 —— 不发 size（服务端默认 1024x1024）、
     // 不发 model（服务端按模板推荐 + 白名单兜底）。
@@ -722,7 +631,7 @@ export function ExtImageGenView({
     setResults([]);
     setJobId(null);
     setLastTemplate(null);
-    setSelectedCell(null);
+    setCropRect(null);
     setSpecOpen(false);
     setOrderNo(null);
     setOrderContext(null);
@@ -740,64 +649,7 @@ export function ExtImageGenView({
   const stageTemplate = stageMaskId
     ? (templates.find((t) => t.id === stageMaskId) ?? null)
     : null;
-  const stageGridCount = gridCountOf(stageTemplate);
   const stageComposite = stageUrls[0] ?? null;
-  const stageSelectedCell = stageGridCount
-    ? activeHistory
-      ? (historyCells[activeHistory.id] ?? 0)
-      : (selectedCell ?? 0)
-    : 0;
-  const stageGridLayout = stageGridCount ? gridLayoutOf(stageGridCount) : null;
-  const stageCells =
-    stageGridCount && stageComposite
-      ? Array.from({ length: stageGridCount }, (_, i) => ({
-          index: i,
-          key: activeHistory ? `${activeHistory.id}-${i}` : `cur-${i}`,
-        }))
-      : [];
-
-  // 智能识别分镜的实际位置（带缓存；切换舞台时重新识别）。
-  // 识别不出来 / 失败 ⇒ activeDetection 为 null，预览退回等分。
-  const [stageDetection, setStageDetection] = useState<{
-    url: string;
-    count: 4 | 9;
-    detection: GridDetection;
-  } | null>(null);
-  const [detecting, setDetecting] = useState(false);
-
-  useEffect(() => {
-    const url = stageComposite;
-    const count = stageGridCount;
-    if (!url || !count) {
-      setStageDetection(null);
-      setDetecting(false);
-      return;
-    }
-    let cancelled = false;
-    setDetecting(true);
-    detectGridFromUrl(url, count)
-      .then((detection) => {
-        if (!cancelled) setStageDetection({ url, count, detection });
-      })
-      .catch(() => {
-        if (!cancelled) setStageDetection(null);
-      })
-      .finally(() => {
-        if (!cancelled) setDetecting(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [stageComposite, stageGridCount]);
-
-  const activeDetection =
-    stageDetection &&
-    stageDetection.url === stageComposite &&
-    stageDetection.count === stageGridCount
-      ? stageDetection.detection
-      : null;
-  /** 识别出来确实是宫格才分割；否则整张显示（避免把单图切成局部） */
-  const stageIsGrid = Boolean(stageGridCount && activeDetection?.isGrid);
 
   const focusStage = () => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -814,11 +666,124 @@ export function ExtImageGenView({
     return () => window.removeEventListener("keydown", onKey);
   }, [previewUrl]);
 
-  const handleSelectStageCell = (index: number) => {
-    if (activeHistory) {
-      setHistoryCells((prev) => ({ ...prev, [activeHistory.id]: index }));
-    } else {
-      setSelectedCell(index);
+  // ---------------------------------------------------------------------
+  // 手动框选裁剪 —— 在效果图上拖一个矩形，之后可下载 / 引用选区
+  // ---------------------------------------------------------------------
+  const cropAreaRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [cropRect, setCropRect] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [cropBusy, setCropBusy] = useState(false);
+  const [quotingCrop, setQuotingCrop] = useState(false);
+
+  // 换图时清空选区（stageComposite 只作触发条件）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置选区」
+  useEffect(() => {
+    setCropRect(null);
+  }, [stageComposite]);
+
+  const pointInCropArea = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const area = cropAreaRef.current;
+    if (!area) return null;
+    const rect = area.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handleCropPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const point = pointInCropArea(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStartRef.current = point;
+    setCropRect({ x: point.x, y: point.y, width: 0, height: 0 });
+  };
+
+  const handleCropPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start) return;
+    const point = pointInCropArea(event);
+    if (!point) return;
+    const x = Math.min(start.x, point.x);
+    const y = Math.min(start.y, point.y);
+    setCropRect({
+      x,
+      y,
+      width: Math.abs(point.x - start.x),
+      height: Math.abs(point.y - start.y),
+    });
+  };
+
+  const handleCropPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragStartRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setCropRect((prev) =>
+      prev && (prev.width < 0.01 || prev.height < 0.01) ? null : prev
+    );
+  };
+
+  /** 裁剪结果（dataURL）先传成持久 URL，提交生图时服务端才取得到 */
+  const uploadReferenceBlob = async (
+    blob: Blob,
+    filename: string
+  ): Promise<string> => {
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([blob], filename, { type: blob.type || "image/png" })
+    );
+    const res = await fetch("/api/public/upload", {
+      method: "POST",
+      body: form,
+    });
+    const json = (await res.json()) as {
+      success?: boolean;
+      url?: string;
+      error?: string;
+    };
+    if (!res.ok || !json.success || !json.url) {
+      throw new Error(json.error ?? "参考图上传失败");
+    }
+    return json.url;
+  };
+
+  const handleDownloadCrop = async () => {
+    if (!stageComposite || !cropRect) return;
+    setCropBusy(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(stageComposite, cropRect);
+      downloadDataUrl(dataUrl, "mooncoda-crop.png");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "裁剪下载失败");
+    } finally {
+      setCropBusy(false);
+    }
+  };
+
+  const handleQuoteCrop = async () => {
+    if (!stageComposite || !cropRect) return;
+    setQuotingCrop(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(stageComposite, cropRect);
+      const blob = await (await fetch(dataUrl)).blob();
+      const publicUrl = await uploadReferenceBlob(
+        blob,
+        `reference-${Date.now()}.png`
+      );
+      addReferenceUrl(publicUrl);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "引用失败");
+    } finally {
+      setQuotingCrop(false);
     }
   };
 
@@ -836,7 +801,7 @@ export function ExtImageGenView({
     setOrderContext({
       template: stageTemplate,
       previewUrl: stageComposite,
-      selectedCell: stageIsGrid ? stageSelectedCell : 0,
+      selectedCell: 0,
       referenceImageUrls: activeHistory ? [] : refImages,
     });
     setSpecOpen(true);
@@ -1273,13 +1238,9 @@ export function ExtImageGenView({
                     <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
                       {activeHistory ? "历史预览" : "生成结果"}
                     </h2>
-                    {stageGridCount ? (
+                    {stageComposite ? (
                       <span className="text-[11px] text-zinc-400">
-                        {detecting
-                          ? "正在识别分镜位置…"
-                          : stageIsGrid
-                            ? "点一格选中下单 · 预览为虚拟裁剪"
-                            : "未识别到可分割的宫格，按整张显示"}
+                        在图上拖拽框选，可下载 / 引用选区
                       </span>
                     ) : null}
                   </div>
@@ -1316,32 +1277,73 @@ export function ExtImageGenView({
                   ) : null}
                 </div>
 
-                {stageIsGrid && stageComposite ? (
+                {stageComposite ? (
                   <div className="space-y-3">
                     <div
-                      className={cn(
-                        "grid gap-2.5 sm:gap-3",
-                        stageGridCount === 9
-                          ? "grid-cols-2 sm:grid-cols-3"
-                          : "grid-cols-2"
-                      )}
+                      ref={cropAreaRef}
+                      onPointerDown={handleCropPointerDown}
+                      onPointerMove={handleCropPointerMove}
+                      onPointerUp={handleCropPointerUp}
+                      className="relative cursor-crosshair touch-none select-none overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
                     >
-                      {stageCells.map((cell) => (
-                        <GridCellCard
-                          key={cell.key}
-                          url={stageComposite}
-                          index={cell.index}
-                          rect={activeDetection?.cells[cell.index]}
-                          imageWidth={activeDetection?.width}
-                          imageHeight={activeDetection?.height}
-                          cols={stageGridLayout?.cols ?? 2}
-                          rows={stageGridLayout?.rows ?? 2}
-                          selected={stageSelectedCell === cell.index}
-                          onSelect={() => handleSelectStageCell(cell.index)}
-                        />
-                      ))}
+                      {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                      <img
+                        src={stageComposite}
+                        alt="生成结果"
+                        draggable={false}
+                        className="block w-full select-none"
+                      />
+                      {cropRect ? (
+                        <>
+                          <div className="pointer-events-none absolute inset-0 bg-black/40" />
+                          <div
+                            className="pointer-events-none absolute border-2 border-violet-400 bg-violet-400/10"
+                            style={{
+                              left: `${cropRect.x * 100}%`,
+                              top: `${cropRect.y * 100}%`,
+                              width: `${cropRect.width * 100}%`,
+                              height: `${cropRect.height * 100}%`,
+                            }}
+                          />
+                        </>
+                      ) : (
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-black/50 to-transparent p-3">
+                          <span className="text-[11px] text-white/90">
+                            在图上拖拽框选，可下载 / 引用选区
+                          </span>
+                        </div>
+                      )}
                     </div>
+
                     <div className="flex flex-wrap items-center gap-2">
+                      {cropRect ? (
+                        <>
+                          <Button
+                            size="sm"
+                            onClick={() => void handleDownloadCrop()}
+                            disabled={cropBusy}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {cropBusy ? "导出中…" : "下载选区"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleQuoteCrop()}
+                            disabled={quotingCrop}
+                          >
+                            <ImagePlus className="h-3.5 w-3.5" />
+                            {quotingCrop ? "上传中…" : "引用选区"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setCropRect(null)}
+                          >
+                            清除选区
+                          </Button>
+                        </>
+                      ) : null}
                       <Button
                         size="sm"
                         onClick={handleOpenSpec}
@@ -1349,7 +1351,7 @@ export function ExtImageGenView({
                         className="bg-violet-600 hover:bg-violet-700 text-white"
                       >
                         <ShoppingBag className="h-3.5 w-3.5" />
-                        选择此分镜下单
+                        选择此效果下单
                       </Button>
                       <Button
                         size="sm"
@@ -1361,10 +1363,7 @@ export function ExtImageGenView({
                         引用整张原图
                       </Button>
                       <a
-                        href={downloadProxyUrl(
-                          stageComposite,
-                          "mooncoda-grid.png"
-                        )}
+                        href={downloadProxyUrl(stageComposite, "mooncoda.png")}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
@@ -1372,57 +1371,6 @@ export function ExtImageGenView({
                         <Download className="h-3 w-3" />
                         下载整张
                       </a>
-                    </div>
-                  </div>
-                ) : stageUrls.length > 0 ? (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3 sm:gap-4">
-                      {stageUrls.map((url, idx) => (
-                        <div
-                          key={url}
-                          className="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
-                        >
-                          {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                          <img
-                            src={url}
-                            alt={`生成结果 ${idx + 1}`}
-                            className="w-full aspect-square object-cover"
-                          />
-                          <div className="flex items-center gap-2 p-2">
-                            <a
-                              href={downloadProxyUrl(
-                                url,
-                                `mooncoda-${idx + 1}.png`
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                            >
-                              <Download className="h-3 w-3" />
-                              下载
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => addReferenceUrl(url)}
-                              className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                            >
-                              <ImagePlus className="h-3 w-3" />
-                              引用
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        onClick={handleOpenSpec}
-                        disabled={!stageTemplate}
-                        className="bg-violet-600 hover:bg-violet-700 text-white"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5" />
-                        选择此效果下单
-                      </Button>
                     </div>
                   </div>
                 ) : (
@@ -1481,10 +1429,6 @@ export function ExtImageGenView({
                 </div>
                 <div className="flex gap-2.5 overflow-x-auto pb-1">
                   {historyItems.map((item) => {
-                    const template = item.maskId
-                      ? (templates.find((t) => t.id === item.maskId) ?? null)
-                      : null;
-                    const count = gridCountOf(template);
                     const isCurrent = item.id.startsWith("current");
                     const active = activeHistory
                       ? activeHistory.id === item.id
@@ -1520,12 +1464,6 @@ export function ExtImageGenView({
                         ) : (
                           <span className="block aspect-square w-full" />
                         )}
-                        {count ? (
-                          <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[8px] text-white backdrop-blur">
-                            <LayoutGrid className="h-2 w-2" />
-                            {count}
-                          </span>
-                        ) : null}
                         {isCurrent ? (
                           <span className="absolute bottom-1 left-1 rounded bg-violet-500/90 px-1 py-0.5 text-[8px] text-white">
                             当前
