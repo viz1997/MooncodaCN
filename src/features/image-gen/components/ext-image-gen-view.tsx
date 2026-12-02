@@ -1567,8 +1567,8 @@ export function ExtImageGenView({
           ref={mainRef}
           className="flex-1 min-w-0 flex flex-col bg-zinc-100/60 dark:bg-zinc-950 lg:min-h-0 scroll-mt-2"
         >
-          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-6">
-            <div className="w-full space-y-4">
+          <div className="flex flex-1 flex-col gap-3 p-4 sm:p-6 lg:min-h-0 lg:overflow-y-auto">
+            <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
               {/* 下单成功 */}
               {orderNo ? (
                 <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs text-emerald-700 dark:text-emerald-300">
@@ -1609,8 +1609,8 @@ export function ExtImageGenView({
                 </div>
               ) : null}
 
-              {/* 预览舞台 —— 右边本来就是大容器，不再套一层小卡片 */}
-              <div className="space-y-3">
+              {/* 预览舞台 —— 按钮全在最上面，下面整块都是画布 */}
+              <div className="flex min-h-0 flex-1 flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
                     <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
@@ -1621,6 +1621,12 @@ export function ExtImageGenView({
                         {cropMode
                           ? "裁剪中：拖拽框选，裁剪后可下载 / 引用 / 下单"
                           : "滚轮缩放、拖动平移；100% 时整张图完整显示；点「裁剪」可框选"}
+                      </span>
+                    ) : null}
+                    {cropRect ? (
+                      <span className="shrink-0 text-[10px] text-zinc-400">
+                        选区 {Math.round(cropRect.width * 100)}% ×{" "}
+                        {Math.round(cropRect.height * 100)}%
                       </span>
                     ) : null}
                     {activeHistory ? (
@@ -1636,7 +1642,50 @@ export function ExtImageGenView({
                       </button>
                     ) : null}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    {stageComposite ? (
+                      <>
+                        <Button
+                          size="sm"
+                          onClick={handleOpenSpec}
+                          disabled={!stageTemplate}
+                          className="bg-violet-600 hover:bg-violet-700 text-white"
+                        >
+                          <ShoppingBag className="h-3.5 w-3.5" />
+                          选择此效果下单
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={handleQuoteStageOriginal}
+                          disabled={!stageComposite}
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          引用整张原图
+                        </Button>
+                        <a
+                          href={downloadProxyUrl(
+                            stageComposite,
+                            "mooncoda.png"
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                        >
+                          <Download className="h-3 w-3" />
+                          下载整张
+                        </a>
+                        {!activeHistory && stageUrls.length > 0 ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={handleReset}
+                          >
+                            再生成一张
+                          </Button>
+                        ) : null}
+                      </>
+                    ) : null}
                     {stageComposite ? (
                       <div className="flex items-center gap-0.5 rounded-md border border-zinc-200 px-1 py-0.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                         <button
@@ -1692,8 +1741,8 @@ export function ExtImageGenView({
                 </div>
 
                 {stageComposite ? (
-                  <div className="space-y-3">
-                    <div className="relative h-[calc(100dvh-260px)] max-h-[1080px] min-h-[360px] w-full overflow-hidden">
+                  <div className="flex min-h-0 flex-1 flex-col gap-2">
+                    <div className="relative min-h-[320px] w-full flex-1 overflow-hidden">
                       <InfiniteCanvas
                         containerRef={canvasRef}
                         viewport={viewport}
@@ -1789,84 +1838,51 @@ export function ExtImageGenView({
                           ) : null}
                         </div>
                       ) : null}
-                    </div>
 
-                    {cropRect ? (
-                      <p className="text-[10px] text-zinc-400">
-                        选区 {Math.round(cropRect.width * 100)}% ×{" "}
-                        {Math.round(cropRect.height * 100)}%
-                      </p>
-                    ) : null}
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        onClick={handleOpenSpec}
-                        disabled={!stageTemplate}
-                        className="bg-violet-600 hover:bg-violet-700 text-white"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5" />
-                        选择此效果下单
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={handleQuoteStageOriginal}
-                        disabled={!stageComposite}
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        引用整张原图
-                      </Button>
-                      <a
-                        href={downloadProxyUrl(stageComposite, "mooncoda.png")}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                      >
-                        <Download className="h-3 w-3" />
-                        下载整张
-                      </a>
-                    </div>
-
-                    {/* AI 返回的其余结果图 —— 原样整张展示，不裁切 */}
-                    {stageUrls.slice(1).map((url, idx) => (
-                      <div
-                        key={url}
-                        className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
-                      >
-                        {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                        <img
-                          src={url}
-                          alt={`生成结果 ${idx + 2}`}
-                          className="block w-full"
-                        />
-                        <div className="flex items-center gap-2 bg-white/80 p-2 dark:bg-zinc-900/80">
-                          <a
-                            href={downloadProxyUrl(
-                              url,
-                              `mooncoda-${idx + 2}.png`
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                          >
-                            <Download className="h-3 w-3" />
-                            下载
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => addReferenceUrl(url)}
-                            className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
-                          >
-                            <ImagePlus className="h-3 w-3" />
-                            引用
-                          </button>
+                      {/* 其余结果图 —— 悬浮在画布底部，不占布局高度 */}
+                      {stageUrls.length > 1 ? (
+                        <div className="absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto rounded-xl bg-black/55 p-2 backdrop-blur">
+                          {stageUrls.slice(1).map((url, idx) => (
+                            <div
+                              key={url}
+                              className="relative h-16 w-16 shrink-0 overflow-hidden rounded-md border border-white/20"
+                            >
+                              {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                              <img
+                                src={url}
+                                alt={`生成结果 ${idx + 2}`}
+                                className="h-full w-full object-cover"
+                              />
+                              <div className="absolute inset-x-0 bottom-0 flex justify-center gap-1 bg-black/55 py-0.5">
+                                <a
+                                  href={downloadProxyUrl(
+                                    url,
+                                    `mooncoda-${idx + 2}.png`
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="下载"
+                                  className="rounded p-0.5 text-white hover:bg-white/20"
+                                >
+                                  <Download className="h-3 w-3" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => addReferenceUrl(url)}
+                                  title="引用"
+                                  className="rounded p-0.5 text-white hover:bg-white/20"
+                                >
+                                  <ImagePlus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      </div>
-                    ))}
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center">
+                  <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center">
                     {historyLoading ? (
                       <>
                         <Loader2 className="h-8 w-8 animate-spin text-zinc-300 dark:text-zinc-700" />
@@ -1891,19 +1907,6 @@ export function ExtImageGenView({
                     )}
                   </div>
                 )}
-
-                {!activeHistory && stageUrls.length > 0 ? (
-                  <div className="mt-3">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleReset}
-                      className="h-8"
-                    >
-                      再生成一张
-                    </Button>
-                  </div>
-                ) : null}
               </div>
             </div>
           </div>

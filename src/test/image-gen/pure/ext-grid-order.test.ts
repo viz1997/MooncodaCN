@@ -299,15 +299,26 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).not.toContain("m-auto shrink-0");
   });
 
-  it("画布区域固定高度、没有边框盒子（缩放不顶动下面的按钮）", () => {
+  it("画布区域占满剩余高度、没有边框盒子", () => {
     const src = read(VIEW);
     expect(src).toContain(
-      'className="relative h-[calc(100dvh-260px)] max-h-[1080px] min-h-[360px] w-full overflow-hidden"'
+      'className="relative min-h-[320px] w-full flex-1 overflow-hidden"'
     );
     expect(src).not.toContain("max-h-[70vh] overflow-auto");
     expect(src).not.toContain(
       "rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm"
     );
+  });
+
+  it("操作按钮全在最上面：canvas 之前就已经是按钮区", () => {
+    const src = read(VIEW);
+    const actionAt = src.indexOf("选择此效果下单");
+    const canvasAt = src.indexOf("<InfiniteCanvas");
+    expect(actionAt).toBeGreaterThan(-1);
+    expect(canvasAt).toBeGreaterThan(actionAt);
+    // 其余结果图悬浮在画布底部，不占布局高度
+    expect(src).toContain("其余结果图 —— 悬浮在画布底部");
+    expect(src).toContain('className="absolute bottom-3 left-1/2 z-30');
   });
 
   it("100% = contain 居中（整张图完整显示，不撑出滚动条）", () => {
