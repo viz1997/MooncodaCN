@@ -409,6 +409,17 @@ export async function POST(req: NextRequest) {
       ...(Array.isArray(body.imageUrls) ? body.imageUrls : []),
       ...(body.imageUrl ? [body.imageUrl] : []),
     ];
+    // 与 internalGenerateSchema imageUrls.max(10) / 工作台同一个上限
+    if (refImageUrls.length > 10) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "参考图最多 10 张",
+          code: "TOO_MANY_REFERENCE_IMAGES",
+        },
+        { status: 400 }
+      );
+    }
     const hasRef = refImageUrls.length > 0;
 
     const internalReq: GenerateImageRequest = {

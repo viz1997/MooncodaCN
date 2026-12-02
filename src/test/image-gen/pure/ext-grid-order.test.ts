@@ -219,6 +219,16 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).toContain("关闭预览");
   });
 
+  it("参考图上限跟生图接口一致（10 张），界面上有计数", () => {
+    const src = read(VIEW);
+    expect(src).toContain("const MAX_REF_IMAGES = 10");
+    expect(src).toContain("{refImages.length}/{MAX_REF_IMAGES}");
+    // 服务端也挡一道，防止绕过界面
+    const route = read("src/app/api/image-gen/submit/route.ts");
+    expect(route).toContain("TOO_MANY_REFERENCE_IMAGES");
+    expect(route).toContain("参考图最多 10 张");
+  });
+
   it("不再有顶部 header，品牌放进左侧面板；舞台有「当前 / 历史」切换", () => {
     const src = read(VIEW);
     expect(src).not.toContain("<header");
