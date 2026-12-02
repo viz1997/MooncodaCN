@@ -166,6 +166,16 @@ describe("/ext 的宫格入口", () => {
     expect(src).toContain("w-24 shrink-0");
   });
 
+  it("效果图按 AI 返回原样展示（不自动裁切，多张都显示）", () => {
+    const src = read(VIEW);
+    // 主图不裁切
+    expect(src).toContain("block w-full select-none");
+    // AI 返回的其余结果图也整张展示
+    expect(src).toContain("stageUrls.slice(1)");
+    // 历史缩略图不裁切内容
+    expect(src).toContain("aspect-square w-full object-contain");
+  });
+
   it("历史记录点缩略图载入舞台后同样能手动框选", () => {
     const src = read(VIEW);
     expect(src).toContain("setActiveHistory(item)");

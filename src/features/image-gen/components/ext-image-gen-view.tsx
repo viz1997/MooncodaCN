@@ -1558,6 +1558,43 @@ export function ExtImageGenView({
                         下载整张
                       </a>
                     </div>
+
+                    {/* AI 返回的其余结果图 —— 原样整张展示，不裁切 */}
+                    {stageUrls.slice(1).map((url, idx) => (
+                      <div
+                        key={url}
+                        className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
+                      >
+                        {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                        <img
+                          src={url}
+                          alt={`生成结果 ${idx + 2}`}
+                          className="block w-full"
+                        />
+                        <div className="flex items-center gap-2 bg-white/80 p-2 dark:bg-zinc-900/80">
+                          <a
+                            href={downloadProxyUrl(
+                              url,
+                              `mooncoda-${idx + 2}.png`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                          >
+                            <Download className="h-3 w-3" />
+                            下载
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => addReferenceUrl(url)}
+                            className="inline-flex items-center gap-1 rounded-md bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-300 dark:hover:text-violet-200"
+                          >
+                            <ImagePlus className="h-3 w-3" />
+                            引用
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center">
@@ -1644,7 +1681,7 @@ export function ExtImageGenView({
                               <img
                                 src={item.urls[0]}
                                 alt={item.createdAtLabel}
-                                className="aspect-square w-full object-cover"
+                                className="aspect-square w-full object-contain"
                               />
                             ) : (
                               <span className="block aspect-square w-full" />
