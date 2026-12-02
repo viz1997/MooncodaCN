@@ -24,7 +24,10 @@
 import { headers } from "next/headers";
 import { type NextRequest, NextResponse } from "next/server";
 
-import { isAllowedUpstreamPath } from "@/features/shop-effect-records/lib/normalize";
+import {
+  isAllowedUpstreamPath,
+  resolveUpstreamUrl,
+} from "@/features/shop-effect-records/lib/normalize";
 import { getResolvedShopAdminSettings } from "@/features/shop-effect-records/lib/settings-store";
 import { withApiLogging } from "@/lib/api-logger";
 import { auth } from "@/lib/auth";
@@ -73,9 +76,17 @@ async function handle(request: NextRequest) {
     );
   }
 
+  const upstreamUrl = resolveUpstreamUrl(settings.apiBase, upstreamPath);
+  if (!upstreamUrl) {
+    return NextResponse.json(
+      { success: false, error: "图片地址不合法", code: "INVALID_PATH" },
+      { status: 400 }
+    );
+  }
+
   let upstream: Response;
   try {
-    upstream = await fetch(`${settings.apiBase}${upstreamPath}`, {
+    upstream = await fetch(upstreamUrl, {
       method: "GET",
       // 图片路径自带访问 token，不需要管理员 Token 头
       cache: "no-store",

@@ -30,6 +30,7 @@ import {
   normalizeShopEffectDetail,
   normalizeShopEffectList,
   normalizeShopEffectRecord,
+  resolveUpstreamUrl,
   unwrapAdminEnvelope,
 } from "@/features/shop-effect-records/lib/normalize";
 import {
@@ -101,6 +102,45 @@ describe("图片路径白名单", () => {
       "/v1/effect/abc_def?token=1.aa"
     );
     expect(buildProxyImageUrl("https://evil.example/x")).toBeNull();
+  });
+
+  it("允许部署前缀（/figcloud/api/v1/...）—— 线上商城就是这个形状", () => {
+    expect(isAllowedUpstreamPath("/figcloud/api/v1/image/p?token=1.aa")).toBe(
+      true
+    );
+    expect(
+      isAllowedUpstreamPath("/figcloud/api/v1/effect/e_f?token=1.aa")
+    ).toBe(true);
+    // 不能借前缀去别的路径
+    expect(isAllowedUpstreamPath("/figcloud/api/v1/order/x?token=1.aa")).toBe(
+      false
+    );
+  });
+
+  it("绝对地址只取 pathname + search（域名用后台配置的那一个）", () => {
+    const url = buildProxyImageUrl(
+      "https://internal.svc/figcloud/api/v1/image/p?token=1.aa"
+    );
+    expect(url).toContain("/api/admin/shop-effect-records/image?path=");
+    const parsed = new URL(url ?? "", "https://example.com");
+    expect(parsed.searchParams.get("path")).toBe(
+      "/figcloud/api/v1/image/p?token=1.aa"
+    );
+  });
+
+  it("resolveUpstreamUrl：带前缀的 base 与图片路径不会重复拼", () => {
+    expect(
+      resolveUpstreamUrl(
+        "https://host/figcloud/api",
+        "/figcloud/api/v1/effect/a?token=t"
+      )
+    ).toBe("https://host/figcloud/api/v1/effect/a?token=t");
+    expect(
+      resolveUpstreamUrl("https://host/figcloud/api", "/v1/effect/a?token=t")
+    ).toBe("https://host/figcloud/api/v1/effect/a?token=t");
+    expect(
+      resolveUpstreamUrl("https://host", "/figcloud/api/v1/image/p?token=t")
+    ).toBe("https://host/figcloud/api/v1/image/p?token=t");
   });
 });
 

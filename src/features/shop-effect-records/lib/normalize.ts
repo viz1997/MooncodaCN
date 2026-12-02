@@ -48,9 +48,12 @@ function asStringArray(value: unknown): string[] {
 /**
  * 上游图片路径是否允许走本站代理
  *
- * 只认两条：
- *   - `/v1/effect/<effectId[_fileId]>?token=...`
- *   - `/v1/image/<photoId>?token=...`
+ * 认这两种结尾：
+ *   - `.../v1/effect/<effectId[_fileId]>?token=...`
+ *   - `.../v1/image/<photoId>?token=...`
+ *
+ * 允许前面带部署前缀（商城后端挂在 `/figcloud/api` 下，图片路径就是
+ * `/figcloud/api/v1/...`；不带前缀的 `/v1/...` 也认）。
  *
  * 拒绝绝对地址、协议相对地址、`..`、反斜杠、额外的 query 参数。
  */
@@ -59,11 +62,18 @@ export function isAllowedUpstreamPath(value: string): boolean {
   if (value.includes("\\") || value.includes("..") || value.includes("://")) {
     return false;
   }
-  if (!value.startsWith("/v1/")) return false;
+  if (!value.startsWith("/")) return false;
 
   const queryIndex = value.indexOf("?");
   const pathname = queryIndex >= 0 ? value.slice(0, queryIndex) : value;
-  if (!/^\/v1\/(effect|image)\/[A-Za-z0-9._-]+$/.test(pathname)) return false;
+  // 前缀只能是安全段（figcloud / api / …），最后必须落在 /v1/(effect|image)/<id>
+  if (
+    !/^(?:\/[A-Za-z0-9._-]+)*\/v1\/(effect|image)\/[A-Za-z0-9._-]+$/.test(
+      pathname
+    )
+  ) {
+    return false;
+  }
 
   if (queryIndex < 0) return false;
   const query = new URLSearchParams(value.slice(queryIndex + 1));
@@ -73,11 +83,67 @@ export function isAllowedUpstreamPath(value: string): boolean {
   return Boolean(query.get("token"));
 }
 
-/** 上游路径 → 本站代理地址 */
+/**
+ * 上游可能返回**相对路径**（列表）也可能是**绝对地址**（service detail
+ * 会给 Flow 拼好绝对地址）。
+ *
+ * 绝对地址只取 `pathname + search` —— 域名一律用后台配的商城地址，
+ * 不会变成一个能访问任意站点的代理（SSRF）。
+ */
+export function normalizeUpstreamImagePath(value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+
+  if (raw.startsWith("http://") || raw.startsWith("https://")) {
+    try {
+      const url = new URL(raw);
+      const path = `${url.pathname}${url.search}`;
+      return isAllowedUpstreamPath(path) ? path : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return isAllowedUpstreamPath(raw) ? raw : null;
+}
+
+/** 上游路径 / 绝对地址 → 本站代理地址 */
 export function buildProxyImageUrl(upstreamPath: string): string | null {
-  if (!isAllowedUpstreamPath(upstreamPath)) return null;
-  const params = new URLSearchParams({ path: upstreamPath });
+  const path = normalizeUpstreamImagePath(upstreamPath);
+  if (!path) return null;
+  const params = new URLSearchParams({ path });
   return `${IMAGE_PROXY_PATH}?${params.toString()}`;
+}
+
+/**
+ * 把上游图片路径拼到商城后端地址上
+ *
+ * `apiBase` 可能是 `https://host/figcloud/api`，而路径也可能是
+ * `/figcloud/api/v1/...`（已经带前缀）或 `/v1/...`（不带）：
+ *
+ * - 路径已经以 base 的 pathname 开头 ⇒ `origin + path`
+ * - 否则 ⇒ `apiBase + path`
+ */
+export function resolveUpstreamUrl(
+  apiBase: string,
+  upstreamPath: string
+): string | null {
+  const path = normalizeUpstreamImagePath(upstreamPath);
+  if (!path) return null;
+
+  let base: URL;
+  try {
+    base = new URL(apiBase);
+  } catch {
+    return null;
+  }
+  if (base.protocol !== "http:" && base.protocol !== "https:") return null;
+
+  const basePath = base.pathname.replace(/\/+$/, "");
+  if (basePath && path.startsWith(`${basePath}/`)) {
+    return `${base.origin}${path}`;
+  }
+  return `${apiBase.replace(/\/+$/, "")}${path}`;
 }
 
 /** 列表筛选条件 → query string（page / pageSize 总在） */
