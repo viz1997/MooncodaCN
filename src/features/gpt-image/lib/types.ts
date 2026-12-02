@@ -31,6 +31,11 @@ export interface PromptTemplateView {
   size: string;
   candidateCount: number;
   coverUrl: string | null;
+  /**
+   * 2026-12-02：模板自带的默认参考图。
+   * 生成时自动带上，让 AI 参考工作室提供的效果图。
+   */
+  referenceImageUrl?: string | null;
   isActive: boolean;
   /**
    * 2026-09-01：候选输出模式（参见 DB schema 注释）。

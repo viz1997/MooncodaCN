@@ -41,6 +41,8 @@ export const promptTemplateSchema = z.object({
     .default("1024x1024"),
   candidateCount: z.number().int().min(1).max(9).default(4),
   coverUrl: z.string().url().nullable().optional(),
+  /** 2026-12-02：模板自带默认参考图，生成时自动带上 */
+  referenceImageUrl: z.string().url().nullable().optional(),
   isActive: z.boolean().default(true),
   // 2026-09-01：候选输出模式（默认 'grid' 兼容老模板）
   //  - grid：n=1 + prompt 末尾追加宫格指令，让 Lingting 一次返 1 张拼接图

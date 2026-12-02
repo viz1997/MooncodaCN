@@ -1072,6 +1072,15 @@ export const promptTemplate = pgTable("prompt_template", {
   size: text("size").notNull().default("1024x1024"),
   candidateCount: integer("candidate_count").notNull().default(4),
   coverUrl: text("cover_url"),
+  /**
+   * 2026-12-02：模板自带的默认参考图。
+   *
+   * 生成时会**自动带上**这张图（用户自己传的参考图排在它后面）—— 让 AI
+   * 参考工作室提供的效果图。可空 = 不带默认参考图。
+   *
+   * 只存 URL（R2 公开域）；后台通过 `/api/public/upload` 上传。
+   */
+  referenceImageUrl: text("reference_image_url"),
   isActive: boolean("is_active").notNull().default(true),
   /**
    * 2026-09-01：候选输出模式。两种都保留，让模板作者按风格选：

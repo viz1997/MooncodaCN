@@ -221,6 +221,8 @@ export const COLUMN_MIGRATION_COMMANDS: Record<string, string> = {
     "pnpm tsx scripts/apply-all-missing-migrations.ts",
   "prompt_template.output_mode":
     "pnpm tsx scripts/apply-prompt-template-output-mode.ts",
+  "prompt_template.reference_image_url":
+    "pnpm migrate:apply-prompt-template-reference-image",
   "storefront_order.coupon_code": "pnpm migrate:apply-coupon",
   "storefront_order.coupon_discount_cents": "pnpm migrate:apply-coupon",
   "storefront_order.external_paid_cents": "pnpm migrate:apply-taobao-link",
@@ -289,6 +291,7 @@ export const MIGRATION_COMMAND_ORDER: string[] = [
   "pnpm migrate:apply-external-library",
   "pnpm migrate:apply-image-job-external-key",
   "pnpm migrate:apply-prompt-order-external-key",
+  "pnpm migrate:apply-prompt-template-reference-image",
   "pnpm tsx scripts/apply-photo-source-enum.ts",
   "pnpm tsx scripts/apply-prompt-order-platform-order-no.ts",
   "pnpm tsx scripts/apply-prompt-template-output-mode.ts",

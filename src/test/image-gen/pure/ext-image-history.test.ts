@@ -139,8 +139,13 @@ describe("免登录页的历史栏（看）", () => {
     expect(src).toContain("x-api-key");
   });
 
-  it("渲染「最近生成」", () => {
-    expect(read(VIEW)).toContain("最近生成");
+  it("历史记录在右上角图标里按需打开（不再堆在页面里）", () => {
+    const src = read(VIEW);
+    expect(src).toContain('setPicker("history")');
+    expect(src).toContain('picker === "history"');
+    expect(src).toContain("历史记录");
+    // 旧的常驻历史条文案没了
+    expect(src).not.toContain("最近生成");
   });
 
   it("跳过当前这一单（避免同一批图出现两次）", () => {

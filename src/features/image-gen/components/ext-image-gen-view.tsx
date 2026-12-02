@@ -29,6 +29,7 @@ import {
   BookmarkPlus,
   Check,
   Download,
+  Hand,
   History,
   Image as ImageIcon,
   ImagePlus,
@@ -85,6 +86,8 @@ interface ExtTemplate {
   /** 2026-12-01：宫格拼接模板（4 / 9）与下单规格 */
   outputMode?: "grid" | "separate";
   candidateCount?: number;
+  /** 2026-12-02：模板自带默认参考图 */
+  referenceImageUrl?: string | null;
   productTypeCode?: string | null;
   allowedSizes?: string[] | null;
   allowedAccessories?: string[] | null;
@@ -320,6 +323,14 @@ export function ExtImageGenView({
   const viewerRef = useRef<HTMLDivElement | null>(null);
   /** 效果图缩放（1 = 原比例，0.5 ~ 3） */
   const [zoom, setZoom] = useState(1);
+  /** 放大后拖动是「移动画面」还是「框选」 */
+  const [viewerMode, setViewerMode] = useState<"crop" | "pan">("crop");
+  const panStartRef = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
 
   /** 鉴权头 —— 所有请求统一带代理商 id */
   const authHeaders = useMemo(() => ({ "x-api-key": agentId }), [agentId]);
@@ -835,11 +846,12 @@ export function ExtImageGenView({
   const [orderingCrop, setOrderingCrop] = useState(false);
   const [cropDragging, setCropDragging] = useState(false);
 
-  // 换图时清空选区 + 重置缩放（stageComposite 只作触发条件）
+  // 换图时清空选区 + 重置缩放 / 模式（stageComposite 只作触发条件）
   // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置」
   useEffect(() => {
     setCropRect(null);
     setZoom(1);
+    setViewerMode("crop");
   }, [stageComposite]);
 
   // 滚轮缩放效果图（passive: false 才能 preventDefault）
@@ -902,6 +914,38 @@ export function ExtImageGenView({
     setCropRect((prev) =>
       prev && (prev.width < 0.01 || prev.height < 0.01) ? null : prev
     );
+  };
+
+  /** 放大后切到「移动画面」：拖动滚动画布，不再画选框 */
+  const panActive = viewerMode === "pan" && zoom > 1;
+
+  const handlePanPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!panActive || event.button !== 0) return;
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panStartRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      left: viewer.scrollLeft,
+      top: viewer.scrollTop,
+    };
+  };
+
+  const handlePanPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = panStartRef.current;
+    const viewer = viewerRef.current;
+    if (!start || !viewer) return;
+    viewer.scrollLeft = start.left - (event.clientX - start.x);
+    viewer.scrollTop = start.top - (event.clientY - start.y);
+  };
+
+  const handlePanPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    panStartRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
 
   /** 选区旁的浮动操作条位置（右边放不下就放左边） */
@@ -1205,6 +1249,11 @@ export function ExtImageGenView({
                           {gridCount} 宫格
                         </span>
                       ) : null}
+                      {t.referenceImageUrl ? (
+                        <span className="absolute bottom-1 left-1 rounded bg-emerald-500/85 px-1 py-0.5 text-[8px] text-white">
+                          参考图
+                        </span>
+                      ) : null}
                       {selected ? (
                         <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-violet-500 text-white shadow">
                           <Check className="h-2.5 w-2.5" />
@@ -1503,8 +1552,10 @@ export function ExtImageGenView({
                       {activeHistory ? "历史预览" : "生成结果"}
                     </h2>
                     {stageComposite ? (
-                      <span className="text-[11px] text-zinc-400">
-                        在图上拖拽框选，可下载 / 引用选区
+                      <span className="truncate text-[11px] text-zinc-400">
+                        {panActive
+                          ? "移动画面中：拖动查看局部，切回框选再裁剪"
+                          : "在图上拖拽框选，可下载 / 引用选区"}
                       </span>
                     ) : null}
                     {activeHistory ? (
@@ -1537,7 +1588,7 @@ export function ExtImageGenView({
                           type="button"
                           title="重置缩放"
                           onClick={() => setZoom(1)}
-                          className="min-w-[40px] rounded px-1 py-0.5 text-center font-mono"
+                          className="w-11 rounded px-1 py-0.5 text-center font-mono tabular-nums"
                         >
                           {Math.round(zoom * 100)}%
                         </button>
@@ -1548,6 +1599,26 @@ export function ExtImageGenView({
                           className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                         >
                           <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={
+                            viewerMode === "pan" ? "切回框选" : "移动画面"
+                          }
+                          aria-pressed={panActive}
+                          title={viewerMode === "pan" ? "切回框选" : "移动画面"}
+                          onClick={() =>
+                            setViewerMode((mode) =>
+                              mode === "pan" ? "crop" : "pan"
+                            )
+                          }
+                          className={
+                            viewerMode === "pan"
+                              ? "rounded bg-violet-500/15 p-1 text-violet-600 dark:text-violet-300"
+                              : "rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          }
+                        >
+                          <Hand className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ) : null}
@@ -1567,14 +1638,30 @@ export function ExtImageGenView({
                   <div className="space-y-3">
                     <div
                       ref={viewerRef}
-                      className="relative max-h-[70vh] overflow-auto rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
+                      className="relative max-h-[70vh] overflow-auto"
                     >
                       <div
                         ref={cropAreaRef}
-                        onPointerDown={handleCropPointerDown}
-                        onPointerMove={handleCropPointerMove}
-                        onPointerUp={handleCropPointerUp}
-                        className="relative cursor-crosshair touch-none select-none"
+                        onPointerDown={(event) =>
+                          panActive
+                            ? handlePanPointerDown(event)
+                            : handleCropPointerDown(event)
+                        }
+                        onPointerMove={(event) =>
+                          panActive
+                            ? handlePanPointerMove(event)
+                            : handleCropPointerMove(event)
+                        }
+                        onPointerUp={(event) =>
+                          panActive
+                            ? handlePanPointerUp(event)
+                            : handleCropPointerUp(event)
+                        }
+                        className={
+                          panActive
+                            ? "relative cursor-grab touch-none select-none active:cursor-grabbing"
+                            : "relative cursor-crosshair touch-none select-none"
+                        }
                         style={{ width: `${zoom * 100}%` }}
                       >
                         {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}

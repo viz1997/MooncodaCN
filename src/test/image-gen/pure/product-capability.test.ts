@@ -111,6 +111,7 @@ function makeTemplate(overrides: Partial<TemplateRow> = {}): TemplateRow {
     size: "1024x1024",
     candidateCount: 4,
     coverUrl: null,
+    referenceImageUrl: null,
     isActive: true,
     outputMode: "grid",
     productTypeCode: "R",

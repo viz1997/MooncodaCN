@@ -274,7 +274,8 @@ describe("/ext 的历史即时性与参考图", () => {
     // 服务端也挡一道，防止绕过界面
     const route = read("src/app/api/image-gen/submit/route.ts");
     expect(route).toContain("TOO_MANY_REFERENCE_IMAGES");
-    expect(route).toContain("参考图最多 3 张");
+    // 文案按当前通道的上限拼（外部 3 / 登录 10）
+    expect(route).toContain(`参考图最多 \${maxUserRefs} 张`);
   });
 
   it("不再有顶部 header，品牌放进左侧面板；历史走右上角图标", () => {
@@ -295,6 +296,28 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(src).not.toContain(
       "rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm"
     );
+  });
+
+  it("效果图那段不再套边框盒子（右边本来就是大容器）", () => {
+    const src = read(VIEW);
+    // 缩放容器只剩滚动，不再有 border / bg / rounded
+    expect(src).toContain('className="relative max-h-[70vh] overflow-auto"');
+    expect(src).not.toContain(
+      "max-h-[70vh] overflow-auto rounded-xl border border-zinc-200 bg-zinc-100"
+    );
+  });
+
+  it("放大后可以移动画面，再切回框选裁剪", () => {
+    const src = read(VIEW);
+    expect(src).toContain("viewerMode");
+    expect(src).toContain("handlePanPointerDown");
+    expect(src).toContain("handlePanPointerMove");
+    expect(src).toContain("scrollLeft");
+    expect(src).toContain("scrollTop");
+    expect(src).toContain("移动画面");
+    expect(src).toContain("切回框选");
+    // 缩放百分比按钮定宽，缩放时不会把旁边的按钮挤动
+    expect(src).toContain("w-11");
   });
 });
 

@@ -109,6 +109,7 @@ export async function GET(req: NextRequest) {
               id: true,
               candidateCount: true,
               outputMode: true,
+              referenceImageUrl: true,
               // 2026-10-16 v1.5.0:模板自带 styles(JSON 列),提交生图时
               // aiStyleId 必须命中 mask 对应模板 styles 之一。这里一次
               // 性拉出来,避免 N+1。
@@ -131,6 +132,7 @@ export async function GET(req: NextRequest) {
         productLineIds: m.productLineIds ?? [],
         outputMode,
         candidateCount,
+        referenceImageUrl: tmpl?.referenceImageUrl ?? null,
         // ProductEffect.allowedSizes 是 string[] cm,SDK 也按 string[] 对齐
         allowedSizes: m.allowedSizes ?? [],
         allowedAccessories: m.allowedAccessories ?? [],

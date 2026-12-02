@@ -54,6 +54,7 @@ export async function listTemplatesWithCounts() {
     size: t.size,
     candidateCount: t.candidateCount,
     coverUrl: t.coverUrl,
+    referenceImageUrl: t.referenceImageUrl,
     isActive: t.isActive,
     // 2026-09-01：候选输出模式（grid 四宫格拼接 vs separate 独立候选）
     outputMode: (t.outputMode as "grid" | "separate") ?? "grid",
@@ -86,6 +87,7 @@ export async function listActiveTemplatesForOrderCreate() {
       size: promptTemplate.size,
       candidateCount: promptTemplate.candidateCount,
       coverUrl: promptTemplate.coverUrl,
+      referenceImageUrl: promptTemplate.referenceImageUrl,
       isActive: promptTemplate.isActive,
       // 2026-09-01：候选输出模式
       outputMode: promptTemplate.outputMode,
@@ -109,6 +111,7 @@ export async function listActiveTemplatesForOrderCreate() {
     size: t.size,
     candidateCount: t.candidateCount,
     coverUrl: t.coverUrl,
+    referenceImageUrl: t.referenceImageUrl,
     isActive: t.isActive,
     outputMode: (t.outputMode as "grid" | "separate") ?? "grid",
     // Phase A 起新增
@@ -138,6 +141,7 @@ export async function listActivePromptTemplatesForWorkbench() {
       size: promptTemplate.size,
       candidateCount: promptTemplate.candidateCount,
       coverUrl: promptTemplate.coverUrl,
+      referenceImageUrl: promptTemplate.referenceImageUrl,
       isActive: promptTemplate.isActive,
       outputMode: promptTemplate.outputMode,
       variables: promptTemplate.variables,
@@ -160,6 +164,7 @@ export async function listActivePromptTemplatesForWorkbench() {
     size: t.size,
     candidateCount: t.candidateCount,
     coverUrl: t.coverUrl,
+    referenceImageUrl: t.referenceImageUrl,
     isActive: t.isActive,
     outputMode: (t.outputMode as "grid" | "separate") ?? "grid",
     variables: t.variables,
@@ -179,6 +184,8 @@ export async function createTemplate(input: {
   size: string;
   candidateCount: number;
   coverUrl: string | null;
+  /** 2026-12-02：模板自带默认参考图，生成时自动带上 */
+  referenceImageUrl?: string | null | undefined;
   isActive: boolean;
   // 2026-09-01：候选输出模式（默认 'grid' 兼容老模板）
   outputMode?: "grid" | "separate";
@@ -199,6 +206,7 @@ export async function createTemplate(input: {
       size: input.size,
       candidateCount: input.candidateCount,
       coverUrl: input.coverUrl,
+      referenceImageUrl: input.referenceImageUrl ?? null,
       isActive: input.isActive,
       outputMode: input.outputMode ?? "grid",
       variables: input.variables ?? [],
@@ -221,6 +229,8 @@ export async function updateTemplate(
     size: string | undefined;
     candidateCount: number | undefined;
     coverUrl: string | null | undefined;
+    /** 2026-12-02：模板自带默认参考图，生成时自动带上 */
+    referenceImageUrl: string | null | undefined;
     isActive: boolean | undefined;
     // 2026-09-01：候选输出模式
     outputMode?: "grid" | "separate" | undefined;

@@ -169,6 +169,8 @@ export async function POST(req: NextRequest) {
     // qwen / gpt_image_2 / nano_banana2 仍在 PUBLIC_ALLOWED_MODELS 中可被模板显式指定。
     let selectedModel: ImageModelId = "apimart_gpt_image";
     let maskName = "自定义";
+    // 2026-12-02：模板自带的默认参考图（生成时自动放在最前面）
+    let templateReferenceUrl: string | null = null;
     // 2026-10-14:resolveResult 提到 if 块外,统一 403 判断时需要区分
     // 「用户显式传了非法 model」vs「系统兜底后还不在白名单」。
     let resolveResult: ResolveSelectedModelResult | null = null;
@@ -203,6 +205,7 @@ export async function POST(req: NextRequest) {
       const tmpl = await db.query.promptTemplate.findFirst({
         where: eq(promptTemplate.id, mask.promptTemplateId),
       });
+      templateReferenceUrl = tmpl?.referenceImageUrl ?? null;
       // 2026-09-XX:模板 prompt 仍是主体;用户 body.prompt(非空时)追加到末尾
       // 让「选模板风格 + 加自己的修改意图」场景走通。模板无 prompt 且用户
       // 也没填 → 报错;用户填了但模板没 prompt → 用用户 prompt 兜底(这种
@@ -405,16 +408,35 @@ export async function POST(req: NextRequest) {
 
     // 2026-09-10:合并 imageUrls[]  + imageUrl 单数,统一收敛成 imageUrls[] 透传
     // 给 dispatchGenerateImage(与 generation-service.buildGenerateRequest 语义一致)。
-    const refImageUrls: string[] = [
+    const userRefImageUrls: string[] = [
       ...(Array.isArray(body.imageUrls) ? body.imageUrls : []),
       ...(body.imageUrl ? [body.imageUrl] : []),
     ];
-    // 工作室要求的参考图上限：最多 3 张（防止误传整组宫格）
-    if (refImageUrls.length > 3) {
+    // 外部代理商：用户自己最多传 3 张（工作室要求）；
+    // 登录工作台仍按原上限 10 张。
+    const maxUserRefs = credentialKind ? 3 : 10;
+    if (userRefImageUrls.length > maxUserRefs) {
       return NextResponse.json(
         {
           success: false,
-          error: "参考图最多 3 张",
+          error: `参考图最多 ${maxUserRefs} 张`,
+          code: "TOO_MANY_REFERENCE_IMAGES",
+        },
+        { status: 400 }
+      );
+    }
+    // 模板默认参考图放最前面，去重后再过一遍总分上限（10）。
+    const refImageUrls = Array.from(
+      new Set([
+        ...(templateReferenceUrl ? [templateReferenceUrl] : []),
+        ...userRefImageUrls,
+      ])
+    );
+    if (refImageUrls.length > 10) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "参考图最多 10 张",
           code: "TOO_MANY_REFERENCE_IMAGES",
         },
         { status: 400 }

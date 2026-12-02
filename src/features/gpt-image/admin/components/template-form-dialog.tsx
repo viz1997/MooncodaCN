@@ -72,6 +72,7 @@ export function TemplateFormDialog({
   // 2026-09-01：候选输出模式（grid 四宫格拼接 vs separate 独立候选）
   const [outputMode, setOutputMode] = useState<"grid" | "separate">("grid");
   const [coverUrl, setCoverUrl] = useState("");
+  const [referenceImageUrl, setReferenceImageUrl] = useState("");
   const [isActive, setIsActive] = useState(true);
   // Phase A 起新增：image-gen 工作台复用 —— {{变量}} + 推荐模型 + 价格
   const [variables, setVariables] = useState<PromptVariable[]>([]);
@@ -92,6 +93,7 @@ export function TemplateFormDialog({
       // 2026-09-01：outputMode 老数据兜底 "grid"
       setOutputMode(template.outputMode ?? "grid");
       setCoverUrl(template.coverUrl ?? "");
+      setReferenceImageUrl(template.referenceImageUrl ?? "");
       setIsActive(template.isActive);
       setVariables(template.variables ?? []);
       setModel(template.model ?? "doubao");
@@ -105,6 +107,7 @@ export function TemplateFormDialog({
       setCandidateCount(4);
       setOutputMode("grid");
       setCoverUrl("");
+      setReferenceImageUrl("");
       setIsActive(true);
       setVariables([]);
       setModel("doubao");
@@ -200,6 +203,7 @@ export function TemplateFormDialog({
         // 2026-09-01：候选输出模式
         outputMode,
         coverUrl: coverUrl.trim() || null,
+        referenceImageUrl: referenceImageUrl.trim() || null,
         isActive,
         // Phase A 起新增
         variables: cleanedVars,
@@ -516,6 +520,16 @@ export function TemplateFormDialog({
             value={coverUrl}
             onChange={setCoverUrl}
             label="封面图"
+            placeholder="也可以直接粘贴图片 URL"
+          />
+        </Form.Item>
+
+        <Form.Item label="默认参考图（可选）" className="!mb-0">
+          <ImageUploadInput
+            value={referenceImageUrl}
+            onChange={setReferenceImageUrl}
+            label="默认参考图"
+            hint="生成时自动带上，让 AI 参考这张效果图"
             placeholder="也可以直接粘贴图片 URL"
           />
         </Form.Item>

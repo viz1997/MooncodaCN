@@ -33,6 +33,7 @@
     "migrate:apply-print-order-event": "tsx scripts/apply-print-order-event-schema.ts",
     "migrate:apply-print-order-idempotency": "tsx scripts/apply-print-order-idempotency-schema.ts",
     "migrate:apply-prompt-order-external-key": "tsx scripts/apply-prompt-order-external-key-schema.ts",
+    "migrate:apply-prompt-template-reference-image": "tsx scripts/apply-prompt-template-reference-image-schema.ts",
     "migrate:apply-print-order-storefront-link": "tsx scripts/apply-print-order-storefront-link-schema.ts",
     "migrate:apply-print-pricing": "tsx scripts/apply-print-pricing-schema.ts",
     "migrate:apply-print-shipping": "tsx scripts/apply-print-shipping-schema.ts",
