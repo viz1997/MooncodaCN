@@ -39,6 +39,8 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   type ReactNode,
@@ -315,6 +317,9 @@ export function ExtImageGenView({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  /** 效果图缩放（1 = 原比例，0.5 ~ 3） */
+  const [zoom, setZoom] = useState(1);
 
   /** 鉴权头 —— 所有请求统一带代理商 id */
   const authHeaders = useMemo(() => ({ "x-api-key": agentId }), [agentId]);
@@ -830,10 +835,26 @@ export function ExtImageGenView({
   const [orderingCrop, setOrderingCrop] = useState(false);
   const [cropDragging, setCropDragging] = useState(false);
 
-  // 换图时清空选区（stageComposite 只作触发条件）
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置选区」
+  // 换图时清空选区 + 重置缩放（stageComposite 只作触发条件）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「换图时重置」
   useEffect(() => {
     setCropRect(null);
+    setZoom(1);
+  }, [stageComposite]);
+
+  // 滚轮缩放效果图（passive: false 才能 preventDefault）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖只用于「图片出现 / 换图时重新挂滚轮」
+  useEffect(() => {
+    const el = viewerRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setZoom((prev) =>
+        Math.min(3, Math.max(0.5, prev * (event.deltaY > 0 ? 0.9 : 1.1)))
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, [stageComposite]);
 
   const pointInCropArea = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1474,9 +1495,9 @@ export function ExtImageGenView({
                 </div>
               ) : null}
 
-              {/* 预览舞台 */}
-              <section className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm">
-                <div className="mb-3 flex items-center justify-between gap-3">
+              {/* 预览舞台 —— 右边本来就是大容器，不再套一层小卡片 */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
                     <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
                       {activeHistory ? "历史预览" : "生成结果"}
@@ -1486,8 +1507,50 @@ export function ExtImageGenView({
                         在图上拖拽框选，可下载 / 引用选区
                       </span>
                     ) : null}
+                    {activeHistory ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveHistory(null);
+                          focusStage();
+                        }}
+                        className="rounded-md px-1.5 py-0.5 text-[11px] text-violet-600 hover:bg-violet-500/10 dark:text-violet-300"
+                      >
+                        返回当前
+                      </button>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {stageComposite ? (
+                      <div className="flex items-center gap-0.5 rounded-md border border-zinc-200 px-1 py-0.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                        <button
+                          type="button"
+                          aria-label="缩小"
+                          onClick={() =>
+                            setZoom((z) => Math.max(0.5, z / 1.25))
+                          }
+                          className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          <ZoomOut className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="重置缩放"
+                          onClick={() => setZoom(1)}
+                          className="min-w-[40px] rounded px-1 py-0.5 text-center font-mono"
+                        >
+                          {Math.round(zoom * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="放大"
+                          onClick={() => setZoom((z) => Math.min(3, z * 1.25))}
+                          className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setPicker("history")}
@@ -1497,112 +1560,87 @@ export function ExtImageGenView({
                       <History className="h-3.5 w-3.5" />
                       {history.length > 0 ? history.length : "历史"}
                     </button>
-                    {results.length > 0 ? (
-                      <div className="flex items-center rounded-lg bg-zinc-100 dark:bg-zinc-800 p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveHistory(null);
-                            focusStage();
-                          }}
-                          className={cn(
-                            "rounded-md px-2.5 py-1 transition-colors",
-                            !activeHistory
-                              ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
-                              : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-                          )}
-                        >
-                          当前结果
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!activeHistory}
-                          className={cn(
-                            "rounded-md px-2.5 py-1 transition-colors",
-                            activeHistory
-                              ? "bg-white dark:bg-zinc-900 shadow-sm font-medium text-zinc-800 dark:text-zinc-100"
-                              : "text-zinc-400 cursor-default"
-                          )}
-                        >
-                          历史预览
-                        </button>
-                      </div>
-                    ) : null}
                   </div>
                 </div>
 
                 {stageComposite ? (
                   <div className="space-y-3">
                     <div
-                      ref={cropAreaRef}
-                      onPointerDown={handleCropPointerDown}
-                      onPointerMove={handleCropPointerMove}
-                      onPointerUp={handleCropPointerUp}
-                      className="relative cursor-crosshair touch-none select-none overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
+                      ref={viewerRef}
+                      className="relative max-h-[70vh] overflow-auto rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800"
                     >
-                      {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
-                      <img
-                        src={stageComposite}
-                        alt="生成结果"
-                        draggable={false}
-                        className="block w-full select-none"
-                      />
-                      {cropRect ? (
-                        <div
-                          className="pointer-events-none absolute border border-dashed border-violet-400"
-                          style={{
-                            left: `${cropRect.x * 100}%`,
-                            top: `${cropRect.y * 100}%`,
-                            width: `${cropRect.width * 100}%`,
-                            height: `${cropRect.height * 100}%`,
-                          }}
+                      <div
+                        ref={cropAreaRef}
+                        onPointerDown={handleCropPointerDown}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                        className="relative cursor-crosshair touch-none select-none"
+                        style={{ width: `${zoom * 100}%` }}
+                      >
+                        {/* biome-ignore lint/performance/noImgElement: 外部 R2 公开域，next/image 无法优化 */}
+                        <img
+                          src={stageComposite}
+                          alt="生成结果"
+                          draggable={false}
+                          className="block w-full select-none"
                         />
-                      ) : null}
+                        {cropRect ? (
+                          <div
+                            className="pointer-events-none absolute border border-dashed border-violet-400"
+                            style={{
+                              left: `${cropRect.x * 100}%`,
+                              top: `${cropRect.y * 100}%`,
+                              width: `${cropRect.width * 100}%`,
+                              height: `${cropRect.height * 100}%`,
+                            }}
+                          />
+                        ) : null}
 
-                      {/* 选区旁边的操作条 —— 让用户知道裁剪后能做什么 */}
-                      {cropRect && !cropDragging ? (
-                        <div
-                          className="absolute z-10 flex items-center gap-0.5 rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
-                          style={cropToolbarStyle}
-                          onPointerDown={(event) => event.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadCrop()}
-                            disabled={cropBusy}
-                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                        {/* 选区旁边的操作条 —— 让用户知道裁剪后能做什么 */}
+                        {cropRect && !cropDragging ? (
+                          <div
+                            className="absolute z-10 flex items-center gap-0.5 rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
+                            style={cropToolbarStyle}
+                            onPointerDown={(event) => event.stopPropagation()}
                           >
-                            <Download className="h-3 w-3" />
-                            {cropBusy ? "…" : "下载"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleQuoteCrop()}
-                            disabled={quotingCrop}
-                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
-                          >
-                            <ImagePlus className="h-3 w-3" />
-                            {quotingCrop ? "…" : "引用"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleOrderCrop()}
-                            disabled={orderingCrop || !stageTemplate}
-                            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
-                          >
-                            <ShoppingBag className="h-3 w-3" />
-                            {orderingCrop ? "…" : "下单"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCropRect(null)}
-                            aria-label="清除选区"
-                            className="rounded p-1 hover:bg-white/15"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadCrop()}
+                              disabled={cropBusy}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <Download className="h-3 w-3" />
+                              {cropBusy ? "…" : "下载"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleQuoteCrop()}
+                              disabled={quotingCrop}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <ImagePlus className="h-3 w-3" />
+                              {quotingCrop ? "…" : "引用"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderCrop()}
+                              disabled={orderingCrop || !stageTemplate}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <ShoppingBag className="h-3 w-3" />
+                              {orderingCrop ? "…" : "下单"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCropRect(null)}
+                              aria-label="清除选区"
+                              className="rounded p-1 hover:bg-white/15"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
 
                     {cropRect ? (
@@ -1718,7 +1756,7 @@ export function ExtImageGenView({
                     </Button>
                   </div>
                 ) : null}
-              </section>
+              </div>
             </div>
           </div>
         </main>

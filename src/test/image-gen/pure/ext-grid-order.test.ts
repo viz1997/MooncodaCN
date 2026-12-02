@@ -277,12 +277,24 @@ describe("/ext 的历史即时性与参考图", () => {
     expect(route).toContain("参考图最多 3 张");
   });
 
-  it("不再有顶部 header，品牌放进左侧面板；舞台有「当前 / 历史」切换", () => {
+  it("不再有顶部 header，品牌放进左侧面板；历史走右上角图标", () => {
     const src = read(VIEW);
     expect(src).not.toContain("<header");
     expect(src).toContain("品牌 / 配额");
-    expect(src).toContain("当前结果");
-    expect(src).toContain("历史预览");
+    expect(src).toContain('setPicker("history")');
+    expect(src).toContain("返回当前");
+  });
+
+  it("效果图支持缩放，舞台不再套小卡片", () => {
+    const src = read(VIEW);
+    expect(src).toContain("viewerRef");
+    expect(src).toContain("setZoom");
+    expect(src).toContain("ZoomIn");
+    expect(src).toContain("ZoomOut");
+    expect(src).toContain("zoom * 100");
+    expect(src).not.toContain(
+      "rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 shadow-sm"
+    );
   });
 });
 
