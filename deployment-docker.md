@@ -123,6 +123,42 @@ Inngest / 各支付通道的 webhook 不需要本地任何东西 —— 它们�
 | 容器健康检查一直不绿 | `docker compose logs app` 看启动报错；健康检查打的是免鉴权的 `GET /api/jobs/credits/expire`，连它都 404 说明路由没起来 |
 | 在 **Windows** 上手动 `pnpm build` 报 `EINVAL: copyfile …[externals]_node:…` | 那是有人把 `output: "standalone"` 在 Windows 上打开了 —— next.config.mjs 里的平台开关就是防这个的（Turbopack 的 chunk 文件名带冒号，Windows 文件名不允许）。Windows 本地构建不需要 standalone |
 
+## 低内存服务器：在别的机器上构建、目标机只跑（2026-12-03 实测）
+
+深圳那台 ECS（1.8G 内存）**跑不动 `next build`**——3G 堆 + swap 不是慢，是
+活锁：机器被换页压死，SSH / 云助手全无响应，只能控制台强制重启。正确姿势：
+
+```
+① 构建机（内存 ≥4G；我们用的是 HK 那台 k8s master，nerdctl 现成）：
+     nerdctl build --target runner <NEXT_PUBLIC build args> -t mooncoda-app:runner .
+   ⚠️ 必须显式 --target runner —— Dockerfile 最后一个 stage 是 tools
+   （CMD 是 sleep infinity），不指定 target 默认构建最后一个 stage，
+   产出的镜像跑起来就是个睡觉的容器（实测踩过）。
+     nerdctl save mooncoda-app:runner | gzip > runner.tar.gz   # ~127M
+
+② 搬运：HK↔境内直连只有 KB/s 级（跨境公网被限）；
+   经本机代理中转（~4MB/s）：
+     scp -o "ProxyCommand=connect -H 127.0.0.1:7897 %h %p" build机:runner.tar.gz .
+     scp runner.tar.gz 深圳机:/root/
+
+③ 目标机：docker load -i runner.tar.gz \
+     && docker tag mooncoda-app:runner mooncoda-app:latest \
+     && docker compose up -d --no-build
+```
+
+### standalone 追踪的三条实测结论（改 Dockerfile / next.config 前先读）
+
+1. **node-file-trace 会把 externals 以 pnpm 符号链接形式放进 standalone，
+   但顶层链接建不建看心情**（实测：pino 有、jimp / image-type 没有），
+   还可能只拷骨架不拷 `dist` 内容 —— externals 在运行时静默炸。
+2. **纯 JS 的包别 externalize**：jimp / image-type 2026-12-03 起从
+   `serverExternalPackages` 里拿掉了，让 Turbopack 打进 server chunk ——
+   bundling 是确定性的，externalize 只省一点冷启动，换来一个静默炸点。
+3. **原生二进制（@resvg）必须 external + 实拷**：Dockerfile 里那段
+   `rm -rf + cp -rL` 从 pnpm 虚拟商店把 @resvg 邻域（本体 + Linux 平台包）
+   拷进 standalone，别删。runner 层的出厂自检（require 数组）守着这些 ——
+   加新的 `serverExternalPackages` 时记得把名字补进去。
+
 ## 跟 Vercel 部署的差异清单
 
 - **cron**：Vercel Cron → 本仓库的 cron 边车。
