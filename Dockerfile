@@ -115,8 +115,11 @@ ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
 COPY . .
 RUN pnpm build \
     # 兜底：@resvg/resvg-js 的原生二进制走「平台包动态 require」，
-    # node-file-trace 不一定追得到 —— 把 pnpm 虚拟商店里 @resvg 的整个
-    # 邻域（本体 + Linux 平台包，-L 解引用）实拷进 standalone。重复无害。
+    # node-file-trace 只保证追到 JS 本体（且以 pnpm 符号链接形式进 standalone），
+    # Linux 平台二进制不一定在 —— 把 pnpm 虚拟商店里 @resvg 的整个邻域
+    # （本体 + Linux 平台包，-L 解引用）实拷进去盖掉链接。
+    # rm -rf 先清：cp 不允许拿目录覆盖符号链接（2026-12-03 HK 构建实测踩过）。
+    && rm -rf .next/standalone/node_modules/@resvg \
     && mkdir -p .next/standalone/node_modules/@resvg \
     && cp -rL node_modules/.pnpm/@resvg+resvg-js@*/node_modules/@resvg/* \
         .next/standalone/node_modules/@resvg/
