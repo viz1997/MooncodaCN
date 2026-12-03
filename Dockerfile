@@ -122,7 +122,17 @@ RUN pnpm build \
     && rm -rf .next/standalone/node_modules/@resvg \
     && mkdir -p .next/standalone/node_modules/@resvg \
     && cp -rL node_modules/.pnpm/@resvg+resvg-js@*/node_modules/@resvg/* \
-        .next/standalone/node_modules/@resvg/
+        .next/standalone/node_modules/@resvg/ \
+    # node-file-trace 把完整闭包（.pnpm 里 200+ 个包）都拷进来了，但个别
+    # serverExternalPackages 没建顶层符号链接（2026-12-03 实测：pino 有、
+    # jimp / image-type 没有）—— externals stub 从根 node_modules 解析不到，
+    # 运行时一调就炸。补上指向 .pnpm 的相对链接（口径跟 pnpm 自己的一样）。
+    # 将来 serverExternalPackages 加新包，名字往这个循环里补。
+    && cd .next/standalone/node_modules \
+    && for pkg in jimp image-type; do \
+        [ -e "$pkg" ] || ln -s .pnpm/"${pkg}"@*/node_modules/"$pkg" "$pkg"; \
+    done \
+    && cd /app
 
 # ---------------------------------------------------------------- runner
 FROM ${NODE_IMAGE} AS runner
