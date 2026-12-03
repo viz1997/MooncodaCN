@@ -52,13 +52,15 @@ const nextConfig = {
   // - @resvg/resvg-js:含 .node 原生 addon,js-binding.js 用动态 require("./resvgjs.*.node")
   //   加载平台相关二进制,Turbopack 静态分析不到 → "non-ecmascript placeable asset"。
   //   必须走 serverExternalPackages 让 Node 原生 require 接管。
-  // - jimp / image-type:纯 JS 但依赖很多内置资产,server 侧 externalize 后冷启动更稳。
+  //   （standalone 镜像里 Dockerfile 有一段从 pnpm 虚拟商店实拷 @resvg 邻域的兜底。）
+  // - jimp / image-type:纯 JS,**不** externalize（2026-12-03 改）—— externalize 时
+  //   standalone 的 node-file-trace 不给它们建顶层链接、还剪掉 dist 内容,
+  //   运行时 require 直接炸;打进 server chunk 是确定性的。当年 externalize
+  //   只为冷启动省一点,不值得换一个静默的运行时炸点。
   // - pino / pino-pretty:典型 server-only 包,externalize 避免双拷贝。
   // - @aws-sdk/*:客户端和 SDK 体积都大,server 侧留作 external 让运行时单例。
   serverExternalPackages: [
     "@resvg/resvg-js",
-    "jimp",
-    "image-type",
     "pino",
     "pino-pretty",
     "@aws-sdk/client-s3",

@@ -113,26 +113,16 @@ ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_CREEM_PRICE_ULTRA_YEARLY=$NEXT_PUBLIC_CREEM_PRICE_ULTRA_YEARLY
 
 COPY . .
+# 兜底说明（注释放 RUN 外面，别塞进续行里）：
+# @resvg/resvg-js 的原生二进制走「平台包动态 require」，node-file-trace 只保证
+# 追到 JS 本体（且以 pnpm 符号链接形式进 standalone），平台二进制不一定全 ——
+# 把 pnpm 虚拟商店里 @resvg 的整个邻域（本体 + Linux 平台包，-L 解引用）实拷
+# 进去盖掉链接。rm -rf 先清：cp 不允许拿目录覆盖符号链接（实测踩过）。
 RUN pnpm build \
-    # 兜底：@resvg/resvg-js 的原生二进制走「平台包动态 require」，
-    # node-file-trace 只保证追到 JS 本体（且以 pnpm 符号链接形式进 standalone），
-    # Linux 平台二进制不一定在 —— 把 pnpm 虚拟商店里 @resvg 的整个邻域
-    # （本体 + Linux 平台包，-L 解引用）实拷进去盖掉链接。
-    # rm -rf 先清：cp 不允许拿目录覆盖符号链接（2026-12-03 HK 构建实测踩过）。
     && rm -rf .next/standalone/node_modules/@resvg \
     && mkdir -p .next/standalone/node_modules/@resvg \
     && cp -rL node_modules/.pnpm/@resvg+resvg-js@*/node_modules/@resvg/* \
-        .next/standalone/node_modules/@resvg/ \
-    # node-file-trace 把完整闭包（.pnpm 里 200+ 个包）都拷进来了，但个别
-    # serverExternalPackages 没建顶层符号链接（2026-12-03 实测：pino 有、
-    # jimp / image-type 没有）—— externals stub 从根 node_modules 解析不到，
-    # 运行时一调就炸。补上指向 .pnpm 的相对链接（口径跟 pnpm 自己的一样）。
-    # 将来 serverExternalPackages 加新包，名字往这个循环里补。
-    && cd .next/standalone/node_modules \
-    && for pkg in jimp image-type; do \
-        [ -e "$pkg" ] || ln -s .pnpm/"${pkg}"@*/node_modules/"$pkg" "$pkg"; \
-    done \
-    && cd /app
+        .next/standalone/node_modules/@resvg/
 
 # ---------------------------------------------------------------- runner
 FROM ${NODE_IMAGE} AS runner
@@ -148,10 +138,11 @@ COPY --from=build --chown=node:node /app/public ./public
 # cron 边车复用这个镜像（compose 里的 cron 服务跑同一段脚本）
 COPY --chown=node:node docker/cron.mjs ./docker/cron.mjs
 # 出厂自检：这一层没有全量 node_modules，require 得到 = standalone 真的自包含。
-# serverExternalPackages 那几个（resvg / jimp / image-type / pino / aws-sdk）
-# 以及 Neon 模式要的 ws —— 任何一个是缺的当场失败，不带病出厂。
+# 清单 = 留在 serverExternalPackages 里的真身（resvg / pino / aws-sdk）+ Neon
+# 模式要的 ws。任何一个是缺的当场失败，不带病出厂 —— 将来 serverExternalPackages
+# 加新包，名字往这个数组里补。
 RUN node -e "\
-['@resvg/resvg-js','jimp','image-type','pino','@aws-sdk/client-s3','@aws-sdk/s3-request-presigner','ws']\
+['@resvg/resvg-js','pino','@aws-sdk/client-s3','@aws-sdk/s3-request-presigner','ws']\
 .forEach((m)=>{try{require(m)}catch(e){console.error('standalone 缺依赖:',m,String(e));process.exit(1)}})" \
     && test -f server.js \
     && test -f public/manifold.wasm
