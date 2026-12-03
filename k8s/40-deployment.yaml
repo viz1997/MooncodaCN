@@ -1,0 +1,63 @@
+# 商城站（Next.js standalone）—— 跑在 mooncoda 命名空间里，
+# 跟 figcloud / tdgen / shopify 同一层（见 /root/mooncada/deploy/k8s/ 的模式）。
+# 镜像由 k8s/deploy.sh 构建后 set image 填进来，manifest 里这个 tag 只是占位。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: mooncoda
+  labels:
+    app: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.mooncoda.com/mooncoda/web:v0.1.0
+          # figcloud 2026-12-02 也被 patch 成 IfNotPresent —— registry 认证
+          # 出问题时靠 ctr import 的镜像照样能起
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            # k8s 默认会把 HOSTNAME 设成 pod 名 —— standalone 的 server.js
+            # 拿它当监听地址，显式压回 0.0.0.0（显式 env 优先于 envFrom）
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          envFrom:
+            # 运行期变量全在这（DATABASE_URL / BETTER_AUTH_* / 各通道密钥），
+            # 由 k8s/deploy.sh 从仓库根的 .env 现场生成 —— **secret 不进仓库**
+            - secretRef:
+                name: web-env
+          livenessProbe:
+            # 免鉴权的 GET（POST 才要 Bearer）—— 同 Dockerfile compose 那套
+            httpGet:
+              path: /api/jobs/credits/expire
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/jobs/credits/expire
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              memory: 512Mi
+              cpu: 250m
+            limits:
+              memory: 2Gi
+      imagePullSecrets:
+        - name: registry-cred

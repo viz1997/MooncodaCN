@@ -1,0 +1,25 @@
+# 入口：shop.mooncoda.com —— 复用集群现有的 *.mooncoda.com 泛证书（mooncoda-tls）。
+# DNS 加一条 A 记录（shop.mooncoda.com -> 47.85.204.145）即生效；
+# 想换名字改这里的 host + 加对应 DNS 就行。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-ingress
+  namespace: mooncoda
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - shop.mooncoda.com
+      secretName: mooncoda-tls
+  rules:
+    - host: shop.mooncoda.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
