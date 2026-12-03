@@ -33,7 +33,10 @@ while IFS='=' read -r k v; do
 done < <(grep -E '^NEXT_PUBLIC_[A-Z_]+=' .env 2>/dev/null || true)
 
 echo "==> nerdctl build $IMAGE（${#BUILD_ARGS[@]} 个 NEXT_PUBLIC 构建参数）"
-nerdctl build "${BUILD_ARGS[@]}" -t "$IMAGE" .
+# ⚠️ 必须显式 --target runner —— Dockerfile 最后一个 stage 是 tools（CMD 是
+# sleep infinity），不指定 target 默认构建最后一个 stage，产出的镜像跑起来
+# 就是个睡觉的容器（2026-12-03 实测踩过）
+nerdctl build --target runner "${BUILD_ARGS[@]}" -t "$IMAGE" .
 
 echo "==> 运行期变量 -> Secret web-env（从 .env 现场生成，不落盘 yaml）"
 kubectl -n "$NS" create secret generic web-env \
