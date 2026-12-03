@@ -138,11 +138,12 @@ COPY --from=build --chown=node:node /app/public ./public
 # cron 边车复用这个镜像（compose 里的 cron 服务跑同一段脚本）
 COPY --chown=node:node docker/cron.mjs ./docker/cron.mjs
 # 出厂自检：这一层没有全量 node_modules，require 得到 = standalone 真的自包含。
-# 清单 = 留在 serverExternalPackages 里的真身（resvg / pino / aws-sdk）+ Neon
-# 模式要的 ws。任何一个是缺的当场失败，不带病出厂 —— 将来 serverExternalPackages
-# 加新包，名字往这个数组里补。
+# 清单 = 留在 serverExternalPackages 里的真身（resvg / pino / aws-sdk）。
+# 不在这个清单里的（如 ws —— src/db/index.ts 的静态 require）由 Turbopack
+# 直接打进 chunk，不占 node_modules，别往里加。
+# 将来 serverExternalPackages 加新包，名字往这个数组里补。
 RUN node -e "\
-['@resvg/resvg-js','pino','@aws-sdk/client-s3','@aws-sdk/s3-request-presigner','ws']\
+['@resvg/resvg-js','pino','@aws-sdk/client-s3','@aws-sdk/s3-request-presigner']\
 .forEach((m)=>{try{require(m)}catch(e){console.error('standalone 缺依赖:',m,String(e));process.exit(1)}})" \
     && test -f server.js \
     && test -f public/manifold.wasm
