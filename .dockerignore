@@ -1,0 +1,40 @@
+# Docker 构建上下文排除清单（跟 .gitignore 对齐，另加镜像用不到的东西）
+#
+# 硬规矩：.env* 一个都不进构建上下文 —— 密钥绝不进镜像层 / 构建历史。
+# 运行期变量走 compose 的 env_file，构建期公开变量走 build args。
+
+.git
+.gitattributes
+.next
+.node
+node_modules
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# 密钥 —— 一个都不许进上下文
+.env
+.env.*
+
+# 生成 / 缓存
+.source
+.tmp
+.vercel
+.claude
+.vscode
+.omc
+__pycache__
+*.pyc
+drizzle-archive
+
+# 部署产物与临时脚本（旧流程的 tar / bundle、排查用的 tmp-*.ts）
+*.bundle
+deploy.tgz
+tmp-*.ts
+upload-fixtures
+.mcp_config*
+
+# Docker 自己的编排文件（构建用不到）
+Dockerfile
+docker-compose.yml
+.dockerignore

@@ -27,8 +27,21 @@ const pkg = JSON.parse(
 );
 const appVersion = pkg.version || "0.0.0";
 
+/**
+ * standalone 产物（Docker / 自托管镜像用）只在非 Windows 上开。
+ *
+ * Windows 上不能开：Turbopack 构建会产出带冒号的 chunk 文件名
+ * （[externals]_node:async_hooks_….js），Windows 文件名不许有冒号 ⇒
+ * standalone 的「拷贝 traced files」阶段必然 EINVAL（2026-12-03 实测，
+ * exit 1）。Linux 文件名冒号合法，docker build 不受影响。
+ * deploy-build.bat 那条「Windows 本地构建 → tar .next → next start」的
+ * 旧链路本来也不需要 standalone。
+ */
+const enableStandalone = process.platform !== "win32";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(enableStandalone ? { output: "standalone" } : {}),
   // 把 package.json version 暴露给客户端（dev + prod 都生效）：
   // src/features/canvas/constant/env.ts 的 APP_VERSION 会优先读 NEXT_PUBLIC_APP_VERSION
   env: {

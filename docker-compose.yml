@@ -1,0 +1,106 @@
+# =============================================================================
+# Mooncoda —— Docker Compose
+#
+#   app    生产服务（standalone runner，健康检查走 /api/jobs/credits/expire 的 GET）
+#   cron   定时任务边车（复用 app 镜像，替 Vercel Cron 打积分过期接口）
+#   tools  迁移 / 自检（profiles: ["tools"]，默认不起；见 deployment-docker.md）
+#
+# 用法：
+#   cp .env.example .env && 填好     # 运行期密钥 + 下面的公开变量
+#   docker compose build
+#   docker compose up -d
+#   docker compose logs -f app
+#
+# ⚠️ NEXT_PUBLIC_* 是构建期内联的 —— 改了 .env 里这些值必须重新
+#    docker compose build（只 up -d 不生效）。
+# =============================================================================
+
+# NEXT_PUBLIC_* 构建期参数（app 和 tools 共用一份，别各写一遍）。
+# 值从同目录 .env 做变量替换（compose 自动读 .env）；没配就是空。
+x-next-public-args: &next-public-args
+  NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
+  NEXT_PUBLIC_APP_DOMAIN: ${NEXT_PUBLIC_APP_DOMAIN:-}
+  NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
+  NEXT_PUBLIC_TWITTER_URL: ${NEXT_PUBLIC_TWITTER_URL:-}
+  NEXT_PUBLIC_GITHUB_URL: ${NEXT_PUBLIC_GITHUB_URL:-}
+  NEXT_PUBLIC_DISCORD_URL: ${NEXT_PUBLIC_DISCORD_URL:-}
+  NEXT_PUBLIC_SHOPIFY_STOREFRONT_URL: ${NEXT_PUBLIC_SHOPIFY_STOREFRONT_URL:-}
+  NEXT_PUBLIC_SERVICE_WECHAT_QR_URL: ${NEXT_PUBLIC_SERVICE_WECHAT_QR_URL:-}
+  NEXT_PUBLIC_TAWK_PROPERTY_ID: ${NEXT_PUBLIC_TAWK_PROPERTY_ID:-}
+  NEXT_PUBLIC_TAWK_WIDGET_ID: ${NEXT_PUBLIC_TAWK_WIDGET_ID:-}
+  NEXT_PUBLIC_GA_ID: ${NEXT_PUBLIC_GA_ID:-}
+  NEXT_PUBLIC_ANALYTICS_GA4_ID: ${NEXT_PUBLIC_ANALYTICS_GA4_ID:-}
+  NEXT_PUBLIC_ANALYTICS_BAIDU_ID: ${NEXT_PUBLIC_ANALYTICS_BAIDU_ID:-}
+  NEXT_PUBLIC_CANVAS_ENABLED: ${NEXT_PUBLIC_CANVAS_ENABLED:-}
+  NEXT_PUBLIC_GENERATE_V2_ENABLED: ${NEXT_PUBLIC_GENERATE_V2_ENABLED:-}
+  NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
+  NEXT_PUBLIC_PLUGIN_REGISTRY_URL: ${NEXT_PUBLIC_PLUGIN_REGISTRY_URL:-}
+  NEXT_PUBLIC_DEV_PLUGINS: ${NEXT_PUBLIC_DEV_PLUGINS:-}
+  NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+  NEXT_PUBLIC_AVATARS_BUCKET_NAME: ${NEXT_PUBLIC_AVATARS_BUCKET_NAME:-}
+  NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+  NEXT_PUBLIC_SELLBASE_URL: ${NEXT_PUBLIC_SELLBASE_URL:-}
+  NEXT_PUBLIC_CREEM_PRICE_STARTER_MONTHLY: ${NEXT_PUBLIC_CREEM_PRICE_STARTER_MONTHLY:-}
+  NEXT_PUBLIC_CREEM_PRICE_STARTER_YEARLY: ${NEXT_PUBLIC_CREEM_PRICE_STARTER_YEARLY:-}
+  NEXT_PUBLIC_CREEM_PRICE_PRO_MONTHLY: ${NEXT_PUBLIC_CREEM_PRICE_PRO_MONTHLY:-}
+  NEXT_PUBLIC_CREEM_PRICE_PRO_YEARLY: ${NEXT_PUBLIC_CREEM_PRICE_PRO_YEARLY:-}
+  NEXT_PUBLIC_CREEM_PRICE_ULTRA_MONTHLY: ${NEXT_PUBLIC_CREEM_PRICE_ULTRA_MONTHLY:-}
+  NEXT_PUBLIC_CREEM_PRICE_ULTRA_YEARLY: ${NEXT_PUBLIC_CREEM_PRICE_ULTRA_YEARLY:-}
+
+services:
+  app:
+    build:
+      context: .
+      target: runner
+      args: *next-public-args
+    image: mooncoda-app:latest
+    restart: unless-stopped
+    # 运行期变量：DATABASE_URL / BETTER_AUTH_* / 各通道密钥 / R2 / Inngest …
+    env_file: .env
+    environment:
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    ports:
+      # 默认沿用服务器上原来的 3303 习惯；要换端口改 .env 里的 APP_PORT
+      - "${APP_PORT:-3303}:3000"
+    healthcheck:
+      # GET 是路由里现成的免鉴权健康检查（POST 才要 Bearer）
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/jobs/credits/expire').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  cron:
+    # 复用 app 刚构建出来的镜像 —— 只是换了启动命令
+    image: mooncoda-app:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CRON_TARGET: http://app:3000/api/jobs/credits/expire
+      CRON_SECRET: ${CRON_SECRET:-}
+      CRON_INTERVAL_MIN: ${CRON_INTERVAL_MIN:-60}
+    command: ["node", "docker/cron.mjs"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  tools:
+    # 迁移 / 自检 —— 默认不启动，用完即走：
+    #   docker compose run --rm tools pnpm schema:check
+    #   docker compose run --rm tools pnpm migrate:apply-print-order-idempotency
+    #   docker compose run --rm tools pnpm payment:check-sandbox
+    build:
+      context: .
+      target: tools
+      args: *next-public-args
+    image: mooncoda-tools:latest
+    profiles: ["tools"]
+    env_file: .env
+    command: ["sleep", "infinity"]
