@@ -10,7 +10,7 @@ Docker 镜像跟 docker-compose 那条路**共用同一个 Dockerfile**（standa
 |---|---|
 | `40-deployment.yaml` | Deployment（1 副本，envFrom Secret `web-env`，探针走免鉴权 GET `/api/jobs/credits/expire`，2Gi limit） |
 | `50-service.yaml` | ClusterIP Service（80 → 容器 3000） |
-| `60-ingress.yaml` | `shop.mooncoda.com` + 现成的泛证书 `mooncoda-tls`（`*.mooncoda.com`） |
+| `60-ingress.yaml` | `aimake3d.com` + `aimake3d-tls` 证书（阿里云 SSL 证书，**要自己放进集群**，见下面「域名 / 证书」一节） |
 | `deploy.sh` | master 上跑：nerdctl 构建 → 推 registry（失败降级 `ctr -n k8s.io import`）→ apply → 滚动 |
 
 **Secret 不进仓库** —— `web-env` 由 `deploy.sh` 从仓库根的 `.env` 现场生成
@@ -31,23 +31,43 @@ ssh root@47.85.204.145 'git clone /root/web.bundle /root/web'
 ssh root@47.85.204.145 'cd /root/web && ./k8s/deploy.sh'
 ```
 
-## DNS（让公网能访问）
+## 域名 / 证书（阿里云）
 
-在 mooncoda.com 的 DNS 里加一条：
+域名解析在**阿里云云解析**（不在 Cloudflare），加一条 A 记录：
 
 ```
-shop.mooncoda.com.    A    47.85.204.145
+主机记录   @
+记录类型   A
+记录值     47.85.204.145
 ```
 
-加完即生效（证书是 `*.mooncoda.com` 泛域名，不用新签）。DNS 生效前可以
-`curl --resolve shop.mooncoda.com:443:47.85.204.145 https://shop.mooncoda.com/` 先验。
+前面**没有 CDN 终止 TLS**，集群得自己出证书 ⇒ ingress 要一张**含
+`aimake3d.com` 的证书**。在阿里云 SSL 证书控制台签发 / 下载「Nginx」格式
+（两个文件：`fullchain.pem` + `privkey.pem`），然后：
 
-## 换域名 / 上 aimake3d.com
+```bash
+kubectl -n mooncoda create secret tls aimake3d-tls \
+  --cert=fullchain.pem --key=privkey.pem
+```
 
-- 换子域：改 `60-ingress.yaml` 的两处 host + 加 DNS。
-- 上 `aimake3d.com`：先解决 Cloudflare 那边的 402，再在 CF 把域名指到
-  `47.85.204.145`（CF 代理开着就回源 HTTP，或 DNS-only + 给 ingress 配
-  aimake3d.com 的证书——泛证书只盖 `*.mooncoda.com`）。
+`60-ingress.yaml` 的 `secretName` 就是 `aimake3d-tls`。集群里现成的
+`mooncoda-tls` 是 `*.mooncoda.com` 泛证书，**盖不住这个域名**。
+
+解析生效后：
+
+```bash
+curl --resolve aimake3d.com:443:47.85.204.145 https://aimake3d.com/
+```
+
+## 换域名 / 临时用子域
+
+- 换子域：改 `60-ingress.yaml` 的两处 host + 在云解析加对应记录。集群里现成的
+  `mooncoda-tls` 是 `*.mooncoda.com` 泛证书，换回子域可以直接用。
+- 换成别的根域 ⇒ 证书也得跟着换一张（见上面 `aimake3d-tls` 那一段）。
+- **别只改 ingress** —— `NEXT_PUBLIC_APP_URL` / `BETTER_AUTH_URL` 也得跟着改，
+  否则浏览器会把认证请求打到旧域名（线上真踩过：`get-session` 直接
+  `ERR_NAME_NOT_RESOLVED`）。`NEXT_PUBLIC_*` 是构建期内联的 ⇒ 改完要重新构建
+  发布（`k8s/deploy.sh` 会从 `.env` 取它当 `--build-arg`）。
 
 ## 跟 docker-compose 那套的关系
 

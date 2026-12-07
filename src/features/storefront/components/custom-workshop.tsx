@@ -595,6 +595,8 @@ export function CustomWorkshop() {
       <DialogContent
         portalContainer={container}
         showCloseButton={false}
+        // 定制流程是多步表单,正文自带说明,没有独立的 Description 节点。
+        aria-describedby={undefined}
         className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] p-0 overflow-hidden flex flex-col"
       >
         <DialogTitle className="sr-only">定制 {product.title}</DialogTitle>

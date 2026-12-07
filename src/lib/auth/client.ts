@@ -4,6 +4,39 @@ import { phoneNumberClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 
 /**
+ * 认证 API 的 base URL —— **浏览器里一律用当前源**
+ *
+ * ## 为什么不是 `NEXT_PUBLIC_APP_URL`
+ *
+ * 那个变量是**构建期内联**的。构建机上的值一旦跟用户实际访问的域名不一致
+ * (线上真踩过:构建时配的是另一个域名,而实际访问的是 `https://aimake3d.com`),
+ * 浏览器就会把 `get-session` 打到那个域名上:
+ *
+ * - 那个域名可能根本没解析 ⇒ `net::ERR_NAME_NOT_RESOLVED`(会话永远拿不到)
+ * - 就算解析了,cookie 也是种在那个域名下的 ⇒ 当前站收不到,登录了还是访客
+ *
+ * 会话 cookie 本来就是**当前域名**的,所以认证请求必须同源。
+ * `window.location.origin` 永远是准的 —— 预览部署、IP 访问、自定义域名都对。
+ *
+ * SSR 阶段还没有 `window`(这里的 `useSession` 只是给个 pending 初值,
+ * 不会真的发请求),用 `NEXT_PUBLIC_APP_URL` 兜底即可。
+ */
+function resolveAuthApiBaseURL(): string {
+  if (typeof window !== "undefined") {
+    return `${window.location.origin}/api/auth`;
+  }
+  return `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/api/auth`;
+}
+
+/**
+ * 拼一个认证 API 的完整地址 —— 跟 `authClient` 用**同一个** base URL。
+ * 别再在下面几个 fetch helper 里各写一遍 `NEXT_PUBLIC_APP_URL`。
+ */
+function authApiUrl(path: string): string {
+  return `${resolveAuthApiBaseURL()}${path}`;
+}
+
+/**
  * Better Auth 客户端配置
  *
  * 此客户端用于在 React 组件中进行认证操作:
@@ -15,10 +48,9 @@ import { createAuthClient } from "better-auth/react";
  */
 export const authClient = createAuthClient({
   /**
-   * 认证 API 基础 URL
-   * 默认指向 /api/auth，与 API 路由匹配
+   * 认证 API 基础 URL —— 同源(见 `resolveAuthApiBaseURL` 的注释)
    */
-  baseURL: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+  baseURL: resolveAuthApiBaseURL(),
   plugins: [phoneNumberClient()],
 });
 
@@ -50,9 +82,7 @@ export async function forgetPassword(
   email: string,
   redirectTo = "/reset-password"
 ) {
-  const baseURL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-  const response = await fetch(`${baseURL}/api/auth/forget-password`, {
+  const response = await fetch(authApiUrl("/forget-password"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -76,9 +106,7 @@ export async function forgetPassword(
  * @param token - 重置令牌 (从 URL 获取)
  */
 export async function resetPassword(newPassword: string, token: string) {
-  const baseURL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-  const response = await fetch(`${baseURL}/api/auth/reset-password`, {
+  const response = await fetch(authApiUrl("/reset-password"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -147,9 +175,9 @@ export async function signInWithEmail(
 /**
  * 就地登录用的**第二个**客户端 —— 懒创建
  *
- * ## 为什么不用上面那个 `authClient`
+ * ## 为什么单独一个(2026-11-16)
  *
- * 上面那个的 `baseURL` 是 `NEXT_PUBLIC_APP_URL`:
+ * 当时上面那个 `authClient` 的 `baseURL` 直接读 `NEXT_PUBLIC_APP_URL`:
  *
  * - 环境变量没配 ⇒ 退成 `http://localhost:3000`(部署到别处就全错)
  * - 配了但指向正式站 ⇒ 在预览部署里请求打到正式站,**cookie 种在正式站的
@@ -157,6 +185,10 @@ export async function signInWithEmail(
  *
  * 就地登录必须在**当前这个源**上跑 —— cookie 得种在当前域名下。
  * ⇒ `window.location.origin` 永远是准的。
+ *
+ * > 2026-11-20:上面那个 `authClient` 也改成同源了(线上真踩过 —— 构建期
+ * > 烤进去的域名没配 DNS,`get-session` 直接 `ERR_NAME_NOT_RESOLVED`)。
+ * > 这个就地客户端保留懒创建:它只在**点击那一刻**需要,SSR 阶段不该碰 `window`。
  *
  * ## 为什么懒创建
  *
@@ -237,9 +269,7 @@ export async function changePassword(
   currentPassword: string,
   newPassword: string
 ) {
-  const baseURL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-  const response = await fetch(`${baseURL}/api/auth/change-password`, {
+  const response = await fetch(authApiUrl("/change-password"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -265,9 +295,7 @@ export async function changePassword(
  * @param email - 用户邮箱
  */
 export async function resendVerificationEmail(email: string) {
-  const baseURL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-  const response = await fetch(`${baseURL}/api/auth/send-verification-email`, {
+  const response = await fetch(authApiUrl("/send-verification-email"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

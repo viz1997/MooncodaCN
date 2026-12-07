@@ -76,7 +76,11 @@ export function PricingInfoDialogs({
         if (!open) onInfoDialogChange(null);
       }}
     >
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent
+        // 三个说明弹窗的正文第一段就是概述,没有单独的 Description 节点。
+        aria-describedby={undefined}
+        className="sm:max-w-2xl max-h-[85vh] overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {infoDialog === "algorithm" && (

@@ -87,6 +87,9 @@ export function ProductQuickView() {
       <DialogContent
         portalContainer={container}
         showCloseButton={false}
+        // 内容本身就是一段图文预览,没有单独的描述文字 —— 显式声明
+        // aria-describedby=undefined,别让 Radix 在控制台刷 a11y 警告。
+        aria-describedby={undefined}
         className="w-full sm:max-w-5xl max-h-[92vh] sm:max-h-[88vh] p-0 overflow-hidden flex flex-col"
       >
         {product && (

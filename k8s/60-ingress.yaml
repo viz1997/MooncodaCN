@@ -1,6 +1,14 @@
-# 入口：shop.mooncoda.com —— 复用集群现有的 *.mooncoda.com 泛证书（mooncoda-tls）。
-# DNS 加一条 A 记录（shop.mooncoda.com -> 47.85.204.145）即生效；
-# 想换名字改这里的 host + 加对应 DNS 就行。
+# 入口：aimake3d.com —— 正式站域名（阿里云 ECS 上的 k8s 集群，直接对外）。
+#
+# 域名解析在**阿里云云解析**（不在 Cloudflare）⇒ 前面没有 CDN 那一层终止 TLS，
+# 集群必须自己出一张**含 aimake3d.com 的证书**。在阿里云 SSL 证书控制台签发 /
+# 下载「Nginx」格式，然后：
+#
+#   kubectl -n mooncoda create secret tls aimake3d-tls \
+#     --cert=fullchain.pem --key=privkey.pem
+#
+# ⚠️ 集群里现成的 `mooncoda-tls` 是 `*.mooncoda.com` 泛证书，**盖不住这个域名**
+# —— 别把 secretName 改回它（浏览器会报证书不匹配）。
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -10,10 +18,10 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - shop.mooncoda.com
-      secretName: mooncoda-tls
+        - aimake3d.com
+      secretName: aimake3d-tls
   rules:
-    - host: shop.mooncoda.com
+    - host: aimake3d.com
       http:
         paths:
           - path: /

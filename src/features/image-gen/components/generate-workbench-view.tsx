@@ -3729,6 +3729,8 @@ export function GenerateWorkbenchView({
         <DialogContent
           className="max-w-[min(96vw,1400px)] w-auto h-auto max-h-[92vh] p-0 bg-transparent border-none shadow-none flex flex-col items-center gap-2"
           overlayClassName="bg-black/90"
+          // 纯图片放大镜,图片的 alt 已经说明内容,不需要额外描述。
+          aria-describedby={undefined}
         >
           {lightbox && (
             <>
@@ -3834,7 +3836,11 @@ export function GenerateWorkbenchView({
           if (!open) setRefPreview(null);
         }}
       >
-        <DialogContent className="max-w-4xl p-2 bg-transparent border-none shadow-none">
+        <DialogContent
+          // 参考图全屏预览,alt 已经说明内容。
+          aria-describedby={undefined}
+          className="max-w-4xl p-2 bg-transparent border-none shadow-none"
+        >
           <DialogTitle className="sr-only">
             {refPreview?.name ?? "参考图预览"}
           </DialogTitle>

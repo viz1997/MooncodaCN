@@ -109,6 +109,8 @@ export function CustomizeEntry() {
       <DialogContent
         portalContainer={container}
         showCloseButton={false}
+        // 标题 + 引导文案都在弹窗正文里,没有独立的 Description 节点。
+        aria-describedby={undefined}
         className="w-full sm:max-w-3xl p-0 overflow-hidden"
       >
         <DialogTitle className="sr-only">

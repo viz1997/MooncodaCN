@@ -30,6 +30,7 @@ import { describe, expect, it } from "vitest";
  * | 下单接口**要 session** | 工单挂不到账号名下 / 模型落进别人的分区 |
  * | 就地登录**不传 `callbackURL`** | 传了就是整页跳转 ⇒ 模型没了(回到老问题) |
  * | 就地登录用**同源** baseURL | `NEXT_PUBLIC_APP_URL` 在预览部署上是别的域名 ⇒ cookie 落错地方 |
+ * | 主 `authClient` 也走**同源** | 构建期域名没配 DNS 时,`get-session` 直接 `ERR_NAME_NOT_RESOLVED` |
  * | 登录完 `router.refresh()` | 不刷新就换不回登录态 / 地址簿 |
  * | 「先登录再量」那句文案**删了** | 文案还在劝人先登录 = 界面跟要求打架 |
  * | 中英文键集**一样** | 少一个语言 = 那一侧显示 key 名 |
@@ -155,6 +156,19 @@ describe("访客可以先量 —— 弹窗里就地登录", () => {
       )?.[0] ?? "";
     expect(signInFn).toContain("client.signIn.email");
     expect(signInFn).not.toContain("callbackURL");
+  });
+
+  it("主 `authClient` 也走同源 —— 构建期域名跟访问域名不一致时不该打过去", () => {
+    const code = stripComments(read(AUTH_CLIENT));
+
+    // 主客户端是 useSession / signIn / signOut 用的那一个。
+    // 以前它的 baseURL 直接读 NEXT_PUBLIC_APP_URL(构建期内联)—— 那个域名
+    // 没配 DNS 时,get-session 就是一个 ERR_NAME_NOT_RESOLVED。
+    expect(code).toContain("baseURL: resolveAuthApiBaseURL()");
+
+    const resolver =
+      code.match(/function resolveAuthApiBaseURL\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(resolver).toContain("window.location.origin");
   });
 });
 
