@@ -51,7 +51,7 @@
  * 一份迟早漂移(前端显示 ¥18、后端收 ¥0)。
  */
 
-import { ceilCents } from "./rounding";
+import { ceilToQuoteUnit } from "./rounding";
 
 /* -------------------------------------------------------------------------- */
 /*  档位                                                                       */
@@ -60,11 +60,11 @@ import { ceilCents } from "./rounding";
 /**
  * 配送方式 id
  *
- * - `cod`      —— 顺丰到付(运费 ¥0,收件人付)
- * - `standard` —— 顺丰标快(¥18)
- * - `air`      —— 顺丰空运(¥22)
+ * - `yto`      —— 圆通快递(¥4,**默认**)
+ * - `standard` —— 顺丰快递(¥18)
+ * - `cod`      —— 到付(运费 ¥0,收件人付)
  */
-export type ShippingOptionId = "cod" | "standard" | "air";
+export type ShippingOptionId = "yto" | "standard" | "cod";
 
 export type ShippingOption = {
   id: ShippingOptionId;
@@ -84,22 +84,22 @@ export type ShippingOption = {
  * 用户什么都不选就是它(运费 ¥0)。
  */
 export const SHIPPING_OPTIONS: readonly ShippingOption[] = [
-  { id: "air", days: 2 },
   { id: "standard", days: 3 },
+  { id: "yto", days: 4 },
   { id: "cod", days: 3 },
 ];
 
-/** 默认档位 —— 没传 / 传了不认识的值都落到它(顺丰到付,¥0) */
-export const DEFAULT_SHIPPING_OPTION: ShippingOptionId = "cod";
+/** 默认档位 —— 没传 / 传了不认识的值都落到它(圆通快递,¥4) */
+export const DEFAULT_SHIPPING_OPTION: ShippingOptionId = "yto";
 
 /** 各档运费(分)—— 服务端可以用后台配置覆盖 */
 export type ShippingFees = Record<ShippingOptionId, number>;
 
-/** 默认运费 —— ¥0 / ¥18 / ¥22,推导过程见文件头 */
+/** 默认运费 —— 圆通 ¥4 / 顺丰 ¥18 / 到付 ¥0(2026-12-08 工作室) */
 export const DEFAULT_SHIPPING_FEES: ShippingFees = {
-  cod: 0,
+  yto: 400,
   standard: 1800,
-  air: 2200,
+  cod: 0,
 };
 
 /**
@@ -109,7 +109,7 @@ export const DEFAULT_SHIPPING_FEES: ShippingFees = {
  * 也就是「运费 ¥0」那一档。
  */
 export function normalizeShippingOption(value: unknown): ShippingOptionId {
-  if (value === "cod" || value === "standard" || value === "air") {
+  if (value === "yto" || value === "standard" || value === "cod") {
     return value;
   }
   return DEFAULT_SHIPPING_OPTION;
@@ -145,5 +145,6 @@ export function computeShippingFeeCents(
 ): number {
   const fee = fees[optionId];
   if (!Number.isFinite(fee) || fee <= 0) return 0;
-  return ceilCents(fee);
+  // 运费也是**费用** ⇒ 向上取整到 0.1 元（2026-12-08）
+  return ceilToQuoteUnit(fee);
 }

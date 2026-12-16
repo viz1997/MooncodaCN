@@ -94,7 +94,7 @@ export function decodeObjBytes(bytes: Uint8Array): string {
       bytes[2] === 0xbf
         ? bytes.subarray(3)
         : bytes;
-    return new TextDecoder("utf-8").decode(body);
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(body);
   }
   return new TextDecoder(DECODER_LABEL[encoding]).decode(bytes);
 }

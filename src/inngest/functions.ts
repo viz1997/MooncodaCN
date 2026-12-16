@@ -6,12 +6,22 @@ import { generateOnServerSync } from "@/features/canvas/services/canvas-server-g
 import { submitGeneration } from "@/features/gpt-image/lib/generation-service";
 import { submitPreviewGeneration } from "@/features/gpt-image/lib/preview-generation";
 import {
+  advanceImageGenJob,
   dispatchImageGenerationJob,
   updateImageJobFromTaskResult,
 } from "@/features/image-gen/lib/generation-service";
 import { logger } from "@/lib/logger";
 
 import { inngest } from "./client";
+
+/**
+ * image-gen 异步任务轮询参数（2026-12-09）
+ *
+ * 上游典型耗时 4~5 分钟；轮询 15 秒一次、最多 40 次 = 10 分钟。
+ * 超出后交给 cron 的 `/api/jobs/image-jobs/advance` 兜底。
+ */
+const IMAGE_JOB_POLL_ATTEMPTS = 40;
+const IMAGE_JOB_POLL_INTERVAL = "15s";
 
 /**
  * Hello World 示例函数
@@ -224,6 +234,42 @@ export const submitImageGenJob = inngest.createFunction(
         "Inngest: dispatchImageGenerationJob 完成"
       );
     });
+
+    /**
+     * 2026-12-09：**轮到终态**。
+     *
+     * 上游（apimart sunburst）是异步的 —— `dispatchImageGenerationJob` 只把
+     * 任务推到 `processing + taskId`，真正出图要 4~5 分钟（线上实测 4 分 51 秒）。
+     *
+     * 以前只靠前端 `/api/image/task/[id]` 轮询：用户关页面 / 5 分钟超时之后
+     * 就没人推进了 ⇒ 上游已出图、任务永远停在 processing。
+     *
+     * 这里用 `step.sleep`（不占执行预算）在 Inngest 里至少轮询 10 分钟；
+     * 就算 Inngest 没跑到（例如被备案拦截），cron 的
+     * `/api/jobs/image-jobs/advance` 还会兜底。
+     */
+    for (let i = 0; i < IMAGE_JOB_POLL_ATTEMPTS; i++) {
+      const status = await step.run(`poll-${i}`, async () => {
+        try {
+          const job = await advanceImageGenJob(jobId);
+          return job.status;
+        } catch (err) {
+          logger.warn(
+            { err, jobId },
+            "Inngest: 推进 image-gen 任务失败（下一轮再试）"
+          );
+          return "processing";
+        }
+      });
+      if (status === "completed" || status === "failed") {
+        logger.info({ jobId, status }, "Inngest: image-gen 任务到终态");
+        return { jobId, status };
+      }
+      await step.sleep(`wait-${i}`, IMAGE_JOB_POLL_INTERVAL);
+    }
+
+    logger.warn({ jobId }, "Inngest: image-gen 轮询到上限，交给 cron 兜底");
+    return { jobId, status: "timeout" };
   }
 );
 

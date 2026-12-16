@@ -41,6 +41,13 @@ export type PreviewMaterialInput = {
   /** 是否启用顶点色(模型检查工具的问题色) */
   vertexColors?: boolean | undefined;
   /**
+   * **无灯光**(unlit)—— 2026-12-11
+   *
+   * true 时用 `MeshBasicMaterial`:不受灯光 / 环境反射影响,直接显示
+   * 贴图 / 顶点色 / Kd 本色(看真实颜色用)。false = 正常的 PBR 光照 + 环境反射。
+   */
+  unlit?: boolean | undefined;
+  /**
    * 是否显示贴图(模型检查工具的「显示贴图」开关)。
    *
    * 关掉时只是把 `map` 摘掉,贴图本体留在 `userData.baseMap` 里 ——
@@ -97,6 +104,7 @@ export function buildPreviewMaterials(
     materialNames,
     hasUv,
     vertexColors,
+    unlit,
     showTexture = true,
     fallbackTextureUrl,
   } = input;
@@ -115,11 +123,34 @@ export function buildPreviewMaterials(
   const slotHasMap: boolean[] = [];
   const slotHasKd: boolean[] = [];
 
+  /**
+   * 建一个「底色材质」——
+   *
+   * - `unlit` = false:PBR(`MeshStandardMaterial`),受灯光 + 环境反射影响
+   * - `unlit` = true:`MeshBasicMaterial`,**不受灯光影响**,直接显示颜色
+   *
+   * 两者都支持 `color` / `map` / `vertexColors`,后面的贴图与 Kd 逻辑不用分叉。
+   */
+  const createBaseMaterial = ():
+    | THREE.MeshBasicMaterial
+    | THREE.MeshStandardMaterial =>
+    unlit
+      ? new THREE.MeshBasicMaterial({
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+          vertexColors: vertexColors === true,
+        })
+      : new THREE.MeshStandardMaterial({
+          ...MATERIAL_PARAMS,
+          vertexColors: vertexColors === true,
+          // 环境反射强度（RoomEnvironment 那套 IBL）—— 过强会发灰
+          envMapIntensity: 0.6,
+        });
+
   const makeSlot = (slot: string): THREE.Material => {
-    const mat = new THREE.MeshStandardMaterial({
-      ...MATERIAL_PARAMS,
-      vertexColors: vertexColors === true,
-    });
+    const mat = createBaseMaterial();
     const url = hasUv ? textureUrls?.[slot]?.map : undefined;
     const kd = resolveMtl(slot)?.kd;
     slotHasKd.push(Boolean(kd));
@@ -155,10 +186,7 @@ export function buildPreviewMaterials(
 
   // 连材质表都没有 → 挂兜底贴图(有材质但贴图对不上时**绝不**走这条路)
   if (!single && fallbackTextureUrl && hasUv) {
-    const mat = new THREE.MeshStandardMaterial({
-      ...MATERIAL_PARAMS,
-      vertexColors: vertexColors === true,
-    });
+    const mat = createBaseMaterial();
     const map = textureLoader.load(fallbackTextureUrl);
     map.colorSpace = THREE.SRGBColorSpace;
     // 贴图开关关掉时只摘掉 map,贴图本体留着(切回来不用重新下载)

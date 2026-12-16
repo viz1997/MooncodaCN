@@ -188,22 +188,25 @@ describe("原项目的页面 —— 不再展示", () => {
     });
 
     it("运费 / 交期的事实跟代码里的一致", () => {
-      // ¥8 运费、¥99 免运费门槛
+      // 2026-12-08：商城包邮（运费 0）
       const constants = read(
         "src/features/storefront/lib/pricing-constants.ts"
       );
-      expect(constants).toContain("DEFAULT_SHIPPING_CENTS: 800");
-      expect(constants).toContain("FREE_SHIPPING_THRESHOLD_CENTS: 9900");
+      expect(constants).toContain("商城购物包邮");
       // 交期三档:96h / 72h / 48h,加价 10% / 37%
       const tiers = read("packages/print-tool-core/src/quote/delivery-tier.ts");
       expect(tiers).toContain("96");
       expect(tiers).toContain("72");
       expect(tiers).toContain("48");
 
-      // 页面里写的两个数不能跑偏
+      // 页面里写的事实不能跑偏：商城包邮 + 打印运费三档
       const zh = read("src/content/legal/zh/shipping.mdx");
-      expect(zh).toContain("¥8");
-      expect(zh).toContain("¥99");
+      expect(zh).toContain("包邮");
+      expect(zh).toContain("圆通");
+      expect(zh).toContain("¥4");
+      expect(zh).toContain("顺丰");
+      expect(zh).toContain("¥18");
+      expect(zh).toContain("到付");
       expect(zh).toContain("96 小时");
       expect(zh).toContain("72 小时");
       expect(zh).toContain("48 小时");

@@ -178,6 +178,21 @@ async function main() {
         ADD COLUMN IF NOT EXISTS "support_relief_lift_mm" numeric(8,2) NOT NULL DEFAULT '1.00';`,
     },
     {
+    {
+      // 2026-12-08：第三档从「顺丰空运 ¥22」改成「圆通快递 ¥4」——
+      // 复用 `shipping_air_cents` 这一列（不新增列）。默认值改成 400。
+      label: "ALTER TABLE print_pricing_config shipping_air_cents default 400",
+      query: `ALTER TABLE "print_pricing_config"
+        ALTER COLUMN "shipping_air_cents" SET DEFAULT 400;`,
+    },
+    {
+      // 还停留在旧默认 2200 的行改成 400（工作室改过的值不动）。
+      label: "UPDATE print_pricing_config shipping_air_cents 2200 -> 400",
+      query: `UPDATE "print_pricing_config"
+        SET "shipping_air_cents" = 400
+        WHERE "shipping_air_cents" = 2200;`,
+    },
+    {
       label: "CREATE INDEX print_material_code_uniq_idx",
       query: `CREATE UNIQUE INDEX IF NOT EXISTS "print_material_code_uniq_idx"
         ON "print_material" ("code");`,

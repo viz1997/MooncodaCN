@@ -46,7 +46,7 @@ import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatSizeCompact } from "../lib/size-format";
 
 const perks = [
-  { icon: Truck, label: "¥99 以上免运费" },
+  { icon: Truck, label: "包邮" },
   { icon: RotateCcw, label: "工艺问题免费重做" },
   { icon: ShieldCheck, label: "工作室手工精修" },
 ];
@@ -371,7 +371,7 @@ export function ProductQuickView() {
                     className="text-sm leading-relaxed text-muted-foreground mt-4 text-pretty"
                   >
                     工作室手工精修,{product.leadTimeDays} 天内发货。¥99
-                    以上免运费。 定制商品不支持退货,但工艺问题免费重做。
+                    包邮。 定制商品不支持退货,但工艺问题免费重做。
                   </TabsContent>
                 </Tabs>
               </div>

@@ -15,7 +15,22 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 
 type Props = {
-  objText: string;
+  /** OBJ 文本（没有 `positions` 时才解析 —— 大模型不要传这个） */
+  objText?: string;
+  /**
+   * 已经解析好的三角汤（每三角形 9 个 float）。
+   *
+   * 工作台解析完就有这份数据 ⇒ 缩略图直接用它，**不要**再把 200MB 的 OBJ
+   * 文本重新 split 一遍（那是大模型 OOM 的一个来源）。
+   */
+  positions?: Float32Array | null | undefined;
+  /**
+   * 顶点颜色（每三角形 9 个 float，线性 0~1）—— PLY 等自带颜色的模型
+   *
+   * 必须跟 `positions` 逐顶点对应；只有走 `positions` 这条路时才用得上
+   * （从 OBJ 文本兜底解析时没有对应关系）。
+   */
+  colors?: Float32Array | null | undefined;
   size?: number;
   className?: string | undefined;
 };
@@ -29,12 +44,19 @@ type Props = {
  *   - 高亮灯光 + 暖色材质
  *   - 静态渲染一帧，无动画循环
  */
-export function ObjThumbnail({ objText, size = 80, className }: Props) {
+export function ObjThumbnail({
+  objText,
+  positions,
+  colors,
+  size = 80,
+  className,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !objText) return;
+    if (!container) return;
+    if (!(positions && positions.length >= 9) && !objText) return;
 
     const w = size;
     const h = size;
@@ -73,73 +95,88 @@ export function ObjThumbnail({ objText, size = 80, className }: Props) {
 
     // 解析 OBJ（内联解析，缩略图只需要粗略几何）
     try {
-      const lines = objText.split(/\r?\n/);
-      const vertices: number[] = [];
-      const faces: { v: number[] }[] = [];
+      // 优先用已经解析好的三角汤（工作台传进来的）—— 大模型不要再解析一遍文本
+      let soup: Float32Array;
+      let soupFromProps = false;
+      if (positions && positions.length >= 9) {
+        soup = positions;
+        soupFromProps = true;
+      } else {
+        // 兜底：从文本粗略解析。**超大文本直接放弃**（split 会 OOM）
+        if (!objText || objText.length > 20_000_000) return;
+        const lines = objText.split(/\r?\n/);
+        const vertices: number[] = [];
+        const faces: { v: number[] }[] = [];
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("v ")) {
-          const parts = trimmed.substring(2).trim().split(/\s+/);
-          vertices.push(parseFloat(parts[0] ?? "") || 0);
-          vertices.push(parseFloat(parts[1] ?? "") || 0);
-          vertices.push(parseFloat(parts[2] ?? "") || 0);
-        } else if (trimmed.startsWith("f ")) {
-          const tokens = trimmed.substring(2).trim().split(/\s+/);
-          const vIdx: number[] = [];
-          for (const tok of tokens) {
-            const slashIdx = tok.indexOf("/");
-            const vi =
-              slashIdx >= 0
-                ? parseInt(tok.substring(0, slashIdx), 10)
-                : parseInt(tok, 10);
-            if (vi > 0) vIdx.push(vi - 1);
-            else if (vi < 0) vIdx.push(vertices.length / 3 + vi);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith("v ")) {
+            const parts = trimmed.substring(2).trim().split(/\s+/);
+            vertices.push(parseFloat(parts[0] ?? "") || 0);
+            vertices.push(parseFloat(parts[1] ?? "") || 0);
+            vertices.push(parseFloat(parts[2] ?? "") || 0);
+          } else if (trimmed.startsWith("f ")) {
+            const tokens = trimmed.substring(2).trim().split(/\s+/);
+            const vIdx: number[] = [];
+            for (const tok of tokens) {
+              const slashIdx = tok.indexOf("/");
+              const vi =
+                slashIdx >= 0
+                  ? parseInt(tok.substring(0, slashIdx), 10)
+                  : parseInt(tok, 10);
+              if (vi > 0) vIdx.push(vi - 1);
+              else if (vi < 0) vIdx.push(vertices.length / 3 + vi);
+            }
+            if (vIdx.length >= 3) faces.push({ v: vIdx });
           }
-          if (vIdx.length >= 3) faces.push({ v: vIdx });
         }
-      }
 
-      if (vertices.length === 0 || faces.length === 0) return;
+        if (vertices.length === 0 || faces.length === 0) return;
 
-      // 构建 triangle-soup positions
-      const positions = new Float32Array(faces.length * 9);
-      let posIdx = 0;
-      for (const f of faces) {
-        for (let j = 1; j < f.v.length - 1; j++) {
-          const a0 = f.v[0]! * 3;
-          const a1 = f.v[j]! * 3;
-          const a2 = f.v[j + 1]! * 3;
-          if (
-            a0 + 2 >= vertices.length ||
-            a1 + 2 >= vertices.length ||
-            a2 + 2 >= vertices.length
-          ) {
-            continue;
+        // 构建 triangle-soup positions
+        const soupAll = new Float32Array(faces.length * 9);
+        let posIdx = 0;
+        for (const f of faces) {
+          for (let j = 1; j < f.v.length - 1; j++) {
+            const a0 = f.v[0]! * 3;
+            const a1 = f.v[j]! * 3;
+            const a2 = f.v[j + 1]! * 3;
+            if (
+              a0 + 2 >= vertices.length ||
+              a1 + 2 >= vertices.length ||
+              a2 + 2 >= vertices.length
+            ) {
+              continue;
+            }
+            soupAll[posIdx++] = vertices[a0]!;
+            soupAll[posIdx++] = vertices[a0 + 1]!;
+            soupAll[posIdx++] = vertices[a0 + 2]!;
+            soupAll[posIdx++] = vertices[a1]!;
+            soupAll[posIdx++] = vertices[a1 + 1]!;
+            soupAll[posIdx++] = vertices[a1 + 2]!;
+            soupAll[posIdx++] = vertices[a2]!;
+            soupAll[posIdx++] = vertices[a2 + 1]!;
+            soupAll[posIdx++] = vertices[a2 + 2]!;
           }
-          positions[posIdx++] = vertices[a0]!;
-          positions[posIdx++] = vertices[a0 + 1]!;
-          positions[posIdx++] = vertices[a0 + 2]!;
-          positions[posIdx++] = vertices[a1]!;
-          positions[posIdx++] = vertices[a1 + 1]!;
-          positions[posIdx++] = vertices[a1 + 2]!;
-          positions[posIdx++] = vertices[a2]!;
-          positions[posIdx++] = vertices[a2 + 1]!;
-          positions[posIdx++] = vertices[a2 + 2]!;
         }
+        soup = soupAll.subarray(0, posIdx);
       }
 
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute(
-        "position",
-        new THREE.BufferAttribute(positions.subarray(0, posIdx), 3)
-      );
+      geometry.setAttribute("position", new THREE.BufferAttribute(soup, 3));
+      // PLY 顶点颜色（跟 positions 逐顶点对应时才挂）
+      const useColors =
+        soupFromProps && !!colors && colors.length >= soup.length;
+      if (useColors && colors) {
+        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      }
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
 
-      // 暖色材质，类似树脂打印件的质感
+      // 暖色材质，类似树脂打印件的质感（有顶点颜色时用白色底，让颜色原样出来）
       const material = new THREE.MeshStandardMaterial({
-        color: 0xd4b896, // 暖米色（类似树脂件）
+        color: useColors ? 0xffffff : 0xd4b896, // 暖米色（类似树脂件）
+        vertexColors: useColors,
         roughness: 0.5,
         metalness: 0.0,
         flatShading: false,
@@ -194,7 +231,7 @@ export function ObjThumbnail({ objText, size = 80, className }: Props) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);
       }
     };
-  }, [objText, size]);
+  }, [objText, positions, colors, size]);
 
   return (
     <div

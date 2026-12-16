@@ -42,9 +42,11 @@ import {
   FileText,
   History,
   Image as ImageIcon,
+  ImagePlus,
   Loader2,
   LogOut,
   RefreshCw,
+  Scissors,
   Share2,
   ShoppingCart,
   Sparkles,
@@ -52,12 +54,22 @@ import {
   Upload,
   Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
-import { QuadrantGridPicker } from "@/components/quadrant-grid-picker";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { InfiniteCanvas } from "@/features/canvas/components/canvas/infinite-canvas";
 import { useCanvasStore } from "@/features/canvas/stores/canvas/use-canvas-store";
 import type { ProductCapabilities } from "@/features/gpt-image/lib/product-catalog";
 import { ShareCard } from "@/features/gpt-image/user/components/share-card";
@@ -68,6 +80,14 @@ import {
   SpecModal,
   type SpecSelection,
 } from "@/features/image-gen/components/spec-modal";
+import {
+  cropImageRegionByRatio,
+  downloadDataUrl,
+} from "@/features/image-gen/lib/crop-grid";
+import {
+  IMAGE_MODEL_LIST,
+  type ImageModelId,
+} from "@/features/image-gen/lib/image-models/types";
 import { downloadProxyUrl } from "@/features/image-gen/lib/thumbnail-url";
 import { Link, routing, useRouter } from "@/i18n/routing";
 import { signOut } from "@/lib/auth/client";
@@ -268,7 +288,8 @@ interface PendingTask {
 
 const TASK_KEY = "mooncoda_public_imagegen_task";
 const POLL_INTERVAL = 2500;
-const POLL_TIMEOUT = 120000; // 与 API maxDuration 对齐
+const POLL_TIMEOUT = 900000; // 2026-12-09：上游实测 4~5 分钟，放宽到 15 分钟；
+// 即便前端放弃，后台 cron（/api/jobs/image-jobs/advance）也会把任务推进完。
 
 /**
  * 2026-09-14：最近一次完成结果快照 —— 解决「生成成功 → 刷新页面 / 点历史栏 result
@@ -363,6 +384,21 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
   const dragCounter = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // ========== 结果裁剪（2026-12-10，按代理商页） ==========
+  const [cropMode, setCropMode] = useState(false);
+  const [cropRect, setCropRect] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [cropDragging, setCropDragging] = useState(false);
+  const cropStartRef = useRef<{ x: number; y: number } | null>(null);
+  const cropLayerRef = useRef<HTMLDivElement>(null);
+  const [cropBusy, setCropBusy] = useState(false);
+  const [quotingCrop, setQuotingCrop] = useState(false);
+  const [orderingCrop, setOrderingCrop] = useState(false);
+
   // 2026-09-XX：用户自由描述提示词。
   // - 选了模板时：append 到 promptTemplate.prompt 末尾（newline 分隔）
   //   → 走 image_gen 模型（带模板风格 + 用户修改意图）
@@ -374,6 +410,13 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   const [selectedMask, setSelectedMask] = useState<string>("");
+  /**
+   * 用户显式选中的生图模型（2026-12-11）
+   *
+   * 空串 = **跟随模板推荐**（不传 `model`，服务端按 mask.model → 默认模型解析）；
+   * 选了就覆盖模板推荐。
+   */
+  const [selectedModel, setSelectedModel] = useState<ImageModelId | "">("");
   const [masks, setMasks] = useState<PublicMask[]>([]);
   const [loadingMasks, setLoadingMasks] = useState(true);
   // 2026-09-10：产品线数据源 + 当前选中的产品线（"__all__" = 全部）
@@ -971,6 +1014,256 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
     toast.success("结果图已加入参考图，请在描述框填写修改意图");
   };
 
+  // ========== 结果裁剪（2026-12-10，按代理商页 / InfiniteCanvas） ==========
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ x: 0, y: 0, k: 1 });
+  const [naturalSize, setNaturalSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [fitScale, setFitScale] = useState(1);
+
+  const resetCrop = useCallback(() => {
+    setCropMode(false);
+    setCropRect(null);
+    setCropDragging(false);
+    cropStartRef.current = null;
+  }, []);
+
+  // 换图时清空选区 + 重置画布
+  // biome-ignore lint/correctness/useExhaustiveDependencies: result.url 只作「换图时重置」触发
+  useEffect(() => {
+    setCropMode(false);
+    setCropRect(null);
+    setCropDragging(false);
+    cropStartRef.current = null;
+    setNaturalSize(null);
+    setFitScale(1);
+    setViewport({ x: 0, y: 0, k: 1 });
+  }, [result?.url]);
+
+  // 量画布尺寸
+  // biome-ignore lint/correctness/useExhaustiveDependencies: result.url 只作「换图时重新量」触发
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const update = () =>
+      setCanvasSize({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [result?.url]);
+
+  // 100% = contain + 居中
+  // biome-ignore lint/correctness/useExhaustiveDependencies: result.url 只作「换图时重算」触发
+  useEffect(() => {
+    if (!naturalSize || canvasSize.width <= 0 || canvasSize.height <= 0) return;
+    const fit = Math.min(
+      canvasSize.width / naturalSize.width,
+      canvasSize.height / naturalSize.height
+    );
+    setFitScale(fit);
+    setViewport({
+      x: (canvasSize.width - naturalSize.width * fit) / 2,
+      y: (canvasSize.height - naturalSize.height * fit) / 2,
+      k: fit,
+    });
+  }, [result?.url, naturalSize, canvasSize]);
+
+  /** 拿原图像素尺寸 */
+  const handleImageLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const width = event.currentTarget.naturalWidth;
+    const height = event.currentTarget.naturalHeight;
+    if (width <= 0 || height <= 0) return;
+    setNaturalSize((prev) =>
+      prev && prev.width === width && prev.height === height
+        ? prev
+        : { width, height }
+    );
+  };
+
+  const zoomPercent =
+    fitScale > 0 ? Math.round((viewport.k / fitScale) * 100) : 100;
+
+  const applyZoomPercent = useCallback(
+    (percent: number) => {
+      if (!naturalSize || canvasSize.width <= 0 || canvasSize.height <= 0) {
+        return;
+      }
+      const next = Math.min(300, Math.max(50, percent));
+      const k = fitScale * (next / 100);
+      setViewport((prev) => {
+        const cx = canvasSize.width / 2;
+        const cy = canvasSize.height / 2;
+        const worldX = (cx - prev.x) / prev.k;
+        const worldY = (cy - prev.y) / prev.k;
+        return { x: cx - worldX * k, y: cy - worldY * k, k };
+      });
+    },
+    [naturalSize, canvasSize, fitScale]
+  );
+
+  const resetZoom = useCallback(() => {
+    if (!naturalSize) return;
+    setViewport({
+      x: (canvasSize.width - naturalSize.width * fitScale) / 2,
+      y: (canvasSize.height - naturalSize.height * fitScale) / 2,
+      k: fitScale,
+    });
+  }, [naturalSize, canvasSize, fitScale]);
+
+  /** 屏幕坐标 → 图片内的比例（裁剪保存的一直是比例） */
+  const pointToRatio = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = canvasRef.current;
+    if (!el || !naturalSize || viewport.k <= 0) return null;
+    const rect = el.getBoundingClientRect();
+    const scaleX = naturalSize.width * viewport.k;
+    const scaleY = naturalSize.height * viewport.k;
+    if (scaleX <= 0 || scaleY <= 0) return null;
+    return {
+      x: Math.min(
+        1,
+        Math.max(0, (event.clientX - rect.left - viewport.x) / scaleX)
+      ),
+      y: Math.min(
+        1,
+        Math.max(0, (event.clientY - rect.top - viewport.y) / scaleY)
+      ),
+    };
+  };
+
+  const handleCropPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!cropMode || event.button !== 0) return;
+    const point = pointToRatio(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    cropStartRef.current = point;
+    setCropDragging(true);
+    setCropRect({ x: point.x, y: point.y, width: 0, height: 0 });
+  };
+
+  const handleCropPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = cropStartRef.current;
+    if (!start) return;
+    const point = pointToRatio(event);
+    if (!point) return;
+    setCropRect({
+      x: Math.min(start.x, point.x),
+      y: Math.min(start.y, point.y),
+      width: Math.abs(point.x - start.x),
+      height: Math.abs(point.y - start.y),
+    });
+  };
+
+  const handleCropPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    cropStartRef.current = null;
+    setCropDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setCropRect((prev) =>
+      prev && (prev.width < 0.01 || prev.height < 0.01) ? null : prev
+    );
+  };
+
+  const toggleCropMode = () => {
+    setCropRect(null);
+    setCropMode((value) => !value);
+  };
+
+  /** 选区在画布上的屏幕位置（px） */
+  const cropScreenRect = useMemo(() => {
+    if (!cropRect || !naturalSize) return null;
+    return {
+      left: viewport.x + cropRect.x * naturalSize.width * viewport.k,
+      top: viewport.y + cropRect.y * naturalSize.height * viewport.k,
+      width: cropRect.width * naturalSize.width * viewport.k,
+      height: cropRect.height * naturalSize.height * viewport.k,
+    };
+  }, [cropRect, naturalSize, viewport]);
+
+  /** 选区操作条 —— 固定大小、夹在画布内 */
+  const cropToolbarStyle = useMemo(() => {
+    if (!cropScreenRect) return undefined;
+    const barWidth = 300;
+    const barHeight = 36;
+    const gap = 8;
+    const maxLeft = Math.max(8, canvasSize.width - barWidth - 8);
+    let left = cropScreenRect.left + cropScreenRect.width + gap;
+    if (left > maxLeft) left = cropScreenRect.left - barWidth - gap;
+    left = Math.min(Math.max(8, left), maxLeft);
+    const maxTop = Math.max(8, canvasSize.height - barHeight - 8);
+    const top = Math.min(Math.max(8, cropScreenRect.top), maxTop);
+    return { left, top };
+  }, [cropScreenRect, canvasSize]);
+
+  const handleDownloadCrop = async () => {
+    if (!result?.url || !cropRect) return;
+    setCropBusy(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(result.url, cropRect);
+      downloadDataUrl(dataUrl, "mooncoda-crop.png");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "裁剪下载失败");
+    } finally {
+      setCropBusy(false);
+    }
+  };
+
+  const handleQuoteCrop = async () => {
+    if (!result?.url || !cropRect) return;
+    setQuotingCrop(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(result.url, cropRect);
+      const blob = await (await fetch(dataUrl)).blob();
+      const file = new File([blob], `crop-${Date.now()}.png`, {
+        type: "image/png",
+      });
+      const publicUrl = await uploadFileToR2(file);
+      const localId = `crop-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      setUploadedImages((prev) => [
+        ...prev,
+        {
+          localId,
+          previewUrl: publicUrl,
+          publicUrl,
+          uploading: 0,
+          fileName: `裁剪 ${new Date().toLocaleTimeString("zh-CN")}`,
+          fileSize: blob.size,
+        },
+      ]);
+      resetCrop();
+      toast.success("裁剪区域已加入参考图");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "裁剪引用失败");
+    } finally {
+      setQuotingCrop(false);
+    }
+  };
+
+  const handleOrderCrop = async () => {
+    if (!result?.url || !cropRect || !selectedMaskData) return;
+    setOrderingCrop(true);
+    try {
+      const dataUrl = await cropImageRegionByRatio(result.url, cropRect);
+      const blob = await (await fetch(dataUrl)).blob();
+      const file = new File([blob], `order-${Date.now()}.png`, {
+        type: "image/png",
+      });
+      const publicUrl = await uploadFileToR2(file);
+      resetCrop();
+      handleClickSubmitOrder(publicUrl);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "裁剪下单失败");
+    } finally {
+      setOrderingCrop(false);
+    }
+  };
+
   const handleGenerate = async () => {
     // 2026-09-XX：放宽 mask 必填 —— 选模板 OR 写描述二选一即可。
     // 不选模板时直接走「无模板纯描述」路径（API 端 mode 自动 = text_to_image
@@ -1021,6 +1314,8 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
           ...(refImageUrls.length > 0 ? { imageUrls: refImageUrls } : {}),
           // maskId 可选 —— 不传时后端走纯 prompt 路径
           ...(selectedMask ? { maskId: selectedMask } : {}),
+          // 用户显式选的生图模型（空 = 跟随模板推荐 / 服务端默认）
+          ...(selectedModel ? { model: selectedModel } : {}),
           // 用户描述：选模板时拼到模板后，不选模板时作为唯一 prompt
           ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
           size: "1024x1024",
@@ -1240,41 +1535,39 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
   // handleClickSharePreview 复用这套校验。
   const preflightForOrderAction = (): boolean => {
     if (!result || !selectedMaskData) return false;
-    // 2026-09-11：grid + 多候选必须先选 cell 才能下单（picker 强制 gate）。
-    // 单图（candidateCount=1）/ separate 模式跳过此检查。
-    const cc = selectedMaskData.candidateCount ?? 1;
-    const om = selectedMaskData.outputMode ?? "grid";
-    if (om === "grid" && cc > 1 && selectedCell === null) {
-      toast.error("请先在效果图上选一个分镜");
-      return false;
-    }
+    // 2026-12-10：分镜选择器已移除 —— 结果直接是整张图，局部用「裁剪」选。
     return true;
   };
 
   // 点「选择此效果下单」—— demo 下单专属 SpecModal
-  const handleClickSubmitOrder = () => {
+  const handleClickSubmitOrder = (previewUrl?: string) => {
     if (!preflightForOrderAction()) return;
     if (!selectedMaskData) return;
     // 无 productTypeCode → 跳过 modal，直接走免规格下单
     if (!selectedMaskData.productTypeCode) {
-      void submitDemoOrder({
-        productSize: null,
-        accessoryCode: null,
-        engravingText: null,
-        // 2026-09-10：LB 扩字段（无 productTypeCode → 全 null）
-        leatherColor: null,
-        leatherExposed: null,
-        pvcProtection: null,
-        remarks: null,
-        // 2026-09-11：订单来源平台（无 productTypeCode → null）
-        platform: null,
-        platformOrderNo: null,
-      });
+      void submitDemoOrder(
+        {
+          productSize: null,
+          accessoryCode: null,
+          engravingText: null,
+          // 2026-09-10：LB 扩字段（无 productTypeCode → 全 null）
+          leatherColor: null,
+          leatherExposed: null,
+          pvcProtection: null,
+          remarks: null,
+          // 2026-09-11：订单来源平台（无 productTypeCode → null）
+          platform: null,
+          platformOrderNo: null,
+        },
+        previewUrl
+      );
       return;
     }
     // 2026-09-14：setSpecOnConfirm 把 demo 提交函数绑到 SpecModal.onConfirm 上；
     // 用户在弹窗选完规格点确认 → SpecModal 直接调 submitDemoOrder(spec)。
-    setSpecOnConfirm(() => submitDemoOrder);
+    setSpecOnConfirm(
+      () => (spec: SpecSelection) => submitDemoOrder(spec, previewUrl)
+    );
     setShowSpecModal(true);
   };
 
@@ -1308,7 +1601,10 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
   // 2026-09-14：demo 下单提交函数 —— 由 handleClickSubmitOrder 或 SpecModal.onConfirm 调用。
   // 扣个人 credit + 写 SELECTED promptOrder；成功后 setSubmitted({ kind: "demo", ... })。
   // 与 createSharePreview 完全独立（不共享 state / 流程 / 成功卡渲染）。
-  const submitDemoOrder = async (spec: SpecSelection) => {
+  const submitDemoOrder = async (
+    spec: SpecSelection,
+    previewUrl?: string
+  ) => {
     if (!result || !selectedMaskData) return;
     // 2026-09-15：参考图为空允许提交 —— server schema 已放宽
     // （referenceImageUrl: z.string().max(2048).optional().default("")）；
@@ -1326,7 +1622,7 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
         // 2026-09-12：Lingting 生成的 demo 预览图（"效果图"），不是用户上传的原图。
         // 落 promptOrder.candidates[0][0]；订单详情展示这张图。
         // 旧版写错了把 referenceImageUrl 当 candidates，结果订单详情显示原图。
-        demoPreviewUrl: result.url,
+        demoPreviewUrl: previewUrl ?? result.url,
         productTypeCode: selectedMaskData.productTypeCode,
         productSize: spec.productSize,
         accessoryCode: spec.accessoryCode,
@@ -1343,7 +1639,7 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
         // 2026-09-11：渠道订单号（与 platform 配对；空/null = 未填）
         platformOrderNo: spec.platformOrderNo,
         // 2026-09-11：用户从宫格里选的 cell（无 picker 场景下 null → server 强制 0）
-        selectedCell: selectedCell,
+        selectedCell: 0,
       });
       if (!res?.data) {
         // eslint-disable-next-line no-console
@@ -1417,7 +1713,7 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
         remarks: spec.remarks,
         platform: spec.platform,
         platformOrderNo: spec.platformOrderNo,
-        selectedCell: selectedCell,
+        selectedCell: 0,
       });
       if (!res?.data) {
         // eslint-disable-next-line no-console
@@ -1474,85 +1770,82 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
   // ============================================
 
   return (
-    <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 overflow-hidden">
-      {/* 顶部导航 —— 2026-09-10 加用户信息 + 「我的订单」入口 */}
-      <header className="h-12 shrink-0 bg-white dark:bg-zinc-900 border-b flex items-center justify-between px-4">
-        <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center text-white">
-            <Sparkles className="h-3.5 w-3.5" />
-          </div>
-          <span className="font-bold text-sm">Mooncoda</span>
-          <span className="text-[11px] text-muted-foreground hidden sm:inline">
-            · 3D打印定制 · 一键生成
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/image-gen/orders"
-            className="text-xs text-muted-foreground hover:text-violet-600 flex items-center gap-1 px-2 py-1 rounded-md hover:bg-violet-500/5 transition-colors"
-            title="查看我的订单"
-          >
-            <ShoppingCart className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">我的订单</span>
-          </Link>
-          {user ? (
-            <div className="flex items-center gap-1 pl-2 ml-1">
-              <div
-                className="flex items-center gap-2"
-                title={user.email ?? user.name ?? user.id}
-              >
-                <div className="h-6 w-6 rounded-full bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center text-white text-[10px] font-semibold">
-                  {(user.name ?? user.email ?? user.id)
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </div>
-                <span className="text-xs font-medium hidden md:inline max-w-[120px] truncate">
-                  {user.name ?? user.email ?? "用户"}
-                </span>
-              </div>
-              {/* 2026-09-14：/image-gen 顶栏加登出按钮（用户原话「/image-gen 页面无法登出」）。
-                  原顶栏只显示头像 + 用户名，没有登出入口；登出是 Better Auth 标准
-                  流程，模式与 (dashboard)/sidebar.tsx handleSignOut 一致 —— 调 signOut
-                  后 router.push("/") 回首页。复用同套 client import 避免重复登录态处理。 */}
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={async () => {
-                  await signOut({
-                    fetchOptions: {
-                      onSuccess: () => {
-                        router.push("/");
-                      },
-                    },
-                  });
-                }}
-                className="!text-muted-foreground hover:!text-red-500"
-                title="登出"
-                aria-label="登出"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">登出</span>
-              </Button>
-            </div>
-          ) : (
-            <Link
-              href="/sign-in?callbackUrl=/image-gen"
-              className="text-xs px-3 py-1 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors"
-            >
-              登录
-            </Link>
-          )}
-        </div>
-      </header>
-
-      {/* 主体：左输入 + 右结果 */}
-      <div className="flex-1 flex overflow-hidden">
+    <div className="min-h-screen lg:h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 lg:overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         {/* ============ 左侧：输入面板 ============ */}
-        <aside className="w-[380px] shrink-0 bg-white dark:bg-zinc-900 border-r flex flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        <aside className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-white dark:bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col lg:min-h-0 lg:overflow-hidden">
+          {/* 品牌 + 用户 —— 按代理商页统一放进左栏（原来在顶部 header） */}
+          <div className="shrink-0 px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center text-white shrink-0">
+                <Sparkles className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className="font-semibold text-sm tracking-tight">
+                    Mooncoda
+                  </span>
+                  <span className="text-[11px] text-zinc-400 truncate">
+                    · 3D打印定制
+                  </span>
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-tight">
+                  登录用户 · 一键生成
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <Link
+                href="/image-gen/orders"
+                className="text-[11px] text-zinc-500 hover:text-violet-600 flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-violet-500/5 transition-colors"
+                title="查看我的订单"
+              >
+                <ShoppingCart className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">订单</span>
+              </Link>
+              {user ? (
+                <>
+                  <div
+                    className="h-6 w-6 rounded-full bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center text-white text-[10px] font-semibold"
+                    title={user.email ?? user.name ?? user.id}
+                  >
+                    {(user.name ?? user.email ?? user.id)
+                      .slice(0, 1)
+                      .toUpperCase()}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={async () => {
+                      await signOut({
+                        fetchOptions: {
+                          onSuccess: () => {
+                            router.push("/");
+                          },
+                        },
+                      });
+                    }}
+                    className="!text-zinc-400 hover:!text-red-500 px-1"
+                    title="登出"
+                    aria-label="登出"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </Button>
+                </>
+              ) : (
+                <Link
+                  href="/sign-in?callbackUrl=/image-gen"
+                  className="text-[11px] px-2 py-1 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors"
+                >
+                  登录
+                </Link>
+              )}
+            </div>
+          </div>
+          <div className="flex-1 lg:min-h-0 lg:overflow-y-auto px-5 py-5 space-y-6">
             {/* 效果选择 */}
-            <section className="space-y-2">
-              <span className="text-xs font-semibold flex items-center gap-1">
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
                 <Sparkles className="h-3.5 w-3.5" />
                 选择效果
                 {!loadingMasks && (
@@ -1668,15 +1961,50 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
               )}
             </section>
 
+            {/* 生图模型（2026-12-11）—— 不选 = 跟随模板推荐 */}
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  生图模型
+                </span>
+                <span className="text-[10px] text-zinc-400">
+                  {selectedModel ? "已手动指定" : "跟随模板推荐"}
+                </span>
+              </div>
+              <select
+                value={selectedModel}
+                onChange={(e) =>
+                  setSelectedModel((e.target.value || "") as ImageModelId | "")
+                }
+                className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-800 outline-none focus:border-violet-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+              >
+                <option value="">跟随模板推荐（默认）</option>
+                {IMAGE_MODEL_LIST.filter(
+                  (m) =>
+                    m.status === "active" &&
+                    m.isAvailable &&
+                    m.vendor === "Apimart"
+                ).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-zinc-400">
+                模板自带推荐模型；手动选会覆盖它。
+              </p>
+            </section>
+
             {/* 2026-09-XX：提示词描述 —— 让「不选模板也能生图」+ 「改图」场景走通。
                 后端 /api/public/generate 已经支持：maskId + prompt 共存时把
                 prompt append 到模板 prompt 末尾；只有 prompt 没有 maskId 时
                 直接作为唯一 prompt（text_to_image / image_to_image）。
                 选模板与否由用户决定：模板 = 标准化风格 + 用户附加修改；
                 无模板 = 纯用户描述。 */}
-            <section className="space-y-2">
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold flex items-center gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
                   <FileText className="h-3.5 w-3.5" />
                   提示词描述
                   <span className="text-[10px] text-muted-foreground font-normal">
@@ -1723,9 +2051,9 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
             </section>
 
             {/* 参考图上传（多张） */}
-            <section className="space-y-2">
+            <section className="space-y-3 pb-6 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold flex items-center gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
                   <ImageIcon className="h-3.5 w-3.5" />
                   参考图片
                   <span className="text-[10px] text-muted-foreground font-normal">
@@ -1968,7 +2296,7 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
         </aside>
 
         {/* ============ 右侧：结果展示区 ============ */}
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex-1 min-w-0 flex flex-col bg-zinc-100/60 dark:bg-zinc-950 lg:min-h-0">
           <div className="flex-1 flex items-center justify-center p-6 overflow-auto relative">
             {/* 空状态 */}
             {!generating && !result && !error && !submitted && (
@@ -2004,53 +2332,166 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
 
             {/* 成功：结果（未提交时） */}
             {result && !generating && !submitted && (
-              <div className="max-w-lg w-full space-y-4">
-                {/* 成功徽章 */}
-                <div className="flex items-center justify-center gap-2">
-                  <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs px-3 py-1 rounded-full border border-emerald-500/20">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    生成完成
-                  </span>
-                  {uploadedImages.length > 0 && (
-                    <span className="inline-flex items-center gap-1 bg-violet-500/10 text-violet-700 dark:text-violet-400 text-xs px-3 py-1 rounded-full border border-violet-500/20">
-                      参考图 {uploadedImages.length} 张
+              <div className="max-w-3xl w-full space-y-4">
+                {/* 成功徽章 + 裁剪入口 */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs px-3 py-1 rounded-full border border-emerald-500/20">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      生成完成
                     </span>
-                  )}
+                    {uploadedImages.length > 0 && (
+                      <span className="inline-flex items-center gap-1 bg-violet-500/10 text-violet-700 dark:text-violet-400 text-xs px-3 py-1 rounded-full border border-violet-500/20">
+                        参考图 {uploadedImages.length} 张
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={cropMode ? "default" : "outline"}
+                    onClick={toggleCropMode}
+                    className={cn(
+                      "shrink-0 rounded-full",
+                      cropMode &&
+                        "bg-violet-600 hover:bg-violet-700 text-white"
+                    )}
+                    title={cropMode ? "退出裁剪" : "框选一块裁剪"}
+                  >
+                    <Scissors className="h-3.5 w-3.5" />
+                    {cropMode ? "退出裁剪" : "裁剪"}
+                  </Button>
                 </div>
                 {/* 图片 */}
-                <div className="relative rounded-2xl overflow-hidden border-2 border-violet-500/20 shadow-xl">
-                  {/* 2026-09-11：grid + 多候选 → QuadrantGridPicker 覆盖透明 hotzone；
-                      单图 / separate 模式 → 保留单图展示。candidateCount 缺省视为 1。 */}
-                  {(() => {
-                    const currentMask = masks.find(
-                      (m) => m.maskId === selectedMask
-                    );
-                    const cc = currentMask?.candidateCount ?? 1;
-                    const om = currentMask?.outputMode ?? "grid";
-                    if (
-                      om === "grid" &&
-                      cc > 1 &&
-                      (cc === 2 || cc === 4 || cc === 9)
-                    ) {
-                      return (
-                        <QuadrantGridPicker
-                          compositeUrl={result.url}
-                          candidateCount={cc}
-                          selectedCell={selectedCell}
-                          onSelect={setSelectedCell}
-                          ariaLabel="生成效果图，点击选择一个分镜"
-                        />
-                      );
-                    }
-                    // biome-ignore lint/performance/noImgElement: 生图结果为动态远程 URL
-                    return (
+                <div className="relative rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900">
+                  {/* 结果直接显示整张图（不再用分镜选择器）；要局部就点「裁剪」框选 */}
+                  <div
+                    className="relative h-[60vh] min-h-[320px] max-h-[640px] w-full overflow-hidden"
+                    data-cell={selectedCell ?? undefined}
+                  >
+                    <InfiniteCanvas
+                      containerRef={canvasRef}
+                      viewport={viewport}
+                      tool="pan"
+                      backgroundMode="blank"
+                      background="transparent"
+                      onViewportChange={setViewport}
+                    >
+                      {/* biome-ignore lint/performance/noImgElement: 生图结果为动态远程 URL */}
                       <img
                         src={result.url}
                         alt="生成结果"
-                        className="w-full object-cover"
+                        draggable={false}
+                        onLoad={handleImageLoad}
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          top: 0,
+                          width: naturalSize?.width ?? 1,
+                          height: naturalSize?.height ?? 1,
+                          maxWidth: "none",
+                          opacity: naturalSize ? 1 : 0,
+                          pointerEvents: "none",
+                        }}
                       />
-                    );
-                  })()}
+                    </InfiniteCanvas>
+
+                    {cropMode ? (
+                      <div
+                        ref={cropLayerRef}
+                        className="absolute inset-0 z-20 cursor-crosshair touch-none select-none"
+                        onPointerDown={handleCropPointerDown}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                      >
+                        {cropScreenRect ? (
+                          <div
+                            className="pointer-events-none absolute border border-dashed border-violet-400 bg-violet-500/10"
+                            style={{
+                              left: cropScreenRect.left,
+                              top: cropScreenRect.top,
+                              width: cropScreenRect.width,
+                              height: cropScreenRect.height,
+                            }}
+                          />
+                        ) : null}
+                        {cropRect && !cropDragging ? (
+                          <div
+                            className="absolute z-10 flex items-center gap-0.5 whitespace-nowrap rounded-lg bg-black/75 p-1 text-white shadow-lg backdrop-blur"
+                            style={cropToolbarStyle}
+                            onPointerDown={(event) =>
+                              event.stopPropagation()
+                            }
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadCrop()}
+                              disabled={cropBusy}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <Download className="h-3 w-3" />
+                              {cropBusy ? "…" : "裁剪下载"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleQuoteCrop()}
+                              disabled={quotingCrop}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <ImagePlus className="h-3 w-3" />
+                              {quotingCrop ? "…" : "裁剪引用"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderCrop()}
+                              disabled={orderingCrop || !selectedMaskData}
+                              className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-white/15 disabled:opacity-50"
+                            >
+                              <ShoppingCart className="h-3 w-3" />
+                              {orderingCrop ? "…" : "裁剪下单"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCropRect(null)}
+                              aria-label="清除选区"
+                              className="rounded p-1 hover:bg-white/15"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {naturalSize ? (
+                      <div className="absolute bottom-2 right-2 z-10 flex items-center gap-0.5 rounded-md border border-zinc-200 bg-white/90 px-1 py-0.5 text-[11px] text-zinc-600 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-300">
+                        <button
+                          type="button"
+                          aria-label="缩小"
+                          onClick={() => applyZoomPercent(zoomPercent / 1.25)}
+                          className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          <ZoomOut className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="重置缩放"
+                          onClick={resetZoom}
+                          className="w-11 rounded px-1 py-0.5 text-center font-mono tabular-nums"
+                        >
+                          {zoomPercent}%
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="放大"
+                          onClick={() => applyZoomPercent(zoomPercent * 1.25)}
+                          className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {/* 2026-09-15：结果卡操作区分三组（按用户意图分层）—— 解决
@@ -2079,7 +2520,7 @@ export function PublicImageGenView({ user }: { user?: PublicImageGenUser }) {
                   <Button
                     type="button"
                     className="rounded-full bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700"
-                    onClick={handleClickSubmitOrder}
+                    onClick={() => handleClickSubmitOrder()}
                     disabled={submitting}
                   >
                     {submitting ? (

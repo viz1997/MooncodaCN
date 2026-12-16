@@ -156,19 +156,11 @@ export async function proxy(request: NextRequest) {
   // 未登录访问会被先弹去登录页,跟直接访问那些页面的行为对不上。
   const protectedRoutes = ["/dashboard", "/admin"];
 
-  // 定义认证页面路由 (已登录用户不应访问)
-  const authRoutes = ["/sign-in", "/sign-up"];
-
   // 检查当前路径是否是受保护的路由
   const isProtectedRoute = protectedRoutes.some(
     (route) =>
       pathnameWithoutLocale === route ||
       pathnameWithoutLocale.startsWith(`${route}/`)
-  );
-
-  // 检查当前路径是否是认证页面
-  const isAuthRoute = authRoutes.some(
-    (route) => pathnameWithoutLocale === route
   );
 
   // 获取当前语言前缀 (用于重定向)
@@ -183,34 +175,19 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(signInUrl);
   }
 
-  // 如果已登录用户访问认证页面，重定向到 callbackUrl（无则 Dashboard）
-  // 2026-09-09：之前无脑跳 /dashboard，会让代理商 / 普通用户从
-  //   /image-gen → /sign-in?callbackUrl=/image-gen → 登录 → /dashboard
-  //   丢失了原本的来源页。改成 callbackUrl 优先 + 白名单校验防 open redirect。
-  if (isAuthRoute && hasSession) {
-    const callbackUrl = request.nextUrl.searchParams.get("callbackUrl");
-    const fallbackUrl = new URL(`/${locale}/dashboard`, request.url);
-
-    if (callbackUrl) {
-      // callbackUrl 必须是同源相对路径（不允许绝对 URL / 协议相对 / 双斜杠）
-      // 防止恶意 redirect 到外站。
-      const isSafePath =
-        callbackUrl.startsWith("/") &&
-        !callbackUrl.startsWith("//") &&
-        !callbackUrl.startsWith("/\\");
-      if (isSafePath) {
-        // 路径已包含语言前缀（如 /en/image-gen 或 /image-gen 都有）
-        // - 已有 /en|zh 前缀：直接用
-        // - 无语言前缀：补上前缀
-        const hasLocalePrefix = /^\/(en|zh)(\/|$)/.test(callbackUrl);
-        const targetPath = hasLocalePrefix
-          ? callbackUrl
-          : `/${locale}${callbackUrl.startsWith("/") ? "" : "/"}${callbackUrl}`;
-        return NextResponse.redirect(new URL(targetPath, request.url));
-      }
-    }
-    return NextResponse.redirect(fallbackUrl);
-  }
+  /*
+   * ⚠️ 2026-12-11：**不再**根据 cookie「有没有」把 /sign-in、/sign-up 踢走。
+   *
+   * 旧逻辑：`isAuthRoute && hasSession` → 跳 /dashboard。
+   * 问题：`hasSession` 只看 cookie 存不存在，不看 token 还有没有效。浏览器里
+   * 留了一条过期 / 失效的 session cookie 时：
+   *   /sign-in（中间件看到 cookie）→ /dashboard
+   *   /dashboard（服务端校验 token 失败）→ /sign-in
+   *   ⇒ ERR_TOO_MANY_REDIRECTS，用户清 cookie 都进不去。
+   *
+   * 现在登录页自己（RSC）用 `getServerSession()` **校验** session，有效才跳
+   * dashboard；无效就正常渲染登录表单，用户可以重新登录覆盖旧 cookie。
+   */
 
   // 执行国际化中间件
   return intlMiddleware(request);

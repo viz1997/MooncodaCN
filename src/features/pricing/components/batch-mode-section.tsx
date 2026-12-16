@@ -154,7 +154,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
                 ref={batchFileInputRef}
                 type="file"
                 multiple
-                accept=".zip,.rar,.7z,.obj,.stl,.ply,.glb"
+                accept=".zip,.rar,.cbr,.obj,.stl,.ply,.glb"
                 onChange={onFilesChange}
                 className="hidden"
               />

@@ -20,6 +20,7 @@ import { useRef, useState } from "react";
 
 import { AdminAssetPickerDialog } from "@/features/image-gen/admin/components/admin-asset-picker-dialog";
 import { useDropZone } from "@/features/shared/hooks/use-drop-zone";
+import type { UploadFolder } from "@/features/shared/lib/upload-folder";
 import { cn } from "@/lib/utils";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
@@ -32,6 +33,13 @@ export interface ImageUploadInputProps {
   /** 用于 alt / 上传成功提示 */
   label?: string;
   hint?: string;
+  /**
+   * 上传到 R2 的哪个目录（默认 `public-uploads`）。
+   *
+   * 商品图（详情图 / 缩略图 / 封面）传 `product-images` —— 后台文件管理里
+   * 有一个专门文件夹，不跟顾客的参考图混在一起。
+   */
+  folder?: UploadFolder;
 }
 
 export function ImageUploadInput({
@@ -40,6 +48,7 @@ export function ImageUploadInput({
   placeholder = "https://...",
   label = "封面图",
   hint = "支持 JPG / PNG / WebP，≤5MB；点击上传或拖入",
+  folder,
 }: ImageUploadInputProps) {
   const { message } = App.useApp();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -59,6 +68,8 @@ export function ImageUploadInput({
     setUploading(true);
     try {
       const form = new FormData();
+      // 目录字段放在文件前面 —— multer 流式解析时先有 body.folder 更稳
+      if (folder) form.append("folder", folder);
       form.append("file", file);
       const res = await fetch("/api/public/upload", {
         method: "POST",
@@ -170,10 +181,11 @@ export function ImageUploadInput({
 
       <AdminAssetPickerDialog
         open={pickerOpen}
+        initialPrefix={folder ? `${folder}/` : ""}
         onClose={() => setPickerOpen(false)}
         onPick={(url) => {
           onChange?.(url);
-          message.success("已从资产库选择封面图");
+          message.success(`已从资产库选择${label}`);
         }}
       />
     </div>

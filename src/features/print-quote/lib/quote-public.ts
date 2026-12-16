@@ -56,7 +56,6 @@ import {
 import {
   normalizeShippingOption,
   type ShippingFees,
-  type ShippingOptionId,
 } from "@mooncoda/print-tool-core/quote/shipping-option";
 import type {
   PrintQuote,
@@ -162,8 +161,13 @@ export type StoredPrintOrderQuote = {
   deliveryTier: DeliveryTierId;
   /** 打印件数(2026-11-17)—— 老单是 1 */
   quantity?: number | null;
-  /** 配送方式(2026-11-17)—— 老单是「顺丰到付」 */
-  shippingOption?: ShippingOptionId | null;
+  /**
+   * 配送方式(2026-11-17)—— 老单是「顺丰到付」
+   *
+   * ⚠️ DB 那一列是 **text**(没有 enum 约束)⇒ 这里收 `string`,
+   * 用 `normalizeShippingOption()` 收敛(认不出来 ⇒ 默认圆通)。
+   */
+  shippingOption?: string | null;
   /** 运费(分)—— 老单是 0 */
   shippingFeeCents?: number | null;
   /** 体积 cm³(Drizzle 的 `numeric` 列回来是**字符串**) */

@@ -1376,6 +1376,122 @@ shared/components/model-viewport/
   `size === 0` 说「你的文件多半是好的,是传输环节丢了内容,先复制到本地再拖」;
   `size > 0` 说「编码既不是 UTF-8 也不是 UTF-16(可能是 UTF-32),另存一份 UTF-8 再试」。
 
+#### 大模型(200MB+)不再 OOM(2026-12-09)
+
+工作室报「克重工具检测两百多 MB 的模型 → 错误代码: Out of Memory」——那是
+**Chrome 标签页被内存耗尽杀掉**(崩溃页原文),不是我们抛的错。
+
+- **根因**:worker 里 `objText.split(/\r?\n/)` 把 200MB 文本切成**几百万个 JS
+  字符串**,再给每个面建 `{v:[],t:[]}` 对象 —— 单这一层就几个 GB。
+- **改法**(`obj-worker-client.ts` 的 `WORKER_SOURCE`):
+  - **单遍字节级扫描** —— 用 `charCodeAt` 找行尾,**不建行数组**;逐字符解析
+    数字/下标,**不 `split` token**;浮点自己算(遇 `e/E/nan/inf` 才 fallback
+    `parseFloat(slice)`);
+  - **紧凑 TypedArray** —— 顶点 `Float32Array`、贴图 `Float32Array`、三角形
+    `Uint32Array`(3 下标/三角形)、UV 下标 `Int32Array`(3/三角形)、材质
+    `Uint16Array`(1/三角形),全部按 1.6× 增长;没有面对象;
+  - 扇形三角化**边读边做**;负下标仍按「到该行为止的 v/vt 数量」解析(流式导出
+    的兼容不变);UV 逐角兜底、材质分组语义**一个字节没变**。
+- **实测**(Node 里用同一份 `WORKER_SOURCE`)26.3MB 文本 / 98 万三角形 →
+  **342ms**,内存增量很小;16 条既有断言(材质 / mtllib / 逐角 UV / 流式负下标 /
+  扇形三角化 / 立方体体积面积)全过。
+- **同一条链路上另外三处 `split` 也一并改了**(2026-12-09):
+  - **缩略图**(`obj-thumbnail.tsx`)—— 以前拿 `model.objText` 再解析一遍(全在主线程
+    上建 `vertices: number[]` + `faces: {v:[]}[]`),200MB 模型光这一下就能把标签页
+    打死。现在**直接用解析好的 `parseResult.positions`**(三角汤)建几何;文本兜底
+    路径加了 20MB 上限。
+  - **材质行解析**(`obj-materials.ts` 的 `parseMtllibNames` / `parseUsemtlNames` /
+    `countObjIndices`)—— 改成按行扫描(`forEachLine`,不切数组)。
+  - **导出 / 下单上传**(`obj-exporter.ts` 的 `exportRotatedObj`)—— 以前
+    `split` + 每行一个 `out` 条目 + 二次遍历改占位符。现在两遍走下标扫描:
+    第一遍只把变换后的顶点存进 `Float64Array`(**必须 64 位** —— 32 位会截断
+    导出数值),第二遍按行输出、每 4096 行拼一块。**与旧实现逐字节一致**
+    (12 组随机模型 × 7 种旋转/缩放/注释组合,`fail=0`);26.3MB 文本 565ms。
+- ⚠️ `parseObj()`(包里那份纯函数)不在网页链路上,这次没动 —— 网页只走 worker。
+
+#### 大模型真正的墙:面数(2026-12-09,同一个模型的第二轮)
+
+工作室给了一个 **280MB / 870 万三角形的 PLY**(ZBrush 导出,`Vi9_01(3).ply`)。
+把整条链路真跑了一遍(Node 里用同一份代码,堆上限按浏览器 tab 的 4GB 设):
+
+| 阶段 | 结果 |
+|---|---|
+| PLYLoader 解析 | ✅ 12–13 秒,~2.9GB |
+| PLY → 454MB OBJ 文本 → worker 解析 | ✅ 21–25 秒,峰值 4.4–4.8GB(勉强) |
+| `prepareSupportModel`(焊接 + 边表 + 连通分量) | ❌ **OOM** —— 4GB 崩,**6GB 也崩**(`Map` 扩容 / 1300 万条边) |
+
+⇒ **只修文本解析不够**:面数超过浏览器能做的拓扑分析规模(约 100–150 万面)
+时,工作台还是会把标签页撑爆。
+
+**改法:大模型自动减面(只减「支撑 / 预览」那一份)**
+
+- 引擎:`packages/print-tool-core/src/mesh/decimate.ts` 的
+  `decimateTriangleSoup()` —— **顶点聚类**(格子吸附 + 丢退化面,确定性),
+  从「对角线 1/300」的细格子起手,够了就停。
+- **体积 / 表面积 / 包围盒 / 面数一个都不改** —— 它们还是**原始模型**算的
+  标量(`extractModelZip` 只替换 `parseResult.positions`,并写一个
+  `supportApprox` 标记)。耗材克重、基础价因此不受影响。
+- `extractModelZip(file, onProgress, { maxSupportTriangles })` —— **只有克重
+  工具 / 批量克重传**(`SUPPORT_DECIMATE_MAX_TRIANGLES = 1_200_000`)。
+  **磁吸孔不传** —— 它要切原始几何,减面会毁掉成品;单测守着这条。
+- **支撑克重上浮 5%**(`SUPPORT_APPROX_SAFETY`)—— 减面带来的波动实测约
+  ±3%,上浮是**单向**的(宁可多算,不能少收)。上浮在
+  `AngleOptimizerClient` 里做,worker / 主线程两条路都盖住。
+- **界面要说清楚** —— 头部一枚琥珀色徽标「支撑估算(N 面)」+ 克重栏一条
+  提示「体积/表面积是原始模型,支撑克重为估算,已上浮 5%」。
+
+**实测(同一个 870 万面的 PLY)**
+
+| 格子 | 面数 | 体积误差 | 支撑体积 | 支撑克重 | 耗时 |
+|---|---|---|---|---|---|
+| 1.20 mm | 47,684 | -0.1% | 93.6 cm³ | 119.8 g | 0.19 s |
+| 0.55 mm | 219,435 | -0.0% | 94.9 cm³ | 121.5 g | 0.95 s |
+| 0.45 mm | 324,844 | -0.0% | 94.8 cm³ | 121.4 g | 1.28 s |
+
+(原始模型:体积 156.85 cm³ / 表面积 241.95 cm² / 包围盒 100×88.6×54.5 mm)
+
+**生产口径实测**(`maxSupportTriangles = 1.2M`,同一个 280MB PLY):8,708,017 面 →
+**577,901 面**(格子 0.333mm);加载 23.6 s / 焊接 2.7 s / 支撑 0.3 s;峰值 RSS
+4.18GB(V8 堆 < 1.2GB)。支撑 94.68 cm³ → **121.2 g**,上浮 5% 后 **127.3 g**;
+耗材 188.2 g;总克重 315.5 g。
+
+⚠️ **打包格子键别用 `1 << 34`** —— JS 位移是 32 位的,`1 << 34` 等于 `1 << 2`
+= **4**,格子会大面积碰撞(实测把支撑从 94.7 cm³ 算成 153.3 cm³)。用
+`CELL_UNIT * CELL_UNIT`(131072²)。单测里的「包围盒最多缩一格」那条守着它。
+
+#### 加载轻量、下单再生成(2026-12-09,同一天第二轮)
+
+减面之后还有一个大头:**PLY → 454MB OBJ 文本**。这份文本只在**下单上传 /
+导出**时用,却从加载那一刻起一直占着内存。
+
+- **加载**:PLY 走 `deferObjText` —— 直接算体积 / 面积 / 包围盒(标量累加)、
+  对**索引几何**减面(`decimateIndexedGeometry`,不摊三角汤),只留一份
+  `sourceMesh`(positions / indices / colors + `fingerprint`)。
+  `objText` 是**空串**。磁吸孔 / OBJ / ZIP 路径不传 `deferObjText`,行为不变。
+- **下单 / 导出**:`buildBinaryPlyBlob()` 直接写**二进制 PLY**(缩放 + 旋转 +
+  贴底,口径跟 OBJ 导出一样),**不拼大字符串**。
+- 上传上限 **50MB → 300MB**(二进制 PLY 能到 100MB+)。
+- 上传缓存键带上 `sourceMesh.fingerprint`(懒加载没有 objText,不能再用
+  文本长度判「是不是同一个模型」)。
+- **实测**(同一个 280MB ASCII PLY):
+
+| | 旧路径 | **懒加载(ASCII PLY)** | **懒加载(binary PLY)** |
+|---|---|---|---|
+| 加载耗时 | 23.6 s | **16.1 s** | **4.2 s** |
+| 加载峰值内存 | 4.18 GB | **2.16 GB** | **0.6 GB** |
+| 支撑克重 | 121.2 g | 121.3 g | 121.3 g |
+| 导出(下单) | 454MB 文本 + zip | **473 ms / 170MB 二进制 PLY** | 同左 |
+
+- ⚠️ **懒加载模型的 `objText` 是空串** —— 新代码要用模型内容时先看
+  `model.sourceMesh`;导出 / 上传已经处理,磁吸孔不走这条路。
+
+⚠️ **减面后的「检查」结论只作参考** —— 拓扑是对减面网格算的。徽标挂在
+工作台头部,两个视角都看得到。
+
+行为由 `src/test/pricing/pure/decimate.test.ts` 守住(面数上限 / 支撑误差 /
+确定性 / 坏输入 / `maxSupportTriangles` 只有克重与批量传、磁吸孔不传 /
+5% 上浮在两条路上 / 中英文文案)。
+
 #### Worker 挂了就主线程兜底
 
 - worker 源码是一段**自包含**的脚本(只用 `self.onmessage` / `self.postMessage`,
@@ -2578,10 +2694,13 @@ DB 配置行 → PRINT_ALLOW_GUEST_PRICING 环境变量 → 默认(开)
   `/api/print-quote`,拿回服务端 `computePrintQuote(settings, input)` 的结果。
   **服务端算的价才是要收的钱**,客户端算的那个只是预览。
 - **摆在哪** —— **报价弹窗**里(`print-service-quote-dialog.tsx`,2026-11-09
-  之前在右栏那张「提交打印订单」卡里)。**总额 + 一行明细**
-  (克重费 · 后处理费 · 支撑费)。**访客也看得到** —— 弹窗里报价预览在
+  之前在右栏那张「提交打印订单」卡里)。2026-12-09 起**摆在「提交」按钮之前**
+  (已登录:塞进表单的 `beforeActions`;未登录:摆在就地登录框下面)——
+  用户看完表单和总额再点下单。**访客也看得到** —— 弹窗里报价预览在
   「有没有登录」那个分支**外面**,没登录的人照样看得见那个数(开关关着时
   接口回 403,界面摆「登录后可见报价」)。
+- **只摆总额,不摆明细**(2026-11-16) —— 明细(克重费 / 后处理费 / 支撑费)
+  不摆给访客,免得成本结构被反推;明细留在工单上。
 - **支撑没算的时候明说「未计入」** —— 支撑要用户点「包裹支撑」/「置于平面」
   才算出来,没算之前 `supportWeightG` 是 null,支撑费算成 0 ⇒ **那个预估是
   偏低的**。所以那一格写「未计入」,旁边挂一句「支撑还没算 —— 点「包裹支撑」
@@ -2924,6 +3043,262 @@ DB 读失败 ⇒ 显示侧降级到代码常量 + 一条日志
 | 测试 | 守住什么 |
 |---|---|
 | `src/test/storefront/pure/db-catalog.test.ts` | 上架判定(**没有 DB 行 ⇒ 上架** / 只有 `active` 才上架 / 读失败 ⇒ 全部上架)/ 盖名字(非空才盖 / **`description` · `thumbnail` · `leadTimeDays` · `title` 一个字节都不动**)/ 排序(**系列之间按 `WJP_SERIES`** / 系列之内按 `sortOrder` / **没有 DB 行 ⇒ 排最后** / 同值保持原序 / **种子顺序 ⇒ 一个字节都不变**)/ 下架闸门(加购被拒 / 结算被拒 / **不静默跳过那一行**)/ 接口回 **409**(不是 500)/ **没有客户端组件 import 服务端目录模块**(全仓扫)/ `catalog-apply.ts` 不 import `@/db` |
+
+### 商城设计级配置:每件商品自己的风格(2026-12-09)
+
+2026-12-08 加了 `storefront_design`(设计级资料)和逐风格 mask(`style_masks`),但
+**商城每件设计的「风格」还是全局常量** `AI_STYLES` —— 12 件设计长得一模一样的 6 个
+(原图保留 / Q版 / 日漫 / 水彩 / 线稿 / 写实)。工作室两次纠偏:
+
+1. 「这些都不是,而且不要写死,每个产品都有不同配置」
+2. 「不是下拉选择,而是用户自己设置的」
+
+⇒ 风格改成**每件设计自由填写**:名字自己起、加价自己定、各自绑效果模板。
+
+#### 新列 `storefront_design.styles`(jsonb)
+
+```json
+[{ "id": "sty_ab12cd34ef", "name": "金属浮雕", "nameEn": "Metal Relief",
+   "surchargeCents": 500, "maskId": "MASK_..." },
+ { "id": "ai_qversion", "name": "Q版", "surchargeCents": 1500, "maskId": null }]
+```
+
+- **数组顺序 = 商城展示顺序**;空数组 / null = 用全局默认风格列表(行为不变)。
+- **`name` 自由填写**;`surchargeCents` = 这个风格的**加价(分)**,`null` 时
+  回退全局字典(字典里没有的按 0)。
+- **`id`** 是稳定标识:新增行时前端生成 `sty_<10 hex>`;老数据(2026-12-08 的
+  `{styleId, name?, maskId?}`)归一化时 `id = styleId`(兼容,不丢数据)。
+- **`maskId` = 这个风格用哪个效果模板**(`product_effect.id`);空 = 用设计级默认
+  `maskId`(再空 = 商品自带 prompt)。
+- **三级口径**:`styles` → `styleMasks`(2026-12-08 的逐风格 mask 列,保留兼容)→
+  全局默认。实现在 `catalog-apply.ts` 的 `normalizeStyles()` / `applyStyleOverrides()`
+  / `buildDesignAiStyles()`(**纯函数、零 DB**,能进 `unit` project)。
+
+#### 结算必须认得自定义风格(否则「后台能配」= 「结算会炸」)
+
+- `pricing.ts` 的 `calculatePricing()` 解析顺序:**全局字典** → 这件设计的
+  `styles`(`findDesignAiStyle()`)。
+- 设计级配置通过 **`PriceSource.designs`**(handle → 设计配置)传进价格函数
+  —— `price-source.ts` 一次 DB 读里已经有 `designs`(2026-12-08 就为目录读过),
+  这里顺手挂到 `price` 上,不额外查库。
+- **定制生成那条路** `/api/store/ai/transform` 也认自定义风格:
+  客户端带 `productHandle`,服务端 `findAiStyle(id) ?? getStorefrontProduct(handle)`
+  里找;找不到才 400 `UNKNOWN_AI_STYLE`。
+
+#### 后台
+
+`/admin/storefront-designs` → 展开设计 → **「风格（这件商品自己的）」**:
+
+- 每行:**风格名(Input,自由填)** + **加价(元)** + **效果模板(Select)** + 删除
+- 「+ 添加风格」生成 `sty_…` id;不配 = 商城用全局默认的 6 个
+- 加价按**元**填,提交时换算成分(`Math.round(yuan * 100)`)
+
+#### 迁移 / 验证
+
+- `scripts/apply-storefront-design-schema.ts` 幂等补 `style_masks` + `styles` 两列。
+- 生产实测(2026-12-09):写一条 `{id: sty_test1, name: 金属浮雕, surchargeCents: 500}`
+  → 商品接口 `aiStyles` 只回这一条 / `POST /api/store/pricing/calculate` 的
+  `aiStyleCents = 500`(合计 5900 + 500 = 6400)/ 全局风格 `ai_original` 仍是 0
+  → 已还原(`styles=null`)。
+
+### 商城 AI 预览改走 apimart(2026-12-09)
+
+wellapi/lingting 的 token 失效(实测 `/v1/models` → `401 Invalid token`),工作室
+拍板「**不要 wellapi.ai 了,先用 apimart**」。
+
+- `/api/store/ai/transform`:**不再调 `submitLingtingTask`**,改成
+  `dispatchGenerateImage({ model: "apimart_gpt_image", mode: "image_to_image",
+  prompt, imageUrls: [原图], size, batchSize: 1 })`。apimart 是**异步**的 ⇒
+  提交后返 `{ status: "processing", taskId, model }`(同步回图的兜底分支保留)。
+- **新增** `POST /api/store/ai/transform/poll`:登录鉴权;`dispatchQueryImageTask`
+  查上游;**完成时把临时 URL 用 `persistCandidateToR2` 落到 R2** ⇒ 返回
+  `{ status: "completed", previewImageUrl }`(长期地址)。
+- 前端 `custom-workshop`:提交后**每 3 秒轮询、最多 8 分钟**(apimart 实测
+  4~5 分钟出图);`seq` 守卫保证换风格 / 换商品时丢弃旧轮询。
+- 验证(生产):apimart key `/v1/models` 200;`transform` / `transform/poll`
+  未登录都是 401。
+- **其余调用点也一并迁了**(同一天):`submitLingtingTask` / `queryLingtingTask`
+  (gpt-image 订单流 `/api/orders/[token]/upload`、`/regenerate`,画布那一路)
+  **内部实现换成 apimart**,函数名与返回契约(`url` / `task`)不变 ⇒ 调用方零改动:
+  - submit 走 `dispatchGenerateImage`(动态 import,避开 `adapters.ts ↔ 本文件` 的模块环);
+  - `task_…` 走 `dispatchQueryImageTask`,出图后落 R2;
+  - 老的 Lingting task id 直接判失败(上游 token 已失效,别再挂到 deadline);
+  - `isLingtingConfigured()` 语义改成「上游生图已配置」=`isApimartConfigured()`;
+  - 画布轮询上限 **80 秒 → 6 分钟**(apimart 实测 4~5 分钟)。
+
+### 商城 AI 预览记录:关掉窗口也能找回来(2026-12-09)
+
+工作室报的是:**「生成效果图后不小心关闭窗口后找不到对应的记录了」**。
+
+**根因是真的功能缺口** —— 定制工坊的 AI 预览只存在**浏览器内存**里
+(`custom-workshop.tsx` 的 `previewUrl` 是一个 React state)。R2 上明明有那张图,
+但**没有任何一条记录指向它** ⇒ 关掉弹窗 / 关掉窗口 / 换台设备就再也找不回来。
+
+#### 一张新表 `ai_preview`
+
+| 列 | 干什么 |
+|---|---|
+| `user_id` | 归属用户(列表只查自己的) |
+| `status` | `processing` / `completed` / `failed` |
+| `task_id` + `model` | **apimart 的异步任务号** —— 用户关窗口时任务还在跑,靠它查单补落库 |
+| `original_image_url` / `preview_image_url` | R2 永久地址 |
+| `product_handle` / `product_title` | 商品,**标题是快照**(后台改名不影响历史) |
+| `style_id` / `style_name` | 风格,**名字是快照** |
+| `error` | 失败原因(给用户看的简述) |
+| `created_at` / `updated_at` | `updated_at` = 最后一次**查单**时间(节流用) |
+
+- **写入点在 `/api/store/ai/transform`** —— 原图落 R2 之后写一条:
+  - `ai_original` ⇒ 直接 `completed`(效果图 = 原图)
+  - apimart 异步 ⇒ `processing` + `task_id`
+  - 上游同步回图(兜底分支)⇒ `completed`
+- **补落库在 `/api/store/ai/transform/poll`** —— 出图 / 上游报失败时按
+  `task_id` 更新那一条。**用户已经关掉窗口也照样更新**(轮询请求可能正是另一个
+  标签页 / 列表页发的)。
+- **写记录失败不打断生成** —— 上游已经出图了,记不上账只是列表少一条,不该把
+  用户的这次生成弄丢(各调用点都包 try/catch)。
+
+#### 「我的 AI 预览」页 `/account/ai-previews`
+
+- 首屏 RSC 直接查库;头像下拉(**桌面 + 移动端两处**)多一项「AI 预览」。
+- 定制工坊第 2 步底栏有一个「查看生成记录」的链接(点了先把弹窗关掉)。
+- **还在生成中的会自动续上** —— 列表里只要还有 `processing` 的行,客户端每
+  **8 秒**打一次 `GET /api/account/ai-previews`;那个接口内部调
+  `listUserAiPreviews()`,对 `processing` 的行**顺手查一次上游**:
+  出图 ⇒ 拉回 R2 + 落库;上游说失败 ⇒ 标 `failed`;报错 ⇒ 保持原样。
+- **查单节流 15 秒**、一次列表最多查 **3 条** —— 列表页会轮询这个接口,每一轮都
+  打上游会把额度打光。
+- **生成中的卡片先摆原图 + 遮罩**,用户至少知道自己传的是哪张。下载走
+  `fetch → blob`(R2 是跨域的,`<a download>` 对跨域地址不生效)。
+- **时间固定按北京时间渲染**(`Intl.DateTimeFormat` + `timeZone: "Asia/Shanghai"`)
+  —— `toLocaleString()` 会跟机器时区走,服务端 / 客户端算出来的字符串不一样
+  ⇒ hydration mismatch。
+
+#### 迁移脚本(**只写,不跑**)
+
+`scripts/apply-ai-preview-schema.ts`(幂等 / `--dry-run` / **不播种任何一行**
+—— 跑完线上行为一个字节都不变,用户下一次生成才会有记录)。
+
+```bash
+pnpm migrate:apply-ai-preview   # = tsx scripts/apply-ai-preview-schema.ts
+```
+
+**不代跑** —— 工作室的库由工作室自己执行。**没跑之前页面不 500** ——
+`listUserAiPreviews()` 读失败会记一条日志、返回空列表(渲染空状态)。
+
+#### 行为由单测守住
+
+`src/test/storefront/pure/ai-preview.test.ts`:表结构 / 两个索引 / 生图接口
+落库(带 `task_id`)/ 轮询补落库 / 列表只查自己的 + 查单节流 / 接口 401 /
+页面未登录跳登录 / 头像下拉 + 工坊里的入口 / 生成中轮询 / 迁移脚本幂等不播种。
+
+### 商城 AI 预览轮询:反代超时回 HTML 504(2026-12-16)
+
+工作室报的是 `Unexpected token '<', "<html> <h"... is not valid JSON` ——
+定制工坊轮询 `/api/store/ai/transform/poll` 时客户端 `res.json()` 炸了。
+
+**根因**:主机 nginx(`/etc/nginx/conf.d/aimake3d.com.conf`)没配超时,
+默认 `proxy_read_timeout 60s`。上游 apimart 偶尔响应慢,或者 `poll` 一次里
+`persistCandidateToR2` 下载大图(自带 60s 超时)叠加查单,就会超过 60s ⇒
+nginx 回 **HTML 504 页** ⇒ 客户端 `await res.json()` 抛 `Unexpected token '<'`。
+
+#### 四处修法
+
+1. **nginx 超时放宽** —— `proxy_read_timeout 300s` / `proxy_send_timeout 300s`
+   / `proxy_connect_timeout 30s`,`client_max_body_size` 32m → 64m。
+   改完 `nginx -t && systemctl reload nginx`。
+   (生产已改,备份 `aimake3d.com.conf.bak.20261216`)
+2. **上游 fetch 加超时** —— `adapters.ts` 的 `submitApimartTask` 30s、
+   `queryApimartTask` 15s(`AbortSignal.timeout`)⇒ 上游挂起不会一直拖到
+   nginx 掐断,而是抛 `TimeoutError` 被包成 JSON。
+3. **临时查询失败不误杀记录** —— `GenerateImageResult.retryable?: boolean`;
+   `createApimartAdapter.queryTask` 的 catch 里对超时 / 网络 / 5xx 标
+   `retryable: true`。`poll/route.ts` 遇到 `failed && retryable` 回
+   `{status:"processing"}` 200,**不**调 `failAiPreviewByTaskId`。
+   上游明确说任务失败时**不**带 `retryable`,照旧标失败。
+4. **前端安全解析 JSON** —— `custom-workshop.tsx` 的 `readJsonSafely()`
+   先看 content-type / 文本起始字符,不是 JSON 就返 null:
+   - 轮询拿到 HTML / 5xx ⇒ 本轮跳过继续下一轮(401 仍报登录失效)
+   - 首次 transform 拿到 HTML ⇒ 抛「服务繁忙,请稍后重试」/ 带状态码的
+     友好文案,不再把 `<html>` 甩给用户
+
+#### 行为由单测守住
+
+`src/test/image-gen/pure/apimart-adapter.test.ts`:查询带 `AbortSignal` /
+上游 5xx · 超时 ⇒ `retryable: true` / 上游明确失败不带 `retryable`。
+
+### 商城 AI 预览图水印(2026-12-16)
+
+工作室要求给商城 AI 生成的效果图加水印（防止被拿去滥用 / 冒充原图）。
+
+#### 口径
+
+- **只给 AI 生成的效果图加水印** —— 用户上传的原图、`ai_original` 直通
+  （不调 AI，直接回原图）**都不带水印**。
+- **水印内容** `Mooncoda | aimake3d.com`（`WATERMARK_TEXT`，放在
+  `src/features/storefront/lib/image-watermark.ts`）。
+- **平铺 + 半透明白字 + 深色投影** —— 砖墙式铺满整张图，不是只放角落
+  （只放角落一裁就没了）。宽度 ≥ 1400 用 64 号字体，否则用 32 号。
+- **保留原格式** —— JPEG → JPEG（quality 90），其余可解码格式 → PNG。
+- **字体是仓库自带的 bitmap 字体**（`public/watermark/open-sans-{32,64}-white.{fnt,png}`，
+  从 `@jimp/plugin-print` 拷入，随 `public/` 进部署产物）—— 不联网、不用系统
+  字体。bitmap 字体只有 ASCII 字形 ⇒ **水印文案别改成中文**（会画不出来）。
+- **解不了就原样保存** —— WebP / SVG / 空数据 / 坏数据 / 水印步骤抛错时返回
+  原图字节并标 `watermarked: false`，入口处记一条 warn 日志；**不因为加水印
+  失败把用户的图弄丢**。
+
+#### 落在哪儿
+
+- **`persistWatermarkedPreviewToR2()`**（`src/features/storefront/lib/ai-preview-persist.ts`）
+  —— 跟全局 `persistCandidateToR2` 同签名（上游临时 URL → 下载 → 加水印 →
+  上传 R2 → 返回永久地址）。
+- **全局 `persistCandidateToR2` 一个字没改** —— 打印订单 / 画布等链路共用它，
+  这次水印不该波及那些地方。
+- **三个持久化点都换成带水印入口**：
+  - `POST /api/store/ai/transform` 的同步回图兜底分支
+  - `POST /api/store/ai/transform/poll` 出图分支
+  - `ai-preview-store.ts` 的 `reconcileProcessingPreviews`（列表页后台补落库）
+- **`ai_original` 与用户上传原图走 `persistBase64ToR2`** ⇒ 不带水印。
+- **历史已存的预览图不会被补加水印**（只在落 R2 那一刻处理）。
+
+#### 行为由单测守住
+
+`src/test/storefront/pure/image-watermark.test.ts`:字体资产在仓库里 / 水印
+文案是 ASCII / 真跑一遍纯色图 ⇒ 像素被改且四个象限都有改动（平铺）/
+JPEG 输入 → JPEG 输出 / 大图用大号字体 / WebP · 空数据 · 坏数据原样返回 /
+三个持久化点都走带水印入口且不再调无水入口 / 全局 `persistCandidateToR2`
+未被改写 / `ai_original` 与用户原图不经过水印入口。
+
+### image-gen 任务推进:前端轮询 + Inngest + cron 三保险(2026-12-09)
+
+**事故**:`/image-gen` 提交后前端 5 分钟超时,上游其实 **4 分 51 秒**才出图 ⇒ 用户看到
+「生成超时」,任务其实成功了(`image_job.status=completed`)。
+
+**根因**:任务只靠前端 `/api/image/task/[id]` 推进;用户关页面 / 超时之后没人推进
+⇒ `image_job` 永远停在 `processing`(上游已出图)。
+
+#### 三处改动
+
+| 位置 | 改什么 |
+|---|---|
+| 前端 `public-image-gen-view.tsx` | `POLL_TIMEOUT` 300000 → **900000**(15 分钟) |
+| Inngest `submitImageGenJob`(`src/inngest/functions.ts`) | dispatch 之后 `step.sleep("15s")` + `step.run(advanceImageGenJob)` 轮询到终态(最多 40 次 ≈ 10 分钟) |
+| cron 边车(`docker/cron.mjs` + `docker-compose.yml`) | 支持 `CRON_TARGETS`(多目标);每 **2 分钟**依次打 `/api/jobs/credits/expire`、`/api/jobs/orders/advance`、**`/api/jobs/image-jobs/advance`** |
+
+#### 新接口 `POST /api/jobs/image-jobs/advance`
+
+- `Authorization: Bearer <CRON_SECRET>`(跟其它 `/api/jobs/*` 一致)。
+- 扫 `image_job` 里 `status='processing'` + `task_id` 非空 + 最近 24 小时创建的行
+  (最多 30 条),逐条调 **`advanceImageGenJob()`** —— 跟前端轮询**同一份逻辑**,
+  不存在两套口径。
+- 单条失败不影响其它任务;返回 `{ scanned, advanced, failed }`。
+
+⚠️ **备案被拦期间 Inngest 云端回调进不来** ⇒ `INNGEST_EVENT_KEY` 临时注释掉
+(`inngest.send` 抛错 → `submit.ts` 的 `after()` 兜底),cron 照常每 2 分钟推进;
+备案恢复后在 Inngest Dashboard Sync App `saas-template`,再把 key 打开。
+
+✅ **2026-12-16 已恢复**:备案通过后把 `/root/web/.env` 的 `INNGEST_EVENT_KEY`
+取消注释、`docker compose up -d` 重建容器,实测 `app/hello-world` 事件发到
+Inngest 云端 → 云端回调 `/api/inngest` → 函数执行并打出日志。
 
 ### 优惠码(订单级)(2026-11-08)
 
@@ -3342,6 +3717,88 @@ sha256 不可逆,但**用户表是有限的** —— 把表里每个 userId 都�
 `CommonPrefixes`(子目录)+ `Contents`(本层文件)。不传 delimiter 的话一次会把这个
 前缀下**所有**子目录的文件全倒出来。翻页用不透明的 `NextContinuationToken`,
 原样传回去。
+
+#### ⚠️ 预签名上传不能带「空 body 的 CRC32」(2026-12-09 线上故障)
+
+现象:提交打印订单时 `PUT ...r2.cloudflarestorage.com/...zip` →
+`net::ERR_CONNECTION_CLOSED` / `TypeError: Failed to fetch`;请求 URL 里能看到
+`x-amz-checksum-crc32=AAAAAA==`、`x-amz-sdk-checksum-algorithm=CRC32`。
+
+- **根因** —— `@aws-sdk/client-s3` ≥ 3.729 默认
+  `requestChecksumCalculation: "WHEN_SUPPORTED"`。`getSignedUrl()` 签
+  **PutObject** 时会先算一次 CRC32,但预签名这一刻**没有 body** ⇒ 算出来的是
+  空串的校验和(`AAAAAA==`)并**签进 URL**。浏览器随后 PUT 真文件时,R2 拿这个
+  签好的值去核对 body ⇒ 对不上 ⇒ **直接断连接**。
+- **修法** —— S3Client 配置加 `requestChecksumCalculation: "WHEN_REQUIRED"` +
+  `responseChecksumValidation: "WHEN_REQUIRED"`(**三处客户端都要**:
+  `image-gen/lib/r2.ts` / `storage/providers/s3.ts` /
+  `api/upload/presigned/route.ts`)。
+- **完整性仍有保障** —— `Content-Length` 是**签进 URL** 的
+  (`X-Amz-SignedHeaders`),声明多大就必须传多大。
+- 单测:`src/test/storage/pure/r2-presign-checksum.test.ts`(真签一个 URL,
+  断言没有那两个参数)。
+
+#### 大模型分片上传(2026-12-09,同一个上传故障的第二层)
+
+现象:改成单次 PUT(不带 checksum)后,**170MB 的模型**还是
+`net::ERR_CONNECTION_CLOSED`。实测:
+
+- 服务器 → R2 只有 **~0.4 MB/s**(50MB 用了 **127.9 秒**);
+- Cloudflare 对**单次请求**有 **100MB** 上传上限(免费 / Pro);
+- 单连接挂几分钟,中途抖一下就全废。
+
+⇒ **> 80MB 走 S3 分片上传**:
+
+- 建任务(`CreateMultipartUpload`)→ 每片 **8MB** 预签名
+  (`UploadPart`,`ContentLength` 签进去)→ 客户端**并发 3** 上传、每片失败
+  重试 3 次 → 服务端 `ListParts` 收 ETag → `CompleteMultipartUpload`。
+- **服务端不采信客户端交的 ETag** —— 浏览器跨域读 `ETag` 要桶配
+  `Access-Control-Expose-Headers`,而我们的凭据没有 `GetBucketCors` 权限
+  (实测 AccessDenied)。`ListParts` 拿到的才是真的。
+- **失败要 abort** —— 签分片失败、完成失败、客户端中途失败都会
+  `AbortMultipartUpload`,不然分片一直计费。abort 路由**幂等**(任务不存在也算成功)。
+- 归一化:`objectKey` 必须属于调用者分区(`isOwnModelUrl`),别人的键 403。
+- 提交按钮上显示 **上传百分比**(`uploadPercent`)。170MB 在慢链路上要几分钟,
+  只摆「提交中…」用户会以为卡死。
+- 门槛 / 分片大小 / 上限只有一份:`print-quote/lib/upload-limits.ts`
+  (80MB / 8MB / 300MB)。
+- **实测 R2 分片**(生产容器里):10MB(6MB + 4MB)→ 建任务 → 两片 PUT →
+  Complete → Head `ContentLength=10485760`,全过。
+- ⚠️ **还剩一步**:桶上「未完成分片 N 天后自动清理」的生命周期规则 ——
+  依赖 Cloudflare 后台(我们的凭据改不了)。
+- 单测:`src/test/print-quote/pure/multipart-upload.test.ts`。
+
+#### NAS 存储（2026-12-10）—— 浏览器 → 本站 → WebDAV 写 NAS
+
+工作室要把模型落到自己的 NAS（飞牛 fnOS）。NAS 只开了公网 WebDAV，**不能让浏览器直传**
+（账号会进前端、WebDAV 不发 CORS、NAS 直接暴露）。链路改成：
+
+```
+浏览器分片 PUT 本站 /api/print-orders/upload-chunk
+  → 服务端按偏移写 /tmp 临时文件
+  → upload-complete 触发后台 WebDAV PUT 到 NAS
+  → 客户端轮询 /api/print-orders/upload-status 直到 done
+  → 建单时 modelUrl = 本站代理 /api/print-orders/model/<HMAC token>
+```
+
+- **开关**：配了 `NAS_WEBDAV_URL` + `NAS_WEBDAV_USERNAME` + `NAS_WEBDAV_PASSWORD`
+  （+ `BETTER_AUTH_SECRET` 或 `NAS_MODEL_TOKEN_SECRET`）就走 NAS；否则继续走 R2（零回归）。
+- **分片**：8MB/片、并发 3、每片重试 3 次；`upload-url` 返回 `storage:"nas"` 和
+  `/api/print-orders/upload-chunk` 的 part URL。会话在**进程内 Map**（单实例自托管），
+  临时文件 TTL 3 小时，完成 / 失败 / 超时都删；进程重启会丢「传了一半」的会话。
+- **服务器临时目录**默认 `os.tmpdir()/mooncoda-nas-uploads`，可用 `NAS_UPLOAD_TMP_DIR`
+  指到数据盘（生产 `/tmp` 在 overlay，注意 8GB 磁盘）。
+- **下载链接用相对地址**（`/api/print-orders/model/<token>`），后台在哪个域名/端口打开
+  就解析到哪 —— 备案被拦期间用 IP:端口 访问也能下载。要绝对地址就配 `NAS_MODEL_URL_BASE`。
+- **token = base64url(objectKey) + "." + HMAC-SHA256(secret, base64url(objectKey))`**，
+  长期有效（工作室可能过几天才下载）。下载路由从 NAS 流式转发，带
+  `Content-Disposition: attachment`。
+- **归属校验**：`isOwnNasModelUrl()` 按 `printOrderPrefix(userId)` 分区 + 逐字符比对
+  服务端签出的 URL；建单时 `nasObjectExists()` 做 HEAD。
+- **飞牛注意**：需要 fnOS 1.1.14+ 且打开「允许通过 FN Connect 远程访问 WebDAV」；
+  HTTP(5005) 和 HTTPS(5006) 都要开；地址是 `dav.<FN-ID>.fnos.net`（不是
+  `fnos.net/<id>:5006` 那个门户）。实测 MKCOL/PUT/GET/HEAD/DELETE 全通。
+- **不做 R2 兜底**：NAS 写失败直接报错让用户重试（工作室口径：模型必须落在 NAS）。
 
 #### 公开链接 ≠ 下载链接
 

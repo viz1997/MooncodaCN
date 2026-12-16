@@ -11,6 +11,8 @@
  * 个 HTTP 请求周期内"完成 dispatch。
  */
 
+import { after } from "next/server";
+
 import { inngest } from "@/inngest/client";
 import { logger } from "@/lib/logger";
 
@@ -39,9 +41,25 @@ export async function triggerImageGenSubmit(
   } catch (err) {
     logger.warn(
       { err, jobId },
-      "Inngest send 失败，降级到同步 dispatchImageGenerationJob（未配 INNGEST_EVENT_KEY 或 dev server 未启动？）"
+      "Inngest send 失败，降级到后台 dispatchImageGenerationJob（未配 INNGEST_EVENT_KEY 或 dev server 未启动？）"
     );
-    await dispatchImageGenerationJob({ jobId, input });
+    /**
+     * 2026-12-08：**不要在 HTTP 请求里同步跑上游**。
+     *
+     * 生产没配 Inngest 时会走这条兜底；上游生图要几十秒，请求一旦超过反向
+     * 代理的超时（约 60s），前端就收到「生图超时」。改成 `after()` 在**响应
+     * 发出之后**再跑 —— 接口立刻返回 taskId，前端用 `/api/image/task/[id]`
+     * 轮询拿结果。
+     *
+     * 不在请求上下文（脚本 / 测试）时 `after()` 会抛 ⇒ 退回同步跑一遍。
+     */
+    try {
+      after(async () => {
+        await dispatchImageGenerationJob({ jobId, input });
+      });
+    } catch {
+      await dispatchImageGenerationJob({ jobId, input });
+    }
     return { mode: "sync" };
   }
 }

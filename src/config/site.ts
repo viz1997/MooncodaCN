@@ -59,6 +59,15 @@ export const siteConfig = {
   /** 中文站点名（页面标题 / 邮件签名使用） */
   nameZh: "Mooncoda 梦可达",
 
+  /** 备案主体公司名称（页脚版权 / 备案信息使用） */
+  companyName: "中山市梦可达科技有限公司",
+
+  /** ICP 备案号 */
+  icpNumber: "粤ICP备2026207462号",
+
+  /** 工信部备案查询地址（ICP 备案号必须链接到官方站点） */
+  icpUrl: "https://beian.miit.gov.cn/",
+
   /** 站点描述（SEO + OG 共用） */
   description:
     "Mooncoda 梦可达 — WJP 全彩 3D 打印专家，宠物徽章、钥匙扣、冰箱贴、手办等一件定制、一件发货。",

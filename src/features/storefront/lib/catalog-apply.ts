@@ -41,11 +41,15 @@
 
 import { WJP_SERIES } from "@/features/marketing/components/storefront/wjp-store-data";
 
-import type { StorefrontProduct } from "../types";
+import type { AiStyle, StorefrontProduct } from "../types";
 import type {
   CatalogSource,
   CatalogTypeConfig,
   CatalogTypeRow,
+  StorefrontDesignConfig,
+  StorefrontDesignRow,
+  StorefrontStyleConfig,
+  StorefrontStyleRowInput,
 } from "./catalog-source-types";
 
 /** 「上架」那个字面值 —— DB 里只有它算上架 */
@@ -61,15 +65,161 @@ function normalizeText(value: string | null | undefined): string | null {
   return text ? text : null;
 }
 
+/** 图片列表归一化 —— 空数组 / 全空串 ⇒ `null`(= 没配) */
+function normalizeImages(
+  value: readonly string[] | null | undefined
+): string[] | null {
+  if (!value) return null;
+  const images = value
+    .map((entry) => (entry ?? "").trim())
+    .filter((entry) => entry.length > 0);
+  return images.length > 0 ? images : null;
+}
+
+/** 逐风格的效果模板归一化 —— 空对象 / 全空串 ⇒ `null`(= 没配) */
+function normalizeStyleMasks(
+  value: Record<string, unknown> | null | undefined
+): Record<string, string> | null {
+  if (!value || typeof value !== "object") return null;
+  const out: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const styleId = key.trim();
+    const maskId = typeof raw === "string" ? raw.trim() : "";
+    if (styleId && maskId) out[styleId] = maskId;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * 设计级的**风格列表**归一化（2026-12-09）
+ *
+ * 兼容两种形状：
+ * - 新（自由填写）：`{ id, name, nameEn?, surchargeCents?, maskId? }`
+ * - 老（2026-12-08 字典风格）：`{ styleId, name?, maskId? }` ⇒ `id = styleId`
+ *
+ * 只认有 id 的条目、按 id 去重；空数组 ⇒ `null`(= 没配 ⇒ 全局默认)。
+ */
+function normalizeStyles(
+  value: readonly StorefrontStyleRowInput[] | null | undefined
+): StorefrontStyleConfig[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const out: StorefrontStyleConfig[] = [];
+  for (const entry of value) {
+    const id = (entry?.id ?? entry?.styleId ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: normalizeText(entry?.name),
+      nameEn: normalizeText(entry?.nameEn),
+      surchargeCents:
+        typeof entry?.surchargeCents === "number" &&
+        Number.isFinite(entry.surchargeCents) &&
+        entry.surchargeCents >= 0
+          ? Math.round(entry.surchargeCents)
+          : null,
+      maskId: normalizeText(entry?.maskId),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
+/**
+ * 把设计级的风格列表盖到全局风格字典上（2026-12-09）
+ *
+ * - 没配 `styles` ⇒ 原样返回全局字典（今天那 6 个风格，行为不变）
+ * - 配了 ⇒ **按配置的顺序 / 子集**输出；名字、加价都可以**自由填**
+ * - `id` 在字典里有 ⇒ 用它当底（prompt / 尺寸 / swatch / 默认加价）
+ * - `id` 是自定义的（`sty_…`）⇒ 用一套中性默认值
+ *
+ * ⚠️ 结算按 `surchargeCents` 算钱（`pricing.ts`）—— 这里产出的就是那份数。
+ */
+export function applyStyleOverrides(
+  dictionary: readonly AiStyle[],
+  styles: readonly StorefrontStyleConfig[] | null | undefined,
+  fallbackMaskId: string | null
+): AiStyle[] {
+  if (!styles || styles.length === 0) {
+    return [...dictionary];
+  }
+  const byId = new Map(dictionary.map((style) => [style.id, style]));
+  const out: AiStyle[] = [];
+  for (const config of styles) {
+    const base = byId.get(config.id);
+    out.push({
+      id: config.id,
+      name: normalizeText(config.name) ?? base?.name ?? config.id,
+      nameEn:
+        normalizeText(config.nameEn) ??
+        base?.nameEn ??
+        normalizeText(config.name) ??
+        config.id,
+      prompt: base?.prompt ?? "",
+      surchargeCents:
+        typeof config.surchargeCents === "number" && config.surchargeCents >= 0
+          ? config.surchargeCents
+          : (base?.surchargeCents ?? 0),
+      outputSize: base?.outputSize ?? "1024x1024",
+      swatch: base?.swatch ?? "#9CA3AF",
+      estimatedLatencySec: base?.estimatedLatencySec ?? 0,
+      maskId: normalizeText(config.maskId) ?? fallbackMaskId,
+    });
+  }
+  return out.length > 0 ? out : [...dictionary];
+}
+
+/**
+ * 从 DB 的行造一份**设计级**配置表(handle → 配置)
+ *
+ * **纯函数** —— 只吃行。空串 / 空数组一律归一化成 `null`(= 没配)。
+ */
+export function buildDesignConfigs(
+  rows: readonly StorefrontDesignRow[]
+): Map<string, StorefrontDesignConfig> {
+  const designs = new Map<string, StorefrontDesignConfig>();
+  for (const row of rows) {
+    if (!row.handle) continue;
+    designs.set(row.handle, {
+      handle: row.handle,
+      title: normalizeText(row.title),
+      titleEn: normalizeText(row.titleEn),
+      subtitle: normalizeText(row.subtitle),
+      subtitleEn: normalizeText(row.subtitleEn),
+      description: normalizeText(row.description),
+      thumbnail: normalizeText(row.thumbnail),
+      coverUrl: normalizeText(row.coverUrl),
+      images: normalizeImages(row.images),
+      badge: normalizeText(row.badge),
+      leadTimeDays:
+        typeof row.leadTimeDays === "number" && Number.isFinite(row.leadTimeDays)
+          ? row.leadTimeDays
+          : null,
+      isActive: typeof row.isActive === "boolean" ? row.isActive : null,
+      sortOrder:
+        typeof row.sortOrder === "number" && Number.isFinite(row.sortOrder)
+          ? row.sortOrder
+          : null,
+      maskId: normalizeText(row.maskId),
+      styleMasks: normalizeStyleMasks(row.styleMasks),
+      styles: normalizeStyles(row.styles),
+    });
+  }
+  return designs;
+}
+
 /**
  * 从 DB 的行造一份目录来源
  *
  * **纯函数** —— 不知道 DB 在哪儿,只吃行。
+ *
+ * `designs` 是**设计级**覆盖(2026-12-08),可选 —— 不传 = 没有设计级覆盖。
  */
 export function buildCatalogSource(
   rows: readonly CatalogTypeRow[],
   degraded = false,
-  readError: string | null = null
+  readError: string | null = null,
+  designs?: ReadonlyMap<string, StorefrontDesignConfig>
 ): CatalogSource {
   const types = new Map<string, CatalogTypeConfig>();
   for (const row of rows) {
@@ -82,12 +232,19 @@ export function buildCatalogSource(
       accent: normalizeText(row.accent),
     });
   }
-  return { types, degraded, readError };
+  // ⚠️ `exactOptionalPropertyTypes: true` —— 不能给可选的 `designs` 显式赋
+  // `undefined`。没有设计级覆盖时**整个键都不带**(而非 `designs: undefined`)。
+  return designs
+    ? { types, designs, degraded, readError }
+    : { types, degraded, readError };
 }
 
-/** 空目录(读失败时的兜底)—— 一切都按代码常量走 */
-export function emptyCatalogSource(readError: string | null): CatalogSource {
-  return buildCatalogSource([], true, readError);
+/** 空目录(读失败时的兜底)—— 型号配置按代码常量走,设计级覆盖保留 */
+export function emptyCatalogSource(
+  readError: string | null,
+  designs?: ReadonlyMap<string, StorefrontDesignConfig>
+): CatalogSource {
+  return buildCatalogSource([], true, readError, designs);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -159,6 +316,105 @@ export function applyCatalogConfig(
 }
 
 /* -------------------------------------------------------------------------- */
+/*  设计级(2026-12-08)                                                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 这件设计**在不在架上**(设计级)
+ *
+ * | DB 里 | 结果 |
+ * |---|---|
+ * | **没有这一行** / `isActive` 是 null | **上架** —— 回退代码默认 |
+ * | `isActive === true` | 上架 |
+ * | `isActive === false` | **下架** |
+ */
+export function isDesignActive(
+  handle: string,
+  source: CatalogSource
+): boolean {
+  const config = source.designs?.get(handle);
+  if (!config) return true;
+  if (config.isActive === null) return true;
+  return config.isActive;
+}
+
+/**
+ * 这件设计的风格列表（2026-12-09）
+ *
+ * 三级口径（从新到旧）：
+ * 1. `styles`（每件设计自己的风格列表）
+ * 2. `styleMasks`（2026-12-08 的逐风格 mask 列，保留兼容）
+ * 3. 全局默认（`item.aiStyles`，12 件设计同一套）
+ */
+function buildDesignAiStyles(
+  item: StorefrontProduct,
+  config: StorefrontDesignConfig
+): AiStyle[] {
+  const fallbackMaskId = config.maskId ?? item.maskId ?? null;
+  if (config.styles && config.styles.length > 0) {
+    return applyStyleOverrides(item.aiStyles, config.styles, fallbackMaskId);
+  }
+  if (config.styleMasks) {
+    return item.aiStyles.map((style) => ({
+      ...style,
+      maskId: config.styleMasks?.[style.id] ?? style.maskId ?? null,
+    }));
+  }
+  return item.aiStyles;
+}
+
+/**
+ * 把后台配的**设计级资料**盖到一件设计上(2026-12-08)
+ *
+ * 盖的是:`title` / `titleEn` / `subtitle` / `subtitleEn` / `description` /
+ * `thumbnail` / `images` / `badge` / `leadTimeDays`,以及 `coverUrl` →
+ * `originalPhoto`。
+ *
+ * **逐字段兜底** —— 哪一列是 null,就用回代码常量(`mock-catalog.ts`)那个值。
+ * 没配(或整行不存在)就原样返回。
+ */
+export function applyDesignConfig(
+  item: StorefrontProduct,
+  source: CatalogSource
+): StorefrontProduct {
+  const config = source.designs?.get(item.handle);
+  if (!config) return item;
+
+  const next: StorefrontProduct = {
+    ...item,
+    title: config.title ?? item.title,
+    titleEn: config.titleEn ?? item.titleEn,
+    subtitle: config.subtitle ?? item.subtitle,
+    subtitleEn: config.subtitleEn ?? item.subtitleEn,
+    description: config.description ?? item.description,
+    thumbnail: config.thumbnail ?? item.thumbnail,
+    images: config.images ? [...config.images] : item.images,
+    originalPhoto: config.coverUrl ?? item.originalPhoto,
+    badge: config.badge ?? item.badge,
+    leadTimeDays: config.leadTimeDays ?? item.leadTimeDays,
+    maskId: config.maskId ?? item.maskId ?? null,
+    aiStyles: buildDesignAiStyles(item, config),
+  };
+
+  // 没变就原样返回(省一次重渲染)
+  const unchanged =
+    next.title === item.title &&
+    next.titleEn === item.titleEn &&
+    next.subtitle === item.subtitle &&
+    next.subtitleEn === item.subtitleEn &&
+    next.description === item.description &&
+    next.thumbnail === item.thumbnail &&
+    next.images === item.images &&
+    next.originalPhoto === item.originalPhoto &&
+    next.badge === item.badge &&
+    next.leadTimeDays === item.leadTimeDays &&
+    next.maskId === item.maskId &&
+    next.aiStyles === item.aiStyles;
+
+  return unchanged ? item : next;
+}
+
+/* -------------------------------------------------------------------------- */
 /*  排序                                                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -187,9 +443,32 @@ function sortWeight(item: StorefrontProduct, source: CatalogSource): number {
 }
 
 /**
+ * 这个设计的**设计级**排序权重(2026-12-08)
+ *
+ * 后台在 `/admin/storefront-designs` 里给每件设计填的 `sortOrder`。
+ *
+ * **没有这一行 / 没填 ⇒ 排最后**(`Number.MAX_SAFE_INTEGER`)——
+ * ⇒ **设计级排在型号级前面**:工作室在后台给某几件设计排了序,它们就排到
+ * 那组的前面;没排的落到后面(同组内仍按型号级 `sortOrder` + 代码原序)。
+ *
+ * ⚠️ 空表时**所有设计都是 `MAX_SAFE_INTEGER`** ⇒ 设计级这一层全是平局
+ * ⇒ 退化成「型号级排序 + 代码原序」= **今天的样子一个字节都不变**。
+ */
+function designWeight(item: StorefrontProduct, source: CatalogSource): number {
+  const config = source.designs?.get(item.handle);
+  return config?.sortOrder ?? Number.MAX_SAFE_INTEGER;
+}
+
+/**
  * 目录排序 —— **系列之间**按 `WJP_SERIES`,**系列之内**按后台的 `sortOrder`
  *
- * 同一个 `sortOrder` ⇒ 保持代码里的原序(用原下标兜底)。
+ * 系列之内的层级(从粗到细):
+ *
+ * 1. **设计级** `sortOrder`(2026-12-08,没有 ⇒ 排最后)
+ * 2. **型号级** `sortOrder`
+ * 3. 代码里的原序
+ *
+ * 同一个 `sortOrder` ⇒ 保持上层的原序(用原下标兜底)。
  */
 export function sortCatalogItems(
   items: readonly StorefrontProduct[],
@@ -200,6 +479,8 @@ export function sortCatalogItems(
     .sort((a, b) => {
       const rank = seriesRank(a.item.seriesId) - seriesRank(b.item.seriesId);
       if (rank !== 0) return rank;
+      const design = designWeight(a.item, source) - designWeight(b.item, source);
+      if (design !== 0) return design;
       const weight = sortWeight(a.item, source) - sortWeight(b.item, source);
       if (weight !== 0) return weight;
       return a.index - b.index;

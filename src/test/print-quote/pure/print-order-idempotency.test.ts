@@ -485,7 +485,7 @@ describe("建单幂等 —— 客户端重试不留孤儿 R2 对象", () => {
       "if (cached && cached.key === key) return cached.result;"
     );
     // 提交时用的是**带缓存**的那个
-    expect(code).toContain("await uploadModelFileCached(model)");
+    expect(code).toContain("uploadModelFileCached(model");
   });
 });
 

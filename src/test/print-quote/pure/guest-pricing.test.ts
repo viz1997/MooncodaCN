@@ -247,15 +247,17 @@ describe("访客可见计价 —— 工具页那个预估报价", () => {
     expect(flat(code)).toContain("<PrintServiceQuotePreview input={input}");
   });
 
-  it("访客也能看到那个数 —— 弹窗对没登录的人也摆报价", () => {
+  it("访客也能看到那个数 —— 没表单时摆在就地登录框下面", () => {
     const code = stripComments(read(QUOTE_DIALOG));
 
-    // 报价预览在「有没有登录」那个分支**外面** —— 访客也看得到
-    const previewAt = code.indexOf("<PrintServiceQuotePreview");
-    const guestBranch = code.indexOf("isLoggedIn ? (");
-    expect(previewAt).toBeGreaterThan(-1);
-    expect(guestBranch).toBeGreaterThan(-1);
-    // 预览在分支之前 ⇒ 访客路径也走得到它
-    expect(previewAt).toBeLessThan(guestBranch);
+    // 2026-12-09:已登录时报价塞进表单的 `beforeActions`(下单按钮之前);
+    // 未登录时没有表单,摆在登录框下面 —— 两条路都能看到。
+    expect(code).toContain("const quotePreview = (");
+    expect(code).toContain("beforeActions={quotePreview}");
+    const guestSlot = code.indexOf("{!isLoggedIn ?");
+    expect(guestSlot).toBeGreaterThan(-1);
+    expect(code.slice(guestSlot, guestSlot + 200)).toContain("quotePreview");
+    // 仍在 DialogContent 里
+    expect(guestSlot).toBeLessThan(code.indexOf("</DialogContent>"));
   });
 });

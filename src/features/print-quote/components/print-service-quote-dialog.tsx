@@ -14,18 +14,19 @@
  * ```
  * /tools/workbench
  *   → 量好模型 → 视口底下那条控制条上点「报价」
- *   → 弹窗:预估报价(服务端算的)+ 下单表单
+ *   → 弹窗:下单表单 + 预估报价(服务端算的,**在下单按钮之前**)
  *   → 提交 → 服务端重算报价 + 建一张 print_order
  *   → 跳 /account/print-orders/{orderNo} —— 钱在那儿付
  * ```
  *
  * ## 弹窗里摆什么
  *
- * - **预估报价**(`PrintServiceQuotePreview`)—— 问服务端要的(`POST
- *   /api/print-quote`),不是本地算的;访客能不能看由后台 `/admin/print-pricing`
- *   的「访客可见计价」开关决定
  * - **下单表单**(`PrintServiceOrderForm`)—— 称呼 / 电话 / 备注 / 收货地址 /
  *   交期 / 优惠码 / 支付方式 + 提交
+ * - **预估报价**(`PrintServiceQuotePreview`)—— 问服务端要的(`POST
+ *   /api/print-quote`),不是本地算的;访客能不能看由后台 `/admin/print-pricing`
+ *   的「访客可见计价」开关决定。**摆在弹窗最下面**(2026-12-09 工作室要求):
+ *   先填表,最后看总额。
  *
  * 没登录时**不摆表单** —— 工单要挂在账号名下,模型文件也落到用户自己的 R2
  * 分区里。但这一格**不是**一个把人赶走的「去登录」按钮,而是**就地登录**
@@ -129,6 +130,12 @@ export type PrintServiceQuoteDialogProps = {
   phase: "idle" | "submitting";
   /** 上一次失败的文案 */
   error: string | null;
+  /**
+   * 分片上传进度(0-100)—— null = 没在传(2026-12-09)
+   *
+   * 170MB 的模型要传几分钟,只摆一个「提交中…」用户会以为卡死了。
+   */
+  uploadPercent?: number | null | undefined;
   /** 选中的收款通道 —— null = 让服务端挑第一个可用的 */
   channel: string | null;
   onChannelChange: (channel: string) => void;
@@ -162,6 +169,7 @@ export function PrintServiceQuoteDialog({
   isLoggedIn,
   signInUrl,
   onSubmit,
+  uploadPercent,
 }: PrintServiceQuoteDialogProps) {
   const t = useTranslations("PrintQuote");
   const container = useAtelierContainer();
@@ -252,6 +260,25 @@ export function PrintServiceQuoteDialog({
     setCouponError(null);
   }, []);
 
+  /**
+   * 预估报价那一块 —— 两个位置(2026-12-09)
+   *
+   * - **已登录**：塞进下单表单的 `beforeActions` —— 在**提交按钮之前**
+   *   (工作室的要求:「位置错了,应该在下单之前」)
+   * - **未登录**：没有表单,摆在就地登录框下面
+   */
+  const quotePreview = (
+    <PrintServiceQuotePreview
+      input={input}
+      deliveryTier={deliveryTier}
+      quantity={quantity}
+      shippingOption={shippingOption}
+      couponCode={couponCode}
+      onQuote={handleQuote}
+      onCoupon={handleCoupon}
+    />
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -265,22 +292,16 @@ export function PrintServiceQuoteDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* 预估报价 —— 服务端算的,访客也能看(后台一个开关管着) */}
-        <PrintServiceQuotePreview
-          input={input}
-          deliveryTier={deliveryTier}
-          quantity={quantity}
-          shippingOption={shippingOption}
-          couponCode={couponCode}
-          onQuote={handleQuote}
-          onCoupon={handleCoupon}
-        />
-
+        {/*
+         * 2026-12-09:预估报价跟着表单走 —— 已登录时塞进表单的
+         * `beforeActions`(**提交按钮之前**);未登录时摆在登录框下面。
+         * 表单里 `showTotal={false}`(总额只在这个块里摆一次)。
+         */}
         {isLoggedIn ? (
           <PrintServiceOrderForm
             className="mt-0 rounded-none border-0 bg-transparent p-0 shadow-none"
-            // 总额在上面那块**预估报价**里已经摆着 —— 表单头再摆一遍,
-            // 两个大字号金额摞在一屏里,用户会以为算了两遍
+            // 总额在表单下面那块**预估报价**里已经摆着(提交按钮之前) ——
+            // 表单头再摆一遍,两个大字号金额摞在一屏里,用户会以为算了两遍
             showTotal={false}
             quote={quote}
             rates={rates}
@@ -297,6 +318,7 @@ export function PrintServiceQuoteDialog({
             user={user}
             modelName={modelName}
             phase={phase}
+            uploadPercent={uploadPercent}
             error={error}
             channel={channel}
             onChannelChange={onChannelChange}
@@ -306,6 +328,8 @@ export function PrintServiceQuoteDialog({
             onApplyCoupon={handleApplyCoupon}
             onSubmit={onSubmit}
             onCancel={() => onOpenChange(false)}
+            // 预估报价 —— 在「提交 / 取消」按钮**之前**(不是弹窗最底下)
+            beforeActions={quotePreview}
           />
         ) : (
           /*
@@ -335,6 +359,9 @@ export function PrintServiceQuoteDialog({
             </div>
           </div>
         )}
+
+        {/* 未登录 —— 没有表单,报价摆在就地登录框下面 */}
+        {!isLoggedIn ? <div className="mt-4">{quotePreview}</div> : null}
       </DialogContent>
     </Dialog>
   );

@@ -116,6 +116,7 @@ export const getAllUsersAction = withAdminUsersAction("getAllUsers")
       email: user.email,
       image: user.image,
       role: user.role,
+      audience: user.audience,
       banned: user.banned,
       bannedReason: user.bannedReason,
       emailVerified: user.emailVerified,
@@ -209,6 +210,49 @@ export const updateUserRoleAction = withAdminUsersAction("updateUserRole")
 
     return {
       message: `用户角色已更新为 ${data.role === "admin" ? "管理员" : "普通用户"}`,
+    };
+  });
+
+/** 更新用户类型（商城 / 控制台）—— 控制台权限由此手动开通 */
+const updateUserAudienceSchema = z.object({
+  userId: z.string().min(1),
+  audience: z.enum(["storefront", "console"]),
+});
+
+/**
+ * 开通 / 关闭控制台权限（管理员）
+ *
+ * 新注册用户默认是 `storefront`（商城用户），进不了 `/dashboard`。工作室在
+ * 这一栏把用户改成 `console` 才能用控制台。
+ */
+export const updateUserAudienceAction = withAdminUsersAction(
+  "updateUserAudience"
+)
+  .schema(updateUserAudienceSchema)
+  .action(async ({ parsedInput: data }) => {
+    const userResult = await db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.id, data.userId))
+      .limit(1);
+
+    if (userResult.length === 0) {
+      throw new Error("用户不存在");
+    }
+
+    await db
+      .update(user)
+      .set({ audience: data.audience, updatedAt: new Date() })
+      .where(eq(user.id, data.userId));
+
+    revalidatePath("/admin/users");
+    revalidatePath("/[locale]", "layout");
+
+    return {
+      message:
+        data.audience === "console"
+          ? "已开通控制台权限"
+          : "已设为商城用户（不能进控制台）",
     };
   });
 

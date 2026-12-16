@@ -428,10 +428,10 @@ export function readPrintPricingFallback(): PrintPricingSettings {
         DEFAULT_DELIVERY_RATES.urgent
       ),
     },
-    // 运费三档(2026-11-17)—— 绝对金额(分),按单收,不乘件数
+    // 运费三档(2026-12-08)—— 圆通 ¥4(默认)/ 顺丰 ¥18 / 到付 ¥0；按单收,不乘件数
     shippingFees: {
-      cod: Math.round(
-        envNumber("PRINT_SHIPPING_COD_CENTS", DEFAULT_SHIPPING_FEES.cod)
+      yto: Math.round(
+        envNumber("PRINT_SHIPPING_YTO_CENTS", DEFAULT_SHIPPING_FEES.yto)
       ),
       standard: Math.round(
         envNumber(
@@ -439,8 +439,8 @@ export function readPrintPricingFallback(): PrintPricingSettings {
           DEFAULT_SHIPPING_FEES.standard
         )
       ),
-      air: Math.round(
-        envNumber("PRINT_SHIPPING_AIR_CENTS", DEFAULT_SHIPPING_FEES.air)
+      cod: Math.round(
+        envNumber("PRINT_SHIPPING_COD_CENTS", DEFAULT_SHIPPING_FEES.cod)
       ),
     },
     // 访客可见计价 —— **默认开**(工作室 2026-11-07:「现在不登录也允许
@@ -575,17 +575,18 @@ export function resolvePrintPricingSettings(input: {
     deliveryRates,
     // 运费三档(2026-11-17)—— 逐字段回退,跟其余字段一个口径
     shippingFees: {
-      cod: nonNegativeOr(
-        configRow?.shippingCodCents ?? fallback.shippingFees.cod,
-        fallback.shippingFees.cod
+      // 圆通复用原来「空运」那一列（列名留历史，后台标签已改成圆通）
+      yto: nonNegativeOr(
+        configRow?.shippingAirCents ?? fallback.shippingFees.yto,
+        fallback.shippingFees.yto
       ),
       standard: nonNegativeOr(
         configRow?.shippingStandardCents ?? fallback.shippingFees.standard,
         fallback.shippingFees.standard
       ),
-      air: nonNegativeOr(
-        configRow?.shippingAirCents ?? fallback.shippingFees.air,
-        fallback.shippingFees.air
+      cod: nonNegativeOr(
+        configRow?.shippingCodCents ?? fallback.shippingFees.cod,
+        fallback.shippingFees.cod
       ),
     },
     // 访客可见计价 —— 配置行优先,没有就(env / 默认值)那一档

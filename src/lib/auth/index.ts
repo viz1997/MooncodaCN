@@ -39,6 +39,32 @@ export const isResendConfigured = Boolean(process.env.RESEND_API_KEY);
  * - 会话配置
  * - 用户自定义字段
  */
+/**
+ * 受信任来源（2026-12-11）
+ *
+ * 正式站点 + 备案期间常用的直连地址（`IP:3303` / localhost）。
+ * 额外来源走 `BETTER_AUTH_TRUSTED_ORIGINS`（逗号分隔），不用改代码。
+ *
+ * 背景：只信任 `NEXT_PUBLIC_APP_URL` 时，用 `http://<IP>:3303` 打开站点
+ * 登录会被 Better Auth 判 `Invalid origin` 回 403。
+ */
+function resolveTrustedOrigins(): string[] {
+  const extra = (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const origins = [
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.BETTER_AUTH_URL,
+    ...extra,
+    "http://localhost:3000",
+    "http://localhost:3303",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:3303",
+  ].filter((origin): origin is string => Boolean(origin && origin.length > 0));
+  return Array.from(new Set(origins));
+}
+
 export const auth = betterAuth({
   /**
    * 基础 URL 配置
@@ -50,7 +76,19 @@ export const auth = betterAuth({
    * 信任的来源
    * 允许从这些来源发起认证请求
    */
-  trustedOrigins: [process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"],
+  trustedOrigins: resolveTrustedOrigins(),
+
+  /**
+   * Cookie 安全属性（2026-12-11）
+   *
+   * 默认按 `baseURL` 是 https ⇒ cookie 带 `Secure`。备案期间用
+   * `http://IP:3303` 访问时浏览器不会保存 `Secure` cookie ⇒ 登录成功但
+   * 会话不持久。临时用 `BETTER_AUTH_INSECURE_COOKIES=true` 关掉；
+   * 备案通过、只用 https 域名后把这个环境变量删掉。
+   */
+  advanced: {
+    useSecureCookies: process.env.BETTER_AUTH_INSECURE_COOKIES !== "true",
+  },
 
   /**
    * 数据库配置

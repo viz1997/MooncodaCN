@@ -83,9 +83,11 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      CRON_TARGET: http://app:3000/api/jobs/credits/expire
+      # 2026-12-09：从「只打积分过期」扩成多目标 —— 生图订单 / image-gen 任务
+      # 都需要「用户关掉页面之后还能被推进」的兜底。
+      CRON_TARGETS: "http://app:3000/api/jobs/credits/expire,http://app:3000/api/jobs/orders/advance,http://app:3000/api/jobs/image-jobs/advance"
       CRON_SECRET: ${CRON_SECRET:-}
-      CRON_INTERVAL_MIN: ${CRON_INTERVAL_MIN:-60}
+      CRON_INTERVAL_MIN: ${CRON_INTERVAL_MIN:-2}
     command: ["node", "docker/cron.mjs"]
     depends_on:
       app:

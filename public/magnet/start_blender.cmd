@@ -50,6 +50,15 @@ rem 拿**旧代码**跑(用户自己改了插件就会遇到)。启动前清一�
 for %%F in ("%BRIDGE%") do set "BRIDGEDIR=%%~dpF"
 if exist "%BRIDGEDIR%__pycache__" rmdir /s /q "%BRIDGEDIR%__pycache__" 2>nul
 
+rem ---- 关掉 TBB 的 malloc 替换(Windows 上偶发启动崩溃的官方绕过) ----
+rem 现象:一启动就报
+rem   Failed to replace function free in module ucrtbase.dll
+rem 然后 Blender 根本不起来。原因是 Blender 自带的 Intel TBB
+rem (tbbmalloc_proxy) 去 hook ucrtbase.dll 的 free 失败 —— 常见于装了
+rem 带全局注入 DLL 的软件(Nahimic / RivaTuner / 部分杀软 / 输入法)。
+rem Blender 官方给的绕过就是设这个环境变量(见 blender issue #96960)。
+set "TBB_MALLOC_DISABLE_REPLACEMENT=1"
+
 rem ---- 命令执行,不打开 GUI ----
 rem --background:没有界面,纯后台跑。
 rem ⚠️ --background 跑完 --python 脚本 Blender 就退出了,事件循环压根不存在

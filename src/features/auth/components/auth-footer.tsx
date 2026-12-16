@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 
 import { siteConfig } from "@/config";
 import { CookieSettingsDialog } from "@/features/shared";
+import { IcpFiling } from "@/features/shared/components/icp-filing";
 
 /**
  * Auth 页面底部组件
@@ -30,10 +31,11 @@ export function AuthFooter() {
         <p className="text-sm text-muted-foreground">
           {t("copyright", {
             year: new Date().getFullYear(),
-            name: siteConfig.name,
+            name: siteConfig.companyName,
           })}
         </p>
-        <nav className="flex gap-6">
+        <nav className="flex flex-wrap items-center gap-6">
+          <IcpFiling className="text-sm text-muted-foreground transition-colors hover:text-foreground" />
           <CookieSettingsDialog>
             <button
               type="button"

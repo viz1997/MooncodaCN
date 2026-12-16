@@ -1,5 +1,40 @@
 "use client";
 
+import { SUPPORT_DECIMATE_MAX_TRIANGLES } from "@mooncoda/print-tool-core/mesh/decimate";
+import type { MeshCheckSummary } from "@mooncoda/print-tool-core/mesh/summary";
+import {
+  SUPPORT_BASE_MARGIN_MM,
+  SUPPORT_LIFT_MM,
+  SUPPORT_RELIEF_LIFT_MM,
+} from "@mooncoda/print-tool-core/mesh/support-shell";
+import type {
+  OptimalAngle,
+  SupportParams,
+  SupportPoseResult,
+} from "@mooncoda/print-tool-core/pricing/angle-optimizer";
+import {
+  comparePoseSupport,
+  describePose,
+  weightPanelNumbers,
+} from "@mooncoda/print-tool-core/pricing/pose-comparison";
+import {
+  detectReliefKind,
+  type ReliefMode,
+  reliefLiftMm,
+  resolveReliefKind,
+} from "@mooncoda/print-tool-core/pricing/relief-detect";
+import { supportCacheKey } from "@mooncoda/print-tool-core/pricing/support-cache-key";
+import type { ClientPrintConfig } from "@mooncoda/print-tool-core/quote/pricing-settings";
+import {
+  computeMaterialWeight,
+  DEFAULT_MATERIAL_DENSITY,
+  DEFAULT_SUPPORT_DENSITY,
+} from "@mooncoda/print-tool-core/weight/material-weight";
+import {
+  detectModelUnitScale,
+  type ModelUnitCheck,
+} from "@mooncoda/print-tool-core/weight/model-units";
+import { estimateEnvelopeGeometry } from "@mooncoda/print-tool-core/weight/pricing-geometry";
 import {
   AlertCircle,
   Beaker,
@@ -84,6 +119,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { BatchModeSection } from "@/features/pricing/components/batch-mode-section";
+
 import {
   type DimMode,
   type LoadStatus,
@@ -108,11 +144,6 @@ import {
   scaleGeometryXYZ,
 } from "@/features/pricing/components/shared";
 import { TextureDiagnosticNote } from "@/features/pricing/components/texture-diagnostic";
-import type {
-  OptimalAngle,
-  SupportParams,
-  SupportPoseResult,
-} from "@mooncoda/print-tool-core/pricing/angle-optimizer";
 import { AngleOptimizerClient } from "@/features/pricing/lib/angle-optimizer-client";
 import {
   type BatchItem,
@@ -121,50 +152,26 @@ import {
   processBatch,
 } from "@/features/pricing/lib/batch-processor";
 import {
-  computeMaterialWeight,
-  DEFAULT_MATERIAL_DENSITY,
-  DEFAULT_SUPPORT_DENSITY,
-} from "@mooncoda/print-tool-core/weight/material-weight";
-import {
-  detectModelUnitScale,
-  type ModelUnitCheck,
-} from "@mooncoda/print-tool-core/weight/model-units";
-import {
   downloadModelZip,
   downloadObjFile,
   exportRotatedObj,
 } from "@/features/pricing/lib/obj-exporter";
 import {
-  comparePoseSupport,
-  describePose,
-  weightPanelNumbers,
-} from "@mooncoda/print-tool-core/pricing/pose-comparison";
-import { estimateEnvelopeGeometry } from "@mooncoda/print-tool-core/weight/pricing-geometry";
+  buildBinaryPlyBlob,
+  downloadBlobFile,
+} from "@/features/pricing/lib/ply-exporter";
+import { parseModelPackage } from "@/lib/model-package";
 import {
-  detectReliefKind,
-  type ReliefMode,
-  reliefLiftMm,
-  resolveReliefKind,
-} from "@mooncoda/print-tool-core/pricing/relief-detect";
-import { supportCacheKey } from "@mooncoda/print-tool-core/pricing/support-cache-key";
-import {
-  extractModelZip,
+  extractModelFiles,
   type ModelFile,
   revokeModelTextureUrls,
 } from "@/features/pricing/lib/zip-extractor";
-import type { ClientPrintConfig } from "@mooncoda/print-tool-core/quote/pricing-settings";
 import type { PrintQuoteInput } from "@/features/print-quote/lib/quote-types";
 import { useDropZone } from "@/features/shared/hooks/use-drop-zone";
 import {
   MeshCheckBadge,
   MeshCheckIssues,
 } from "@/features/tools/components/mesh-check-badge";
-import type { MeshCheckSummary } from "@mooncoda/print-tool-core/mesh/summary";
-import {
-  SUPPORT_BASE_MARGIN_MM,
-  SUPPORT_LIFT_MM,
-  SUPPORT_RELIEF_LIFT_MM,
-} from "@mooncoda/print-tool-core/mesh/support-shell";
 
 /** 页面可以有的三个模式 —— 打印工作台只开「上传」 */
 export type Mode = "upload" | "manual" | "batch";
@@ -187,6 +194,7 @@ const yieldToUI = (): Promise<void> =>
  * 400ms 是「人停下来看一眼」的时间 —— 不长不短。
  */
 const SUPPORT_RECALC_DEBOUNCE_MS = 400;
+const MODEL_UPLOAD_ACCEPT = ".zip,.rar,.cbr,.odm,.obj,.mtl,.stl,.ply,.glb,.gltf,.png,.jpg,.jpeg,.bmp,.tga,.tif,.tiff,.webp";
 
 /**
  * 托底档位的三个选项(2026-11-15)
@@ -338,6 +346,12 @@ export function PricingCalculator({
   /** 正在解析的文件名 —— 解析完成前 `model` 还是 null，头部要靠它显示文件名 */
   const [fileName, setFileName] = useState<string | null>(null);
   /**
+   * 支撑 / 预览用的是**减面后**的网格（大模型，2026-12-09）
+   *
+   * 头部会挂一枚徽标、克重栏会挂一条提示 —— 数字是估算的要让用户知道。
+   */
+  const supportApprox = model?.parseResult.supportApprox ?? null;
+  /**
    * 网格自检摘要 —— **焊接的时候顺手算出来的**
    *
    * 摆盘 Worker 焊接模型时本来就要建完整拓扑,摘要吃的就是那份拓扑 ——
@@ -345,6 +359,7 @@ export function PricingCalculator({
    */
   const [meshSummary, setMeshSummary] = useState<MeshCheckSummary | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelLoadVersionRef = useRef(0);
 
   // ---- 手动模式尺寸 ----
   const [length, setLength] = useState(68.3);
@@ -477,6 +492,13 @@ export function PricingCalculator({
    * 关掉就是纯色(MTL 的 `Kd` 本色)视图,方便看模型本体形状。
    */
   const [showTexture, setShowTexture] = useState(true);
+  /**
+   * 灯光模式（2026-12-11）
+   *
+   * `lit` = 真实光照 + 环境反射（更接近实物）；`unlit` = 无灯光纯色。
+   * 只是**看**的开关，不影响任何几何 / 克重 / 报价。
+   */
+  const [lighting, setLighting] = useState<"lit" | "unlit">("lit");
   const [viewerRotX, setViewerRotX] = useState(0);
   const [viewerRotY, setViewerRotY] = useState(0);
   const [viewerRotZ, setViewerRotZ] = useState(0);
@@ -702,7 +724,9 @@ export function PricingCalculator({
     setMeshSummary(null);
     // 焊接的 promise 存一份 —— 「提交打印订单」那会儿模型可能**还没焊完**,
     // 那时算支撑得先等它(见下面 `ensureSupport`)
-    const loading = client.load("main", positions, fileName ?? undefined);
+    const loading = client.load("main", positions, fileName ?? undefined, {
+      supportApprox: model?.parseResult.supportApprox != null,
+    });
     supportLoadRef.current = loading;
     loading
       .then((summary) => {
@@ -1131,15 +1155,32 @@ export function PricingCalculator({
 
   // ---- 文件上传 ----
   /**
-   * 载入一个模型文件 —— 拖拽 / 选择文件 / **从检查工具接力过来**都走这里
+   * 载入模型文件 —— 拖拽 / 选择文件都走这里
    *
-   * 单独抽出来是因为接力:模型检查工具把文件递过来时,这边要能直接
-   * `loadFile(file)`,不用伪造一个 `change` 事件。
+   * ## 为什么是**一组**文件
+   *
+   * 带贴图的 OBJ 在工作室手上常常就是三件散着的:`model.obj` +
+   * `model.mtl` + `texture.png`。以前这里只取**第一个**,而直接拖 `.obj`
+   * 那条路又把 MTL / 贴图丢掉了 —— 想带贴图只能先自己打个 zip。
+   *
+   * 现在多选 / 一起拖进来:`.obj` 当模型,`.mtl` 与贴图按 OBJ 的 `mtllib`
+   * / MTL 的 `map_Kd` 配对(`extractModelFiles()`)。只选一个文件时行为
+   * 跟以前完全一样。
    */
-  const loadFile = useCallback(
-    async (file: File) => {
+  const loadFiles = useCallback(
+    async (files: File[], assetPaths?: ReadonlyMap<File, string>) => {
+
+      const first = files[0];
+      if (!first) return;
+      const loadVersion = ++modelLoadVersionRef.current;
       setUploadError(null);
-      setFileName(file.name);
+      // 多个文件时先摆 OBJ 的名字顶一下 —— 解析完 `model.name` 才是真名
+      setFileName(
+        files.length > 1
+          ? (files.find((f) => f.name.toLowerCase().endsWith(".obj"))?.name ??
+              `${files.length} 个文件`)
+          : first.name
+      );
       setLoadPercent(0);
       setDimMode("original");
       setScaleFactor(1);
@@ -1170,14 +1211,41 @@ export function PricingCalculator({
         setLoadProgress(t("upload.parsing"));
         setLoadPercent(10);
         await yieldToUI();
-        const result = await extractModelZip(file, (p) => {
-          setLoadProgress(
-            p.phase === "unzip"
-              ? t("upload.extracting")
-              : `${t("upload.parsingProgress")} ${p.percent}%`
-          );
-          setLoadPercent(p.percent);
-        });
+        const supportedUpload = files.find((file) => /\.odm$/i.test(file.name));
+        if (supportedUpload) {
+          const parsed = await parseModelPackage(supportedUpload);
+          if (loadVersion !== modelLoadVersionRef.current) {
+            revokeModelTextureUrls(parsed);
+            return;
+          }
+          if (!parsed) throw new Error("模型物料包清单、文件对照关系或文件校验值无效");
+          setModel(parsed);
+          setLoadStatus("loading-3d");
+          setLoadPercent(95);
+          return;
+        }
+        const result = await extractModelFiles(
+          files,
+          (p) => {
+            setLoadProgress(
+              p.phase === "unzip"
+                ? t("upload.extracting")
+                : `${t("upload.parsingProgress")} ${p.percent}%`
+            );
+            setLoadPercent(p.percent);
+          },
+          // 大模型自动减面 + PLY 懒加载：支撑 / 预览用减面网格，
+          // 体积 / 面积仍按原始模型算；PLY 不再生成 454MB OBJ 文本
+          {
+            maxSupportTriangles: SUPPORT_DECIMATE_MAX_TRIANGLES,
+            deferObjText: true,
+            assetPaths,
+          }
+        );
+        if (loadVersion !== modelLoadVersionRef.current) {
+          revokeModelTextureUrls(result.model);
+          return;
+        }
         if (result.error) {
           setUploadError(result.error);
           // 解析失败也要把上一个模型的贴图 URL 回收掉(否则 blob 一直占着)
@@ -1214,6 +1282,9 @@ export function PricingCalculator({
           }
         }
       } catch (err) {
+        if (loadVersion !== modelLoadVersionRef.current) return;
+        revokeModelTextureUrls(model);
+        setModel(null);
         setUploadError(
           `${t("upload.failed")}${err instanceof Error ? err.message : String(err)}`
         );
@@ -1226,9 +1297,10 @@ export function PricingCalculator({
   );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    void loadFile(file);
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    const assetPaths = new Map(files.map((file) => [file, file.webkitRelativePath || file.name]));
+    void loadFiles(files, assetPaths);
     // 同一个文件再选一次也要能重新触发 change
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -1242,10 +1314,12 @@ export function PricingCalculator({
    */
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (file) void loadFile(file);
+      if (files.length > 0) {
+        const assetPaths = new Map(files.map((file) => [file, file.webkitRelativePath || file.name]));
+        void loadFiles(files, assetPaths);
+      }
     },
-    [loadFile]
+    [loadFiles]
   );
   const { isDragOver, dropHandlers } =
     useDropZone<HTMLDivElement>(handleDroppedFiles);
@@ -1282,6 +1356,7 @@ export function PricingCalculator({
   );
 
   const clearModel = () => {
+    modelLoadVersionRef.current += 1;
     revokeModelTextureUrls(model);
     setModel(null);
     setUploadError(null);
@@ -1445,6 +1520,30 @@ export function PricingCalculator({
     const useRotZ = viewerRotZ;
     const isUniform = sx === sy && sy === sz;
     const hasRotation = useRotX !== 0 || useRotY !== 0 || useRotZ !== 0;
+    const scaleSuffix = isUniform
+      ? Math.abs(sx - 1) > 0.001
+        ? `_s${sx.toFixed(3)}`
+        : ""
+      : `_sX${sx.toFixed(2)}_Y${sy.toFixed(2)}_Z${sz.toFixed(2)}`;
+    const zSuffix = useRotZ !== 0 ? `_Z${useRotZ}` : "";
+    const rotSuffix = hasRotation
+      ? `_rotated_X${useRotX}_Y${useRotY}${zSuffix}`
+      : "";
+    const baseName = `${model.name}${rotSuffix}${scaleSuffix}`;
+
+    /*
+     * PLY 懒加载（2026-12-09）：加载时没生成 OBJ 文本 —— 这里直接出
+     * **二进制 PLY**（缩放 + 旋转 + 贴底），不拼 454MB 字符串。
+     */
+    if (model.sourceMesh) {
+      const blob = buildBinaryPlyBlob(model.sourceMesh, {
+        scales: [sx, sy, sz],
+        rotation: { x: useRotX, y: useRotY, z: useRotZ },
+      });
+      downloadBlobFile(blob, `${baseName}.ply`);
+      return;
+    }
+
     const hasMtlOrTextures =
       !!model.mtlText || (model.textureBlobs && model.textureBlobs.length > 0);
 
@@ -1458,16 +1557,6 @@ export function PricingCalculator({
         comment: `WJP${hasRotation ? " laid-out" : ""} export · ${model.name} · X=${useRotX}° Y=${useRotY}° Z=${useRotZ}° · ${isUniform ? `scale=${sx.toFixed(3)}` : `scaleX=${sx.toFixed(3)} Y=${sy.toFixed(3)} Z=${sz.toFixed(3)}`}`,
       }
     );
-    const scaleSuffix = isUniform
-      ? Math.abs(sx - 1) > 0.001
-        ? `_s${sx.toFixed(3)}`
-        : ""
-      : `_sX${sx.toFixed(2)}_Y${sy.toFixed(2)}_Z${sz.toFixed(2)}`;
-    const zSuffix = useRotZ !== 0 ? `_Z${useRotZ}` : "";
-    const rotSuffix = hasRotation
-      ? `_rotated_X${useRotX}_Y${useRotY}${zSuffix}`
-      : "";
-    const baseName = `${model.name}${rotSuffix}${scaleSuffix}`;
 
     if (hasMtlOrTextures) {
       downloadModelZip(
@@ -1560,6 +1649,17 @@ export function PricingCalculator({
     if (!item.result) return;
     const angle = item.result.optimalAngle;
     if (!angle) return;
+    // PLY 懒加载：直接出二进制 PLY（不拼 OBJ 文本）
+    if (item.result.model.sourceMesh) {
+      const blob = buildBinaryPlyBlob(item.result.model.sourceMesh, {
+        rotation: { x: angle.rotX, y: angle.rotY, z: 0 },
+      });
+      downloadBlobFile(
+        blob,
+        `${item.name}_rotated_X${angle.rotX}_Y${angle.rotY}.ply`
+      );
+      return;
+    }
     const objText = exportRotatedObj(
       item.result.objText,
       { rotX: angle.rotX, rotY: angle.rotY },
@@ -1680,7 +1780,14 @@ export function PricingCalculator({
   const modelHeader = (
     <div className="flex items-start justify-between gap-3">
       <div className="flex items-start gap-3 flex-1 min-w-0">
-        {model && <ObjThumbnail objText={model.objText} size={80} />}
+        {model && (
+          <ObjThumbnail
+            objText={model.objText}
+            positions={model.parseResult.positions}
+            colors={model.parseResult.vertexColors}
+            size={80}
+          />
+        )}
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
             <Box className="size-4 text-amber-400 shrink-0" />
@@ -1740,6 +1847,17 @@ export function PricingCalculator({
             )}
             {/* 打印前检查 —— 焊接时顺手算出来的,跟检查工具同一套判定 */}
             <MeshCheckBadge summary={meshSummary} />
+            {/* 大模型减面 —— 支撑是估算的，头里挂个徽标让人一眼看见 */}
+            {supportApprox ? (
+              <Badge
+                variant="outline"
+                className="font-mono border-amber-500/40 text-amber-300 bg-amber-500/10"
+              >
+                {t("stats.decimatedBadge", {
+                  used: supportApprox.usedTriangleCount,
+                })}
+              </Badge>
+            ) : null}
           </div>
           {/* 有问题才渲染 —— 摆结论 + 一个「去检查工具看详情」入口 */}
           <MeshCheckIssues summary={meshSummary} onInspect={openModelCheck} />
@@ -1987,6 +2105,15 @@ export function PricingCalculator({
           </div>
         </div>
       </div>
+
+      {supportApprox ? (
+        <p className="mt-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-300">
+          {t("stats.supportApproxNotice", {
+            source: supportApprox.sourceTriangleCount,
+            used: supportApprox.usedTriangleCount,
+          })}
+        </p>
+      ) : null}
 
       {supportError && supportState === "error" && (
         <p className="mt-1 text-[11px] text-red-400">
@@ -2386,10 +2513,21 @@ export function PricingCalculator({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".zip,.rar,.7z,.obj,.stl,.ply,.glb,.gltf"
+                      accept={MODEL_UPLOAD_ACCEPT}
+                      multiple
                       onChange={handleFileChange}
                       className="hidden"
                     />
+                    <label className="mt-2 cursor-pointer text-xs text-zinc-300 underline underline-offset-4 hover:text-amber-300">
+                      {t("upload.pickFolder")}
+                      <input
+                        type="file"
+                        className="hidden"
+                        multiple
+                        {...{ webkitdirectory: "" }}
+                        onChange={handleFileChange}
+                      />
+                    </label>
                     {!isDragOver && (
                       <Button
                         type="button"
@@ -2450,6 +2588,10 @@ export function PricingCalculator({
                     supportBaseMarginMm={clientConfig?.supportBaseMarginMm}
                     showTexture={showTexture}
                     onToggleTexture={() => setShowTexture((s) => !s)}
+                    lighting={lighting}
+                    onToggleLighting={() =>
+                      setLighting((v) => (v === "lit" ? "unlit" : "lit"))
+                    }
                     onFiles={handleDroppedFiles}
                     onClearModel={clearModel}
                     onViewerReady={() => {
@@ -2460,7 +2602,8 @@ export function PricingCalculator({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".zip,.rar,.7z,.obj,.stl,.ply,.glb,.gltf"
+                    accept={MODEL_UPLOAD_ACCEPT}
+                    multiple
                     onChange={handleFileChange}
                     className="hidden"
                   />

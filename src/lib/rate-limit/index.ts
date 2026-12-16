@@ -137,6 +137,13 @@ export const RateLimitConfig = {
    * 30/min 够正常用(打开结算页一次 + 地址页一次 + 偶尔改个地址)。
    */
   storeAddress: { requests: 30, window: "1m" as const },
+  /**
+   * 打印模型分片上传: 240 请求/分钟。
+   *
+   * 300MB 模型 = 38 片(8MB/片),并发 3、每片最多重试 3 次 ⇒ 峰值约 114 次;
+   * 240 留一倍余量。鉴权在路由里(必须登录),匿名打不进来。
+   */
+  printUploadChunk: { requests: 240, window: "1m" as const },
 } as const;
 
 export type RateLimitType = keyof typeof RateLimitConfig;

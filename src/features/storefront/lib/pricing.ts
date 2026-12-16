@@ -33,7 +33,7 @@
  * 客户端 bundle。
  */
 
-import type { CustomizationSpec, PricingResult } from "../types";
+import type { AiStyle, CustomizationSpec, PricingResult } from "../types";
 import {
   findAccessoryVariant,
   findAiStyle,
@@ -111,6 +111,36 @@ export function computeQuantityDiscount(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * 设计级**自定义风格**的价格解析（2026-12-09）
+ *
+ * 后台「商品」里自由填写的风格不在全局字典里 ⇒ 结算必须从这件设计的
+ * `styles` 里认它。`surchargeCents` 没配 ⇒ 0（自定义风格没有字典价可回退）。
+ */
+function findDesignAiStyle(
+  spec: Pick<CustomizationSpec, "productHandle" | "aiStyleId">,
+  source: PriceSource | undefined
+): AiStyle | null {
+  const config = source?.designs?.get(spec.productHandle);
+  const style = config?.styles?.find((entry) => entry.id === spec.aiStyleId);
+  if (!style) return null;
+  const name = style.name ?? style.id;
+  return {
+    id: style.id,
+    name,
+    nameEn: style.nameEn ?? name,
+    prompt: "",
+    surchargeCents:
+      typeof style.surchargeCents === "number" && style.surchargeCents >= 0
+        ? style.surchargeCents
+        : 0,
+    outputSize: "1024x1024",
+    swatch: "#9CA3AF",
+    estimatedLatencySec: 0,
+    maskId: style.maskId ?? null,
+  };
+}
+
+/**
  * 计算 custom line item 价格
  *
  * unit = base + material + size + aiStyle + accessory + engraving + rush
@@ -146,7 +176,15 @@ export function calculatePricing(
   // 材质 id 在多个型号下重名("mat_resin" 挂在 R/A/P/RM 上),
   // 必须按型号限定查找范围,否则 A/P/RM 商品会拿到 R 的材质而被判不适用
   const material = findMaterial(spec.materialId, spec.productTypeCode);
-  const aiStyle = findAiStyle(spec.aiStyleId);
+  /**
+   * 风格解析（2026-12-09）：
+   * 1. 全局风格字典（老行为）
+   * 2. 这件设计自己的 `styles`（自由填写的风格，价格按它自己的 `surchargeCents`）
+   *
+   * 自定义风格必须能被结算认出来 —— 否则「后台能配」等于「结算会炸」。
+   */
+  const aiStyle =
+    findAiStyle(spec.aiStyleId) ?? findDesignAiStyle(spec, priceSource);
 
   /* -- 目录字典(DB 里的尺寸 / 配件)—— 2026-11-14 -------------------------- *
    *

@@ -6,6 +6,7 @@
  */
 
 export * from "./analyze";
+export * from "./decimate";
 export * from "./summary";
 export * from "./support-shell";
 export * from "./types";

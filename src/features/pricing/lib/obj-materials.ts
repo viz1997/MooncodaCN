@@ -186,7 +186,7 @@ export function rewriteMtlTextureRefs(
     .map((line) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) return line;
-      const sp = trimmed.indexOf(" ");
+      const sp = trimmed.search(/\s/);
       const rawKey = sp >= 0 ? trimmed.slice(0, sp) : trimmed;
       const key = rawKey.toLowerCase();
       if (!TEXTURE_DIRECTIVES.has(key)) return line;
@@ -292,7 +292,7 @@ export function parseMtl(text: string): MtlMaterial[] {
  *
  * 返回所有等价写法(原始 + 解码后),匹配时逐个试。
  */
-function refVariants(raw: string): string[] {
+export function refVariants(raw: string): string[] {
   const variants = new Set<string>();
   const add = (v: string) => {
     const s = v.trim();
@@ -305,6 +305,29 @@ function refVariants(raw: string): string[] {
     // 不是合法的百分号编码(文件名里真的带 % 字符),忽略
   }
   return [...variants];
+}
+
+/** 资源相对路径归一化（处理 ./ 、../ 与 URL 转义）。 */
+export function normalizeAssetPath(path: string): string {
+  const out: string[] = [];
+  for (const part of path.replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length === 0) out.push("..");
+      else if (out[out.length - 1] !== "..") out.pop();
+      else out.push("..");
+      continue;
+    }
+    let decoded = part;
+    try { decoded = decodeURIComponent(part); } catch {}
+    // 文件名自己含 %35 时不能把它误当成转义后的 '5'；大小写与转义两种输入归一成同一写法。
+    out.push(decoded.toLowerCase().replace(/%/g, "%25"));
+  }
+  return out.join("/");
+}
+export function dirnameOf(path: string): string {
+  const last = path.lastIndexOf("/");
+  return last >= 0 ? path.slice(0, last) : "";
 }
 
 /** 去掉扩展名,得到文件「主干」(`wood.tga` → `wood`) */
@@ -339,6 +362,7 @@ export function matchMaterialTextures(
   for (const tb of textureBlobs) {
     const full = tb.name.replace(/\\/g, "/").toLowerCase();
     if (!byFullPath.has(full)) byFullPath.set(full, tb);
+    // Standalone uploads prefix names (`0-...`) only to avoid overwriting in transit.
     const base = baseName(tb.name).toLowerCase();
     if (!byBaseName.has(base)) byBaseName.set(base, tb);
     const stem = stemOf(base);
@@ -358,8 +382,10 @@ export function matchMaterialTextures(
     }
     // 2. basename
     for (const v of variants) {
-      const hit = byBaseName.get(baseName(v).toLowerCase());
+        const hit = byBaseName.get(baseName(v).toLowerCase());
       if (hit) return hit;
+      // A ref may already be a bundle-unique export name; name lookup below still
+      // never falls back to a different unrelated file.
     }
     // 3. 主干(唯一时)
     for (const v of variants) {
@@ -392,6 +418,23 @@ export function matchMaterialTextures(
 }
 
 /**
+ * 按行遍历（**不** `objText.split` —— 200MB 模型会切出几百万个字符串，
+ * 浏览器标签页直接 OOM。2026-12-09）
+ */
+function forEachLine(text: string, fn: (line: string) => void): void {
+  const n = text.length;
+  let pos = 0;
+  while (pos <= n) {
+    let nl = text.indexOf("\n", pos);
+    if (nl < 0) nl = n;
+    let end = nl;
+    if (end > pos && text.charCodeAt(end - 1) === 13) end--;
+    if (end > pos) fn(text.slice(pos, end));
+    pos = nl + 1;
+  }
+}
+
+/**
  * 从 OBJ 文本里取出 `mtllib` 声明的 MTL 文件名(可能有多个)。
  *
  * OBJ 规范允许一行写多个(`mtllib a.mtl b.mtl`)—— 必须按空白拆开,
@@ -400,15 +443,15 @@ export function matchMaterialTextures(
  */
 export function parseMtllibNames(objText: string): string[] {
   const names: string[] = [];
-  for (const rawLine of objText.split(/\r?\n/)) {
+  forEachLine(objText, (rawLine) => {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    if (!/^mtllib\s/i.test(line)) continue;
+    if (!line || line.startsWith("#")) return;
+    if (!/^mtllib\s/i.test(line)) return;
     const value = line.slice(line.indexOf(" ") + 1).trim();
     for (const token of value.split(/\s+/)) {
       if (token) names.push(token);
     }
-  }
+  });
   return names;
 }
 
@@ -418,16 +461,16 @@ export function parseMtllibNames(objText: string): string[] {
 export function parseUsemtlNames(objText: string): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
-  for (const rawLine of objText.split(/\r?\n/)) {
+  forEachLine(objText, (rawLine) => {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    if (!/^usemtl\s/i.test(line)) continue;
+    if (!line || line.startsWith("#")) return;
+    if (!/^usemtl\s/i.test(line)) return;
     const value = line.slice(line.indexOf(" ") + 1).trim();
     if (value && !seen.has(value)) {
       seen.add(value);
       names.push(value);
     }
-  }
+  });
   return names;
 }
 
@@ -625,6 +668,10 @@ export function mergeMtlTexts(
   const used = new Set<string>();
   const blocks: string[] = [];
 
+  // 同一份 MTL 被多个 OBJ 共用时(材质名和内容都一样)，第二次直接复用原名字，
+  // 不要平白无故改出一堆 `Wood_1`。
+  const emittedSameBlock = new Map<string, string>();
+
   for (const entry of entries) {
     const rename = new Map<string, string>();
     const out: string[] = [];
@@ -638,6 +685,15 @@ export function mergeMtlTexts(
     ];
 
     for (const name of ordered) {
+      const block = blockByName.get(name);
+      const bodyKey = block ? block.body.join("\n") : undefined;
+      const dupKey =
+        bodyKey !== undefined ? `${name}\u0000${bodyKey}` : undefined;
+      if (dupKey && emittedSameBlock.has(dupKey)) {
+        rename.set(name, emittedSameBlock.get(dupKey)!);
+        continue;
+      }
+
       let target = name;
       if (used.has(target)) {
         let n = 1;
@@ -646,7 +702,7 @@ export function mergeMtlTexts(
       }
       used.add(target);
       rename.set(name, target);
-      const block = blockByName.get(name);
+      if (dupKey) emittedSameBlock.set(dupKey, target);
       if (block) {
         out.push(`newmtl ${target}`);
         out.push(...block.body);
@@ -672,12 +728,12 @@ export function countObjIndices(objText: string): {
 } {
   let vertices = 0;
   let uvs = 0;
-  for (const rawLine of objText.split(/\r?\n/)) {
+  forEachLine(objText, (rawLine) => {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
+    if (!line || line.startsWith("#")) return;
     if (/^v\s/.test(line)) vertices += 1;
     else if (/^vt\s/.test(line)) uvs += 1;
-  }
+  });
   return { vertices, uvs };
 }
 
@@ -809,24 +865,13 @@ export function combineObjSources(sources: ObjSource[]): CombinedObj {
   if (sources.length === 0) return { objText: "" };
 
   // 所有 OBJ 是不是共用同一个 MTL?
-  const mtlNames = new Set(
-    sources
-      .map((s) => (s.mtlFileName ? baseName(s.mtlFileName).toLowerCase() : ""))
-      .filter(Boolean)
-  );
-
-  const mergedMtl =
-    mtlNames.size > 1
-      ? mergeMtlTexts(
-          sources.map((s) => ({
-            mtlText: s.mtlText ?? "",
-            usemtlNames: parseUsemtlNames(s.objText),
-          }))
-        )
-      : null;
-
-  const outputMtlName = resolveMergedMtlName(sources, mtlNames.size > 1);
-
+  const mtlNames = new Set(sources.map((s) => s.mtlFileName ? baseName(s.mtlFileName).toLowerCase() : "").filter(Boolean));
+  const mergedMtl = mergeMtlTexts(sources.map((source) => ({
+    mtlText: source.mtlText ?? "",
+    usemtlNames: parseUsemtlNames(source.objText),
+  })));
+  const mergedOutputMtlName = resolveMergedMtlName(sources, mtlNames.size > 1);
+  const outputMtlName = mergedOutputMtlName ?? (sources.length > 1 ? "merged.mtl" : undefined);
   let vertexOffset = 0;
   let uvOffset = 0;
   const parts: string[] = [];
@@ -835,19 +880,15 @@ export function combineObjSources(sources: ObjSource[]): CombinedObj {
     const source = sources[i]!;
     const counts = countObjIndices(source.objText);
     let text = offsetObjFaceIndices(source.objText, vertexOffset, uvOffset);
-    if (mergedMtl) {
-      const rename = mergedMtl.renameByFile[i];
-      if (rename) text = rewriteUsemtl(text, rename);
-    }
+    const rename = mergedMtl.renameByFile[i];
+    if (rename) text = rewriteUsemtl(text, rename);
     if (outputMtlName) text = rewriteMtllib(text, outputMtlName);
     parts.push(text);
     vertexOffset += counts.vertices;
     uvOffset += counts.uvs;
   }
 
-  const mtlText = mergedMtl
-    ? mergedMtl.mtlText
-    : sources.find((s) => s.mtlText)?.mtlText;
+  const mtlText = sources.some((source) => source.mtlText) ? mergedMtl.mtlText : undefined;
 
   return {
     objText: parts.join("\n"),

@@ -23,7 +23,7 @@
  * 独立包装。把它算成 N 倍就是全部成本;再叠一个订单级的起步费就是
  * **重复收**。
  *
- * ## 取整顺序:**先在「元」上乘件数,再一次性取整到分**
+ * ## 取整顺序:**先在「元」上乘件数,再一次性取整到 0.1 元**
  *
  * ```
  * ✅ ceil(单件克重费(元) × N × 100)      ← 先乘,后取整
@@ -31,12 +31,13 @@
  * ```
  *
  * 后者会把**每一件**的取整误差累积起来 ⇒ 系统性地**少收钱**。
- * 仓库的铁律是「我们收的钱,一律向上取整到分」—— 那一次取整就够了。
+ * 仓库的铁律是「我们收的钱,一律向上取整」—— 那一次取整就够了
+ * (2026-12-08 起费用项的取整单位是 **0.1 元**)。
  *
  * ## 纯函数,零依赖
  */
 
-import { yuanToCentsCeil } from "./rounding";
+import { yuanToQuoteCentsCeil } from "./rounding";
 
 /** 最少一件 */
 export const MIN_QUANTITY = 1;
@@ -102,5 +103,5 @@ export function scaleYuanToCentsCeil(
   unitYuan: number,
   quantity: number
 ): number {
-  return yuanToCentsCeil(scaleYuan(unitYuan, quantity));
+  return yuanToQuoteCentsCeil(scaleYuan(unitYuan, quantity));
 }

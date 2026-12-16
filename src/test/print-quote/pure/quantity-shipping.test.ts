@@ -40,7 +40,7 @@ import {
   scaleYuan,
   scaleYuanToCentsCeil,
 } from "@mooncoda/print-tool-core/quote/quantity";
-import { ceilCents } from "@mooncoda/print-tool-core/quote/rounding";
+import { ceilToQuoteUnit } from "@mooncoda/print-tool-core/quote/rounding";
 import {
   computeShippingFeeCents,
   DEFAULT_SHIPPING_FEES,
@@ -162,16 +162,14 @@ describe("scaleYuanToCentsCeil —— 件数放大 + 取整", () => {
     expect(scaleYuanToCentsCeil(10, 3)).not.toBe(30);
   });
 
-  it("⚠️ **取整顺序:先乘后取整** —— 逐件取整会系统性少收", () => {
-    // 单件 0.001 元 ⇒ 0.1 分
-    // 先乘:ceil(0.001 × 3 × 100) = ceil(0.3) = **1 分**
-    // 逐件取整:ceil(0.1) × 3 = 1 × 3 = **3 分** —— 但引擎要的是 1 分
-    expect(scaleYuanToCentsCeil(0.001, 3)).toBe(1);
-    // 「逐件取整再相乘」那个错法长什么样
-    const perPiece = ceilCents(0.001 * 100) * 3;
-    expect(perPiece).toBe(3);
-    // 差的那两分就是少收的钱
-    expect(scaleYuanToCentsCeil(0.001, 3)).toBeLessThan(perPiece);
+  it("⚠️ **取整顺序:先乘后取整** —— 逐件取整会系统性多收", () => {
+    // 单件 0.03 元 × 3 = 0.09 元 = 9 分 → 向上取整到 0.1 元 = **10 分**
+    expect(scaleYuanToCentsCeil(0.03, 3)).toBe(10);
+    // 「逐件取整再相乘」那个错法:每件 3 分 → 10 分 × 3 = **30 分**
+    const perPiece = ceilToQuoteUnit(0.03 * 100) * 3;
+    expect(perPiece).toBe(30);
+    // 差的那 20 分就是多收的钱
+    expect(scaleYuanToCentsCeil(0.03, 3)).toBeLessThan(perPiece);
   });
 
   it("放大在「元」上做 —— scaleYuan 不碰分", () => {
@@ -188,22 +186,22 @@ describe("scaleYuanToCentsCeil —— 件数放大 + 取整", () => {
 /* -------------------------------------------------------------------------- */
 
 describe("配送方式 —— 三档 + 运费按单收", () => {
-  it("三档运费:到付 ¥0 / 标快 ¥18 / 空运 ¥22", () => {
-    expect(DEFAULT_SHIPPING_FEES.cod).toBe(0);
+  it("三档运费:圆通 ¥4 / 顺丰 ¥18 / 到付 ¥0", () => {
+    expect(DEFAULT_SHIPPING_FEES.yto).toBe(400);
     expect(DEFAULT_SHIPPING_FEES.standard).toBe(1800);
-    expect(DEFAULT_SHIPPING_FEES.air).toBe(2200);
-    expect(computeShippingFeeCents("cod")).toBe(0);
+    expect(DEFAULT_SHIPPING_FEES.cod).toBe(0);
+    expect(computeShippingFeeCents("yto")).toBe(400);
     expect(computeShippingFeeCents("standard")).toBe(1800);
-    expect(computeShippingFeeCents("air")).toBe(2200);
+    expect(computeShippingFeeCents("cod")).toBe(0);
   });
 
-  it("渲染顺序是「快 → 慢」,到付放最后(它是默认值,不是一个要选的档位)", () => {
+  it("渲染顺序是「顺丰 → 圆通 → 到付」,默认圆通", () => {
     expect(SHIPPING_OPTIONS.map((option) => option.id)).toEqual([
-      "air",
       "standard",
+      "yto",
       "cod",
     ]);
-    expect(DEFAULT_SHIPPING_OPTION).toBe("cod");
+    expect(DEFAULT_SHIPPING_OPTION).toBe("yto");
   });
 
   it("运费**不乘件数** —— 工作室的原话「运费按单收取」", () => {
@@ -212,33 +210,33 @@ describe("配送方式 —— 三档 + 运费按单收", () => {
   });
 
   it("负数 / 非有限 / 缺档 ⇒ 0 —— 不认的数不收钱,也不报错", () => {
-    const broken = { cod: -100, standard: Number.NaN, air: 2200 };
+    const broken = { cod: -100, standard: Number.NaN, yto: 400 };
     expect(computeShippingFeeCents("cod", broken)).toBe(0);
     expect(computeShippingFeeCents("standard", broken)).toBe(0);
   });
 
   it("后台配的运费可以覆盖默认值", () => {
-    const custom = { cod: 500, standard: 2000, air: 2500 };
+    const custom = { cod: 500, standard: 2000, yto: 2500 };
     expect(computeShippingFeeCents("cod", custom)).toBe(500);
-    expect(computeShippingFeeCents("air", custom)).toBe(2500);
+    expect(computeShippingFeeCents("yto", custom)).toBe(2500);
   });
 
-  it("运费带零头 ⇒ 向上取整到分", () => {
-    const custom = { cod: 0, standard: 0, air: 2200.4 };
-    expect(computeShippingFeeCents("air", custom)).toBe(2201);
+  it("运费带零头 ⇒ 向上取整到 0.1 元", () => {
+    const custom = { cod: 0, standard: 0, yto: 2200.4 };
+    expect(computeShippingFeeCents("yto", custom)).toBe(2210);
   });
 
-  it("认不出来的档位 ⇒ 顺丰到付(¥0)—— 不是按最贵那档兜底", () => {
-    expect(normalizeShippingOption("cod")).toBe("cod");
+  it("认不出来的档位 ⇒ 默认圆通 —— 不是按最贵那档兜底", () => {
+    expect(normalizeShippingOption("yto")).toBe("yto");
     expect(normalizeShippingOption("standard")).toBe("standard");
-    expect(normalizeShippingOption("air")).toBe("air");
+    expect(normalizeShippingOption("cod")).toBe("cod");
     // 认不出来的
-    expect(normalizeShippingOption(undefined)).toBe("cod");
-    expect(normalizeShippingOption(null)).toBe("cod");
-    expect(normalizeShippingOption("")).toBe("cod");
-    expect(normalizeShippingOption("AIR")).toBe("cod");
-    // ⚠️ **「express」是交期档位,不是配送方式** —— 混进来必须落到到付
-    expect(normalizeShippingOption("express")).toBe("cod");
+    expect(normalizeShippingOption(undefined)).toBe("yto");
+    expect(normalizeShippingOption(null)).toBe("yto");
+    expect(normalizeShippingOption("")).toBe("yto");
+    expect(normalizeShippingOption("AIR")).toBe("yto");
+    // ⚠️ **「express」是交期档位,不是配送方式** —— 混进来必须落到默认圆通
+    expect(normalizeShippingOption("express")).toBe("yto");
   });
 });
 
@@ -274,15 +272,15 @@ describe("computePrintQuote —— 件数放大的是「按件的活」", () => 
     const one = computePrintQuote(SETTINGS, {
       ...BASE,
       quantity: 1,
-      shippingOption: "air",
+      shippingOption: "yto",
     });
     const three = computePrintQuote(SETTINGS, {
       ...BASE,
       quantity: 3,
-      shippingOption: "air",
+      shippingOption: "yto",
     });
-    expect(one?.shippingFeeCents).toBe(2200);
-    expect(three?.shippingFeeCents).toBe(2200);
+    expect(one?.shippingFeeCents).toBe(400);
+    expect(three?.shippingFeeCents).toBe(400);
   });
 
   it("交期加价按**整单**小计的比例 —— 印三件,加急费自动变大", () => {
@@ -307,7 +305,7 @@ describe("computePrintQuote —— 件数放大的是「按件的活」", () => 
       ...BASE,
       quantity: 1,
       deliveryTier: "express",
-      shippingOption: "air",
+      shippingOption: "yto",
     });
     // 基数 = 5400 + 500 + 1000 = 6900(运费 2200 不在里面)
     // 若把运费算进基数:9100 × 10% = 910 —— 多了 220 分
@@ -319,11 +317,11 @@ describe("computePrintQuote —— 件数放大的是「按件的活」", () => 
       ...BASE,
       quantity: 3,
       deliveryTier: "urgent",
-      shippingOption: "air",
+      shippingOption: "yto",
     });
-    // 20700 + ceil(20700×0.37) + 2200 = 20700 + 7659 + 2200
-    expect(quote?.deliveryFeeCents).toBe(7659);
-    expect(quote?.totalPriceCents).toBe(30559);
+    // 20700 + ceil(20700×0.37 到 0.1 元) + 400 = 20700 + 7660 + 400
+    expect(quote?.deliveryFeeCents).toBe(7660);
+    expect(quote?.totalPriceCents).toBe(28760);
     expect(quote?.totalPriceCents).toBe(
       (quote?.weightFeeCents ?? 0) +
         (quote?.varnishFeeCents ?? 0) +
@@ -353,25 +351,24 @@ describe("computePrintQuote —— 件数放大的是「按件的活」", () => 
     expect(quote?.supportFeeBands[1]?.priceCentsPerGram).toBe(100);
   });
 
-  it("老调用方(不传件数 / 配送方式)⇒ 一件 + 顺丰到付 + 运费 0", () => {
+  it("老调用方(不传件数 / 配送方式)⇒ 一件 + 默认圆通 ¥4", () => {
     const quote = computePrintQuote(SETTINGS, BASE);
     expect(quote?.quantity).toBe(1);
-    expect(quote?.shippingOption).toBe("cod");
-    expect(quote?.shippingFeeCents).toBe(0);
-    // 跟 2026-11-17 之前那套口径完全一致 —— 老单不该被改动
-    expect(quote?.totalPriceCents).toBe(6900);
+    expect(quote?.shippingOption).toBe("yto");
+    expect(quote?.shippingFeeCents).toBe(400);
+    expect(quote?.totalPriceCents).toBe(7300);
   });
 
   it("交期档位跟配送方式是**两个正交的轴** —— 加急不改变运费", () => {
     const standard = computePrintQuote(SETTINGS, {
       ...BASE,
       deliveryTier: "standard",
-      shippingOption: "air",
+      shippingOption: "yto",
     });
     const urgent = computePrintQuote(SETTINGS, {
       ...BASE,
       deliveryTier: "urgent",
-      shippingOption: "air",
+      shippingOption: "yto",
     });
     expect(standard?.shippingFeeCents).toBe(urgent?.shippingFeeCents);
     expect(urgent?.deliveryFeeCents).toBeGreaterThan(
@@ -386,7 +383,7 @@ describe("优惠基数 —— 运费和交期加价都不参与", () => {
       ...BASE,
       quantity: 3,
       deliveryTier: "urgent",
-      shippingOption: "air",
+      shippingOption: "yto",
     });
     expect(quote).not.toBeNull();
     expect(printCouponBaseCents(quote!)).toBe(20700);
@@ -436,7 +433,7 @@ describe("接口层 —— 越界要拒,金额不许客户端传", () => {
       // 用户要 5000 件我们只收 1 件的钱 ⇒ 静默少收 4/5
       expect(code).toContain("quantity: z.number().int().min(1).max(999)");
       expect(code).toContain(
-        'shippingOption: z.enum(["cod", "standard", "air"])'
+        'shippingOption: z.enum(["yto", "standard", "cod"])'
       );
     }
   });
@@ -596,14 +593,14 @@ describe("i18n —— 件数 / 配送方式 / 后处理 / 普票", () => {
     const zh = JSON.parse(read("messages/zh.json"));
     const en = JSON.parse(read("messages/en.json"));
 
-    for (const option of ["cod", "standard", "air"]) {
+    for (const option of ["standard", "yto", "cod"]) {
       expect(typeof zh.PrintQuote.shipping.option[option]).toBe("string");
       expect(typeof en.PrintQuote.shipping.option[option]).toBe("string");
     }
-    // 工作室给的三档:到付 / 标快 / 空运
+    // 工作室给的三档:顺丰 / 圆通 / 到付(2026-12-08 更新)
+    expect(zh.PrintQuote.shipping.option.standard).toContain("顺丰");
+    expect(zh.PrintQuote.shipping.option.yto).toContain("圆通");
     expect(zh.PrintQuote.shipping.option.cod).toContain("到付");
-    expect(zh.PrintQuote.shipping.option.standard).toContain("标快");
-    expect(zh.PrintQuote.shipping.option.air).toContain("空运");
   });
 
   it("普票那一句是工作室的原话 —— 「含税价已包含 1% 普票 · 不另收」", () => {

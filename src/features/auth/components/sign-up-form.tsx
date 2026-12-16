@@ -124,7 +124,14 @@ export function SignUpForm() {
       // 注册成功，显示验证邮件提示
       if (result.data?.token) {
         message.success(tCommon("success"));
-        window.location.href = "/dashboard";
+        /*
+         * 2026-12-11：落回**商城首页**，不再跳 `/dashboard`。
+         *
+         * 自助注册的账号默认 `audience = "storefront"`（商城用户）——
+         * `/dashboard` 的控制台守卫会立刻把人踢回首页，等于多一跳、还会让
+         * 用户以为「注册完什么也没发生」。直接回首页，页头会显示头像。
+         */
+        window.location.href = "/";
         return;
       }
 

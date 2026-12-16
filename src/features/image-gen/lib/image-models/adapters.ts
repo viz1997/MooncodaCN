@@ -718,7 +718,45 @@ function resolveApimartSize(req: GenerateImageRequest): string {
 }
 
 /** apimart 上游 model 字符串（提交请求 body.model 用） */
-type ApimartUpstreamModel = "gpt-image-2.5-flare" | "gpt-image-2.5-sunburst";
+type ApimartUpstreamModel =
+  | "gpt-image-2.5-flare"
+  | "gpt-image-2.5-sunburst"
+  | "gpt-image-2.5-ext"
+  | "gpt-image-2.6-ext"
+  | "gemini-nano-banana-3"
+  | "gemini-nano-banana-3-ext";
+
+/**
+ * 宽高比参数的字段名 / 取值风格
+ *
+ * - `gpt`：gpt-image 系列用 `size`，可传精确像素或比例；带 `n`
+ * - `size_ratio`：gemini-nano-banana-3（官方版）用 `size`，但只认比例；带 `n`
+ * - `aspect_ratio`：gemini-nano-banana-3-ext 用 `aspect_ratio`，且**省略 n**
+ */
+type ApimartParamStyle = "gpt" | "size_ratio" | "aspect_ratio";
+
+/**
+ * GenerateImageRequest.size → apimart **宽高比**字符串
+ *
+ * `aspect_ratio` 风格的模型只认比例（1:1 / 16:9 / …），不认 "1600x1200"
+ * 这种精确像素，所以这里一律换算成最近的比例。
+ */
+function resolveApimartAspectRatio(req: GenerateImageRequest): string {
+  const size = req.size;
+  if (size === "auto" || size === undefined) return "auto";
+  if (size === "custom") {
+    return pixelToRatio(req.customWidth ?? 1024, req.customHeight ?? 1024);
+  }
+  const parts = size.split("x");
+  if (parts.length === 2) {
+    const w = Number(parts[0]);
+    const h = Number(parts[1]);
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      return pixelToRatio(w, h);
+    }
+  }
+  return "auto";
+}
 
 /**
  * 提交生图任务（apimart POST /v1/images/generations）。
@@ -751,6 +789,10 @@ async function submitApimartTask(
       "Idempotency-Key": randomUUID(),
     },
     body: JSON.stringify(body),
+    // 2026-12-16：上游挂起时不能无限等 —— 前置 nginx 默认 60s 会直接回 HTML
+    // 504（客户端 res.json() 报 Unexpected token '<'）。30s 抛 TimeoutError，
+    // 上层能把它包成 JSON 错误
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -790,6 +832,21 @@ async function submitApimartTask(
 }
 
 /**
+ * 2026-12-16：区分「这次查询临时失败」和「上游说任务失败」。
+ *
+ * `AbortSignal.timeout()` 抛的是 TimeoutError / AbortError；网络层抛的是
+ * TypeError("fetch failed") 或带 ECONNRESET / ETIMEDOUT 的 cause。
+ * 这些情况任务还在上游跑着 —— 标成失败会把用户那一张预览记录误杀。
+ */
+function isTransientUpstreamError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  return /timeout|timed out|aborted|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|apimart query (?:429|5\d\d)\b/i.test(
+    err.message
+  );
+}
+
+/**
  * 查询任务结果（apimart GET /v1/tasks/{taskId}）。
  *
  * 返回：
@@ -819,6 +876,9 @@ async function queryApimartTask(
       Authorization: `Bearer ${apiKey}`,
       "X-APIMart-Response-Version": APIMART_CONFIG.responseVersion,
     },
+    // 2026-12-16：与 /api/store/ai/transform/poll 注释里的「一次上游 GET（≤8s）」
+    // 对齐 —— 以前没有超时，上游一卡就是 60s，被 nginx 掐成 HTML 504
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -901,8 +961,10 @@ async function queryApimartTask(
 function createApimartAdapter(opts: {
   upstreamModel: ApimartUpstreamModel;
   config: ImageModelConfig;
+  /** 宽高比字段名，默认 `size`（gpt-image / nano-banana-3 官方版） */
+  paramStyle?: ApimartParamStyle;
 }): ImageModelAdapter {
-  const { upstreamModel, config } = opts;
+  const { upstreamModel, config, paramStyle = "gpt" } = opts;
   const downstreamId = config.id;
 
   return {
@@ -935,7 +997,6 @@ function createApimartAdapter(opts: {
       }
 
       const refUrls = req.imageUrls ?? [];
-      const size = resolveApimartSize(req);
       const n = Math.min(Math.max(req.batchSize ?? 1, 1), 4);
 
       // 2026-10-14：上游 fetch 外部 URL 偶发 403（见 input-url-proxy.ts
@@ -954,10 +1015,20 @@ function createApimartAdapter(opts: {
       const body: Record<string, unknown> = {
         model: upstreamModel,
         prompt: req.prompt,
-        size,
         resolution: qualityToResolution(undefined), // 默认 1K；后续接 quality 字段
-        n,
       };
+      // 宽高比字段：gpt-image 用 size（像素/比例都行）；nano-banana-3 官方版
+      // 用 size 但只认比例；nano-banana-3-ext 用 aspect_ratio 且**省略 n**
+      // （官方文档：提交时省略 n、quality、async）。
+      if (paramStyle === "aspect_ratio") {
+        body.aspect_ratio = resolveApimartAspectRatio(req);
+      } else if (paramStyle === "size_ratio") {
+        body.size = resolveApimartAspectRatio(req);
+        body.n = n;
+      } else {
+        body.size = resolveApimartSize(req);
+        body.n = n;
+      }
       // 图生图：传 image_urls（apimart 文档用 image_urls 复数）
       const validRefUrls = proxiedRefUrls.filter(
         (u): u is string => typeof u === "string"
@@ -967,7 +1038,12 @@ function createApimartAdapter(opts: {
       }
       // 局部重绘：mask_url 与 image_urls 联用。apimart 文档要求蒙版是
       // 带 Alpha 通道的 PNG，与 image_urls[0] 尺寸一致 —— 调用方负责。
-      if (proxiedMaskUrl && validRefUrls.length > 0) {
+      // Ext 通道（aspect_ratio 风格）没有 mask_url，别传。
+      if (
+        proxiedMaskUrl &&
+        validRefUrls.length > 0 &&
+        paramStyle !== "aspect_ratio"
+      ) {
         body.mask_url = proxiedMaskUrl;
       }
 
@@ -1048,6 +1124,7 @@ function createApimartAdapter(opts: {
           taskId,
           status: "failed",
           error: `任务查询失败：${msg}`,
+          ...(isTransientUpstreamError(err) ? { retryable: true } : {}),
         };
       }
     },
@@ -1067,6 +1144,36 @@ export const apimartGptImageSunburstAdapter: ImageModelAdapter =
     config: IMAGE_MODELS.apimart_gpt_image_sunburst,
   });
 
+/** Apimart GPT-Image-2.5 Ext —— Ext 通道（按张计费） */
+export const apimartGptImage25ExtAdapter: ImageModelAdapter =
+  createApimartAdapter({
+    upstreamModel: "gpt-image-2.5-ext",
+    config: IMAGE_MODELS.apimart_gpt_image_25_ext,
+  });
+
+/** Apimart GPT-Image-2.6 Ext —— 2.6 的 Ext 通道 */
+export const apimartGptImage26ExtAdapter: ImageModelAdapter =
+  createApimartAdapter({
+    upstreamModel: "gpt-image-2.6-ext",
+    config: IMAGE_MODELS.apimart_gpt_image_26_ext,
+  });
+
+/** Apimart Nano Banana 3（官方版）—— 支持 size / mask / 8K */
+export const apimartNanoBanana3Adapter: ImageModelAdapter =
+  createApimartAdapter({
+    upstreamModel: "gemini-nano-banana-3",
+    config: IMAGE_MODELS.apimart_nano_banana_3,
+    paramStyle: "size_ratio",
+  });
+
+/** Apimart Nano Banana 3 Ext —— aspect_ratio + 省略 n */
+export const apimartNanoBanana3ExtAdapter: ImageModelAdapter =
+  createApimartAdapter({
+    upstreamModel: "gemini-nano-banana-3-ext",
+    config: IMAGE_MODELS.apimart_nano_banana_3_ext,
+    paramStyle: "aspect_ratio",
+  });
+
 // 2026-09-11：精简为 3 个核心 adapter（qwen / gpt_image_2 / nano_banana2）。
 // 2026-10-12：新增 apimart_gpt_image adapter（接入 apimart.ai gpt-image-2.5-ext）。
 // 2026-10-XX：apimart_gpt_image 改指 flare；新增 apimart_gpt_image_sunburst 并列条目。
@@ -1076,6 +1183,10 @@ export const IMAGE_ADAPTERS: Record<ImageModelId, ImageModelAdapter> = {
   nano_banana2: nanoBanana2Adapter,
   apimart_gpt_image: apimartGptImageAdapter,
   apimart_gpt_image_sunburst: apimartGptImageSunburstAdapter,
+  apimart_gpt_image_25_ext: apimartGptImage25ExtAdapter,
+  apimart_gpt_image_26_ext: apimartGptImage26ExtAdapter,
+  apimart_nano_banana_3: apimartNanoBanana3Adapter,
+  apimart_nano_banana_3_ext: apimartNanoBanana3ExtAdapter,
 };
 
 // ============ 统一调度入口 ============

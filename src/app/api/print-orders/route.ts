@@ -94,6 +94,11 @@ import {
 import { isR2Configured, objectExists } from "@/features/image-gen/lib/r2";
 import { isPaymentChannelEnabled } from "@/features/payments/lib/registry";
 import { getPrintOrderUser } from "@/features/print-quote/lib/auth";
+import {
+  isNasStorageConfigured,
+  isOwnNasModelUrl,
+  nasObjectExists,
+} from "@/features/print-quote/lib/nas-storage";
 import { computePrintOrderIdempotencyKey } from "@/features/print-quote/lib/idempotency";
 import { notifyPrintOrderCreated } from "@/features/print-quote/lib/notifications";
 import {
@@ -115,6 +120,7 @@ import {
 import type { PrintOrderRequest } from "@/features/print-quote/lib/quote-types";
 import { normalizePrintOrderLocale } from "@/features/print-quote/lib/quote-types";
 import { isOwnModelUrl } from "@/features/print-quote/lib/upload-key";
+import { PRINT_MODEL_MAX_BYTES } from "@/features/print-quote/lib/upload-limits";
 import { describeDbError } from "@/features/shared/lib/db-error";
 import { withApiLogging } from "@/lib/api-logger";
 import {
@@ -181,16 +187,27 @@ const orderSchema = z.object({
      *
      * 不传 = 顺丰到付。传了不认识的 zod 会拒掉 —— 那是 400,不是「按最贵的算」。
      */
-    shippingOption: z.enum(["cod", "standard", "air"]).nullish(),
+    shippingOption: z.enum(["yto", "standard", "cod"]).nullish(),
   }),
   modelFileName: z.string().min(1).max(255),
   objectKey: z.string().min(1).max(512),
   modelUrl: z.string().min(1).max(2048),
+  /**
+   * 模型文件落在哪（2026-12-09）
+   *
+   * - `r2`（默认）—— 浏览器直传 R2，`modelUrl` 是 R2 公开地址
+   * - `nas` —— 浏览器分片传到本站，服务端转存 NAS，`modelUrl` 是本站代理地址
+   *
+   * 不传 = `r2`（老客户端 / 老单）。
+   */
+  storage: z.enum(["r2", "nas"]).nullish(),
   modelSizeBytes: z
     .number()
     .int()
     .positive()
-    .max(50 * 1024 * 1024)
+    // 跟 `/api/print-orders/upload-url` 共用一份上限 —— 二进制 PLY 能到 100MB+
+    // （大模型直接传 PLY，不再打包成 OBJ 的 zip），分片上传也一样受这个上限管
+    .max(PRINT_MODEL_MAX_BYTES)
     .nullish(),
   contactName: z.string().min(1).max(60),
   contactPhone: z.string().max(40).nullish(),
@@ -375,12 +392,23 @@ async function handle(request: NextRequest) {
     return await respondWithExistingPrintOrder(existing, rl);
   }
 
-  // 没配 R2 就没法收模型文件 —— 整条链路不可用,直接拒,
+  // 没配存储就没法收模型文件 —— 整条链路不可用,直接拒,
   // 别让人下单成功之后工作室才发现文件没地方取
   //
-  // ⚠️ 这道闸在**幂等查表之后** —— 重试的那一次不该因为「R2 现在没配好」
+  // ⚠️ 这道闸在**幂等查表之后** —— 重试的那一次不该因为「存储现在没配好」
   // 而失败(第一次已经建成了)。
-  if (!isR2Configured()) {
+  const modelStorage = parsed.data.storage ?? "r2";
+  if (modelStorage === "nas") {
+    if (!isNasStorageConfigured()) {
+      return NextResponse.json(
+        {
+          error: "NAS_NOT_CONFIGURED",
+          message: "文件存储未配置,暂时无法下单",
+        },
+        { status: 503 }
+      );
+    }
+  } else if (!isR2Configured()) {
     return NextResponse.json(
       {
         error: "R2_NOT_CONFIGURED",
@@ -454,26 +482,50 @@ async function handle(request: NextRequest) {
   }
 
   // 模型文件必须是自己分区里的那一个 —— 别人的文件、伪造的 URL 都不行
-  if (!isOwnModelUrl(input.modelUrl, input.objectKey, user.id)) {
-    return NextResponse.json(
-      {
-        error: "INVALID_MODEL_URL",
-        message: "模型文件地址不合法",
-      },
-      { status: 400 }
-    );
-  }
+  //
+  // NAS 模式走另一套:modelUrl 是本站的代理地址(HMAC token),归属校验按
+  // 对象键分区 + 签名比对(见 `nas-storage.ts` 的 `isOwnNasModelUrl`)。
+  if (modelStorage === "nas") {
+    if (!isOwnNasModelUrl(input.modelUrl, input.objectKey, user.id)) {
+      return NextResponse.json(
+        {
+          error: "INVALID_MODEL_URL",
+          message: "模型文件地址不合法",
+        },
+        { status: 400 }
+      );
+    }
+    if (!(await nasObjectExists(input.objectKey))) {
+      return NextResponse.json(
+        {
+          error: "MODEL_NOT_FOUND",
+          message: "模型文件没找到,请重新上传",
+        },
+        { status: 422 }
+      );
+    }
+  } else {
+    if (!isOwnModelUrl(input.modelUrl, input.objectKey, user.id)) {
+      return NextResponse.json(
+        {
+          error: "INVALID_MODEL_URL",
+          message: "模型文件地址不合法",
+        },
+        { status: 400 }
+      );
+    }
 
-  // 文件必须真的在桶里 —— 工作室是照着这个链接去取件的,
-  // 链接指向一个不存在的对象 = 一张没法开工的工单
-  if (!(await objectExists(input.objectKey))) {
-    return NextResponse.json(
-      {
-        error: "MODEL_NOT_FOUND",
-        message: "模型文件没找到,请重新上传",
-      },
-      { status: 422 }
-    );
+    // 文件必须真的在桶里 —— 工作室是照着这个链接去取件的,
+    // 链接指向一个不存在的对象 = 一张没法开工的工单
+    if (!(await objectExists(input.objectKey))) {
+      return NextResponse.json(
+        {
+          error: "MODEL_NOT_FOUND",
+          message: "模型文件没找到,请重新上传",
+        },
+        { status: 422 }
+      );
+    }
   }
 
   // 收货地址 —— **归属校验在数据层**

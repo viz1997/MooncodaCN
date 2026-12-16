@@ -67,6 +67,13 @@
  */
 
 import {
+  detectModelUnitScale,
+  type ModelUnitCheck,
+  measurePositionsSize,
+  scalePositions,
+  scalePositionsXYZ,
+} from "@mooncoda/print-tool-core/weight/model-units";
+import {
   AlertCircle,
   Boxes,
   CircleDot,
@@ -127,17 +134,11 @@ import {
 } from "@/features/magnet/lib/magnet-params";
 import { writeObjFromSoup } from "@/features/magnet/lib/write-obj";
 import {
-  detectModelUnitScale,
-  type ModelUnitCheck,
-  measurePositionsSize,
-  scalePositions,
-  scalePositionsXYZ,
-} from "@mooncoda/print-tool-core/weight/model-units";
-import {
   buildModelZipBlob,
   downloadModelZip,
 } from "@/features/pricing/lib/obj-exporter";
 import {
+  extractModelFiles,
   extractModelZip,
   type ModelFile,
   revokeModelTextureUrls,
@@ -534,8 +535,10 @@ export function MagnetCutterTool() {
   /*  载入模型                                                            */
   /* ------------------------------------------------------------------ */
 
-  const loadFile = useCallback(
-    async (file: File) => {
+  const loadFiles = useCallback(
+    async (files: File[]) => {
+      const file = files[0];
+      if (!file) return;
       setLoading(true);
       setLoadError(null);
       setError(null);
@@ -543,7 +546,9 @@ export function MagnetCutterTool() {
       setCutResult(null);
       setTarget(MAGNET_TARGET_AUTO);
       try {
-        const result = await extractModelZip(file, (p) => {
+        // 多选 / 一起拖进来时把 `.mtl` 与贴图也带上 —— 切孔那条路要靠
+        // `model.textureBlobs` / `mtlText` 保住材质(散着传进来的同样适用)
+        const result = await extractModelFiles(files, (p) => {
           // 进度只在「读文件」阶段有意义,解析在 worker 里
           if (p.phase === "unzip") {
             setLoadError(null);
@@ -587,11 +592,9 @@ export function MagnetCutterTool() {
 
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (!file) return;
-      void loadFile(file);
+      if (files.length > 0) void loadFiles(files);
     },
-    [loadFile]
+    [loadFiles]
   );
 
   const { isDragOver: dragOver, dropHandlers } =
@@ -605,11 +608,11 @@ export function MagnetCutterTool() {
 
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+      const files = Array.from(e.target.files ?? []);
       e.target.value = "";
-      if (file) void loadFile(file);
+      if (files.length > 0) void loadFiles(files);
     },
-    [loadFile]
+    [loadFiles]
   );
 
   /* ------------------------------------------------------------------ */
@@ -1025,7 +1028,8 @@ export function MagnetCutterTool() {
             <input
               ref={inputRef}
               type="file"
-              accept=".obj,.stl,.ply,.glb,.gltf,.zip,.rar,.cbr"
+              accept=".obj,.mtl,.stl,.ply,.glb,.gltf,.zip,.rar,.cbr,.png,.jpg,.jpeg,.bmp,.tga,.tif,.tiff,.webp"
+              multiple
               className="hidden"
               onChange={handleInputChange}
             />
@@ -1126,6 +1130,11 @@ export function MagnetCutterTool() {
                           都说清楚,用户才知道自己要不要走这条路。 */}
                       <p className="text-[10px] leading-relaxed text-zinc-500">
                         {t("engine.blenderWhy")}
+                      </p>
+
+                      {/* Blender 起不来时的官方绕过（TBB malloc —— 跟本工具无关） */}
+                      <p className="text-[10px] leading-relaxed text-amber-500/80">
+                        {t("engine.blenderStartFix")}
                       </p>
 
                       {/* ---- 端口 + 探活 ---- */}

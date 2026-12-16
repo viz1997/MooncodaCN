@@ -22,26 +22,45 @@
 
 import { randomBytes } from "node:crypto";
 
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  persistBase64ToR2,
-  submitLingtingTask,
-} from "@/features/gpt-image/lib/generation-service";
+import { db } from "@/db";
+import { promptTemplate } from "@/db/schema";
+import { persistBase64ToR2 } from "@/features/gpt-image/lib/generation-service";
+import { findEffect } from "@/features/image-gen";
+import { findStyleInList } from "@/features/image-gen/lib/ai-styles";
+import { dispatchGenerateImage } from "@/features/image-gen/lib/image-models/adapters";
+import type { ImageModelId } from "@/features/image-gen/lib/image-models/types";
 import { isR2Configured } from "@/features/image-gen/lib/r2";
+import { persistWatermarkedPreviewToR2 } from "@/features/storefront/lib/ai-preview-persist";
+import { createAiPreview } from "@/features/storefront/lib/ai-preview-store";
 import { findAiStyle } from "@/features/storefront/lib/mock-catalog";
+import { getStorefrontProduct } from "@/features/storefront/lib/storefront-catalog";
 import { withApiLogging } from "@/lib/api-logger";
 import { getServerSession } from "@/lib/auth/server";
 
 export const runtime = "nodejs";
-/** AI transform 单次最长 90s(对齐 lingting 8s × retry + cold start) */
-export const maxDuration = 90;
+/** 提交 apimart 只是 1 次上游 POST（<10s）；出图靠前端轮询 poll 接口 */
+export const maxDuration = 60;
 
 const aiTransformInputSchema = z.object({
   /** base64 data URL:`data:image/png;base64,iVBOR...` */
   imageDataUrl: z.string().regex(/^data:image\/(png|jpeg|jpg|webp);base64,/),
   aiStyleId: z.string().min(1),
+  /**
+   * 商品 handle（2026-12-09）—— 用来解析**这件商品自定义的风格**
+   * （后台自由填写的风格不在全局字典里）。
+   */
+  productHandle: z.string().max(200).optional(),
   productTypeCode: z.enum(["R", "A", "P", "RM", "LB", "M"]),
+  /**
+   * 生图定制用的效果模板（`product_effect.id` = maskId）。
+   *
+   * 有值 ⇒ 按它的**提示词模板**出图（写实 / Q版等风格由模板的 styles 决定）；
+   * 空 ⇒ 沿用商品自带的 AI 风格 prompt（旧行为）。
+   */
+  maskId: z.string().max(200).optional(),
 });
 
 async function handle(request: Request) {
@@ -91,13 +110,64 @@ async function handle(request: Request) {
     );
   }
 
-  const { imageDataUrl, aiStyleId } = parsed.data;
-  const aiStyle = findAiStyle(aiStyleId);
+  const { imageDataUrl, aiStyleId, maskId, productHandle } = parsed.data;
+
+  /**
+   * 风格解析（2026-12-09）：全局字典 → 这件商品自己的 `styles`。
+   * 后台可以自由填写风格名，所以不能只认字典。
+   *
+   * 商品只查一次 —— 后面写预览记录时要用它的标题当**快照**
+   * （后台改名不影响历史记录）。
+   */
+  const product = productHandle
+    ? await getStorefrontProduct(productHandle)
+    : null;
+  // `const`（不是 let）—— 后面闭包（recordPreview）里也要用，const 才保得住
+  // 类型收窄
+  const aiStyle =
+    findAiStyle(aiStyleId) ??
+    product?.aiStyles.find((style) => style.id === aiStyleId) ??
+    null;
   if (!aiStyle) {
     return NextResponse.json(
       { error: "UNKNOWN_AI_STYLE", message: `AI 风格 ${aiStyleId} 不存在` },
       { status: 400 }
     );
+  }
+
+  /**
+   * 提示词：**有 maskId 就按效果模板的提示词模板出图**（2026-12-08）。
+   *
+   * 跟 `/api/image-gen/submit` 同一套口径：
+   * 1. `findEffect(maskId)` → `productEffect.promptTemplateId`
+   * 2. 读 `promptTemplate.prompt` 当主体
+   * 3. `aiStyleId` 在模板 `styles` 里 → 替换 `{{style}}`（没有占位符则 prepend）
+   *
+   * 没有 maskId / 模板没配 ⇒ 退回 `aiStyle.prompt`（旧行为，零回归）。
+   */
+  let prompt = aiStyle.prompt;
+  if (maskId) {
+    const mask = await findEffect(maskId);
+    if (mask && mask.status === "active" && mask.promptTemplateId) {
+      const tmpl = await db.query.promptTemplate.findFirst({
+        where: eq(promptTemplate.id, mask.promptTemplateId),
+      });
+      const basePrompt = tmpl?.prompt?.trim() ?? "";
+      if (basePrompt) {
+        const stylePrompt =
+          aiStyleId === "ai_original"
+            ? ""
+            : (findStyleInList(tmpl?.styles ?? [], aiStyleId)?.prompt?.trim() ??
+              "");
+        let resolved = basePrompt;
+        if (stylePrompt && /\{\{style\}\}/.test(resolved)) {
+          resolved = resolved.replace(/\{\{style\}\}/g, stylePrompt);
+        } else if (stylePrompt) {
+          resolved = `${stylePrompt}\n\n${resolved}`;
+        }
+        prompt = resolved;
+      }
+    }
   }
 
   const start = Date.now();
@@ -121,58 +191,127 @@ async function handle(request: Request) {
     0
   );
 
+  /**
+   * 写一条预览记录（2026-12-09）—— 用户关掉窗口之后还能在
+   * `/account/ai-previews` 里找回来。
+   *
+   * **失败不打断生成**：上游已经出图了，记一条账失败只是列表少一条，
+   * 不该把用户的这次生成弄丢。
+   */
+  const recordPreview = async (input: {
+    status: "processing" | "completed";
+    previewImageUrl?: string | null;
+    taskId?: string | null;
+    model?: string | null;
+  }): Promise<string | null> => {
+    try {
+      return await createAiPreview({
+        userId: session.user.id,
+        status: input.status,
+        productHandle: productHandle ?? null,
+        productTitle: product?.title ?? null,
+        styleId: aiStyle.id,
+        styleName: aiStyle.name,
+        originalImageUrl,
+        previewImageUrl: input.previewImageUrl ?? null,
+        taskId: input.taskId ?? null,
+        model: input.model ?? null,
+      });
+    } catch (error) {
+      console.error("[store/ai/transform] 写预览记录失败", error);
+      return null;
+    }
+  };
+
   // 2. ai_original 短路:不调 AI,直接返回原图
   if (aiStyleId === "ai_original") {
+    const previewId = await recordPreview({
+      status: "completed",
+      previewImageUrl: originalImageUrl,
+    });
     return NextResponse.json({
       previewImageUrl: originalImageUrl,
       originalImageUrl,
       aiStyleId,
+      previewId,
       estimatedLatencyMs: Date.now() - start,
     });
   }
 
-  // 3. 调 lingting/wellapi
+  // 3. 提交到 apimart（2026-12-09：弃用 wellapi/lingting）
+  //
+  // apimart 是**异步**的：POST 只回 task_id，实测 4~5 分钟出图 ⇒ 这里只负责
+  // 提交并回 taskId，客户端拿它轮询 `/api/store/ai/transform/poll`。
+  const model: ImageModelId = "apimart_gpt_image";
   try {
-    const result = await submitLingtingTask(
-      orderId,
-      [originalImageUrl],
-      aiStyle.prompt,
-      aiStyle.outputSize,
-      1, // imageIdx
-      1 // n=1(transform 不是 batch 生图)
-    );
+    const submitted = await dispatchGenerateImage({
+      model,
+      mode: "image_to_image",
+      prompt,
+      imageUrls: [originalImageUrl],
+      size: aiStyle.outputSize,
+      batchSize: 1,
+      ...(maskId ? { maskId } : {}),
+    });
 
-    if (result.kind === "url") {
-      const previewUrl = result.urls[0];
-      if (!previewUrl) {
+    // 兜底：万一上游同步回图（apimart 通常不会走到）
+    if (submitted.status === "completed" && submitted.images?.length) {
+      const upstreamUrl = submitted.images[0]?.url;
+      if (!upstreamUrl) {
         return NextResponse.json(
-          { error: "NO_URL_RETURNED", message: "lingting 返回了空 url" },
+          { error: "NO_URL_RETURNED", message: "apimart 返回了空 url" },
           { status: 502 }
         );
       }
+      const previewImageUrl = await persistWatermarkedPreviewToR2(
+        upstreamUrl,
+        orderId,
+        0
+      );
+      const previewId = await recordPreview({
+        status: "completed",
+        previewImageUrl,
+      });
       return NextResponse.json({
-        previewImageUrl: previewUrl,
+        status: "completed",
+        previewImageUrl,
         originalImageUrl,
         aiStyleId,
+        previewId,
         estimatedLatencyMs: Date.now() - start,
       });
     }
 
-    // async task → 让客户端轮询(本简化版不实现轮询,直接返回 502)
-    // 真实场景应该返回 taskId 让前端轮询
-    return NextResponse.json(
-      {
-        error: "ASYNC_TASK_NOT_SUPPORTED",
-        message: "lingting 返回了 async task,本 mock 不支持轮询",
-        taskId: result.taskId,
-      },
-      { status: 502 }
-    );
+    if (!submitted.taskId) {
+      return NextResponse.json(
+        {
+          error: "APIMART_SUBMIT_FAILED",
+          message: submitted.error ?? "apimart 没有返回 taskId",
+        },
+        { status: 502 }
+      );
+    }
+
+    const previewId = await recordPreview({
+      status: "processing",
+      taskId: submitted.taskId,
+      model,
+    });
+
+    return NextResponse.json({
+      status: "processing",
+      taskId: submitted.taskId,
+      model,
+      originalImageUrl,
+      aiStyleId,
+      previewId,
+      estimatedLatencyMs: Date.now() - start,
+    });
   } catch (error) {
     return NextResponse.json(
       {
-        error: "LINGTING_FAILED",
-        message: error instanceof Error ? error.message : "lingting 调用失败",
+        error: "AI_TRANSFORM_FAILED",
+        message: error instanceof Error ? error.message : "AI 生成失败",
       },
       { status: 502 }
     );

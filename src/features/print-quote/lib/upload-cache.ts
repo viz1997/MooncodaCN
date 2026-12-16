@@ -42,6 +42,12 @@
  * 文件名里的随机成分(`uploadModelFile` 里那个 `fileName` 是 `${name}.zip`,
  * 没有随机成分)。
  *
+ * ## 资源版本也进键
+ *
+ * 单独上传 OBJ、MTL 和贴图时，模型名、几何也可能完全一样，只有材质内容或
+ * 图片字节不一样。按内容生成指纹，换图或换 MTL 不命中旧包；重放同一份
+ * 资产仍可复用，不随随机对象键变化。
+ *
  * ## 这一层是**纯函数**
  *
  * 不碰 DB、不碰网络、不碰 React ⇒ 能进 vitest `unit` project 直接测。
@@ -50,6 +56,7 @@
  */
 
 import type { PricingModelPayload } from "@/features/pricing/components/pricing-calculator-types";
+import type { PrintModelAssets } from "@/features/print-quote/lib/upload-materials";
 
 /**
  * 算一份模型的「上传缓存键」
@@ -59,19 +66,31 @@ import type { PricingModelPayload } from "@/features/pricing/components/pricing-
  * @param payload 计算器给的模型载荷(模型 + 当前生效的缩放)
  */
 export function computeModelUploadCacheKey(
-  payload: PricingModelPayload
+  payload: PricingModelPayload,
+  assets?: PrintModelAssets
 ): string {
+  if (assets && assets.cacheKey) return assets.cacheKey;
   const { model, scales } = payload;
   return [
-    "model-upload-v1",
+    "model-upload-v3",
     model.name,
     model.objFileName,
-    // obj 文本的长度 —— 几何变了它就变(换模型 / 重新导入)
+    // OBJ 没有针对几何的指纹：内容一起进键，避免同名、仅文件头不同仍复用旧包。
     model.objText.length,
+    // 通过资产清单的内容 SHA-256 更名；无需把大段 OBJ 复制到键里。
+    // PLY 懒加载没有 objText(空串)—— 用索引几何的指纹判「是不是同一个模型」
+    model.sourceMesh?.fingerprint ?? "",
     // 尺寸:三档缩放必须**逐档**进键 —— 只进一个整体缩放会漏掉「只改了
     // X 那一档」的情况
     scales[0],
     scales[1],
     scales[2],
+    model.mtlFileName ?? "",
+    model.mtlText ?? "",
+    ...(model.textureBlobs ?? []).map((texture) => {
+      // File 的文件名与修改时间变化后不复用旧上传；正式提交再对字节做 SHA-256。
+      const file = texture.blob as File;
+      return file.name ? `${texture.name}:${file.size}:${file.lastModified}` : `${texture.name}:${texture.blob.size}`;
+    }),
   ].join("|");
 }

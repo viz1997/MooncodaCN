@@ -4,7 +4,8 @@
  * ## 金额口径(整个包里只有这一处)
  *
  * - **对外一律「分」**(整数)
- * - **一律向上取整到分**(`rounding.ts` 的 `ceilCents` / `yuanToCentsCeil`)
+ * - **费用向上取整到 0.1 元**(`ceilToQuoteUnit` / `yuanToQuoteCentsCeil`)
+ * - **费率**(元/g 单价)仍向上取整到分(`ceilCents` / `yuanToCentsCeil`)
  * - 引擎内部用「元」(浮点),转换只发生在元 → 分那**一个**边界上
  *
  * ## 两个正交的轴(别混)

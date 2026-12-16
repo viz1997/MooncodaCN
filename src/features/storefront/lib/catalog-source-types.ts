@@ -76,6 +76,105 @@ export interface CatalogTypeConfig {
   readonly accent: string | null;
 }
 
+/* -------------------------------------------------------------------------- */
+/*  设计级(2026-12-08)                                                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 设计级的**风格定义**（2026-12-09，2026-12-09 晚改成自由填写）
+ *
+ * 每件商品可以有自己的风格列表（后台「商品」里逐行增删），**风格名自由填写**，
+ * 不再限制在固定字典里。
+ *
+ * - `id` —— 稳定标识（自定义风格用 `sty_…`；老数据 / 字典风格用字典 id）
+ * - `surchargeCents` —— 这个风格的**加价**（分）。结算按它算钱，所以必须显式存。
+ * - `maskId` —— 这个风格用哪个效果模板（`product_effect.id`）；空 = 用设计级默认。
+ *
+ * 老数据（2026-12-08 的 `{styleId, name?, maskId?}`）在归一化时兼容：
+ * `id` 取 `styleId`，`surchargeCents` / `name` 缺失时回退到全局字典。
+ */
+export interface StorefrontStyleConfig {
+  /** 稳定 id（自定义风格 `sty_…`；字典风格 = 字典 id） */
+  readonly id: string;
+  /** 展示名（自由填写）—— null = 用字典里的名字 */
+  readonly name: string | null;
+  readonly nameEn?: string | null;
+  /** 加价（分）—— null = 用字典里的价（自定义风格没有字典 ⇒ 按 0） */
+  readonly surchargeCents: number | null;
+  /** 这个风格用哪个效果模板（`product_effect.id`）—— 空 = 用默认 */
+  readonly maskId?: string | null;
+}
+
+/**
+ * DB 里读出来的**原始**风格行（全部可空 —— 兼容 2026-12-08 的老形状）
+ *
+ * 归一化（补 id / name / surcharge）在 `catalog-apply.ts` 的 `normalizeStyles()`。
+ */
+export interface StorefrontStyleRowInput {
+  readonly id?: string | null;
+  /** 老字段（2026-12-08）：字典 id */
+  readonly styleId?: string | null;
+  readonly name?: string | null;
+  readonly nameEn?: string | null;
+  readonly surchargeCents?: number | null;
+  readonly maskId?: string | null;
+}
+
+/**
+ * DB `storefront_design` 的一行 —— 只声明这个模块用得到的字段
+ *
+ * **每一列都可空** —— null / 空串 = 「没配」,回退到 `mock-catalog.ts` 的
+ * 代码常量。`images` 是 jsonb,存 `string[] | null`。
+ */
+export interface StorefrontDesignRow {
+  readonly handle: string;
+  readonly title: string | null;
+  readonly titleEn: string | null;
+  readonly subtitle: string | null;
+  readonly subtitleEn: string | null;
+  readonly description: string | null;
+  readonly thumbnail: string | null;
+  readonly coverUrl: string | null;
+  readonly images: string[] | null;
+  readonly badge: string | null;
+  readonly leadTimeDays: number | null;
+  readonly isActive: boolean | null;
+  readonly sortOrder: number | null;
+  /** 生图定制用的 maskId（`product_effect.id`）—— 可空 */
+  readonly maskId?: string | null;
+  /** 逐风格的效果模板：styleId → maskId（2026-12-08，已被 `styles` 取代） */
+  readonly styleMasks?: Record<string, string> | null;
+  /** 设计级的风格列表（2026-12-09）—— **原始行**，归一化在 catalog-apply */
+  readonly styles?: readonly StorefrontStyleRowInput[] | null;
+}
+
+/**
+ * 一件设计的后台配置(归一化之后)
+ *
+ * 文本字段:空 ⇒ `null`(=「没配」,用代码常量)。
+ */
+export interface StorefrontDesignConfig {
+  readonly handle: string;
+  readonly title: string | null;
+  readonly titleEn: string | null;
+  readonly subtitle: string | null;
+  readonly subtitleEn: string | null;
+  readonly description: string | null;
+  readonly thumbnail: string | null;
+  readonly coverUrl: string | null;
+  readonly images: readonly string[] | null;
+  readonly badge: string | null;
+  readonly leadTimeDays: number | null;
+  readonly isActive: boolean | null;
+  readonly sortOrder: number | null;
+  /** 生图定制用的 maskId（`product_effect.id`）—— 可空 */
+  readonly maskId?: string | null;
+  /** 逐风格的效果模板：styleId → maskId（2026-12-08，已被 `styles` 取代） */
+  readonly styleMasks?: Record<string, string> | null;
+  /** 设计级的风格列表（2026-12-09）—— null / 空 = 用全局默认 */
+  readonly styles?: readonly StorefrontStyleConfig[] | null;
+}
+
 /** 商品目录的「后台配置」快照 */
 export interface CatalogSource {
   /**
@@ -85,6 +184,15 @@ export interface CatalogSource {
    * ⇒ 一切按代码常量走(上架、原序、原名)。
    */
   readonly types: ReadonlyMap<string, CatalogTypeConfig>;
+  /**
+   * 设计 handle → 设计级配置(2026-12-08)
+   *
+   * **可选**(`?`):老调用点 / 单测手写的 `CatalogSource` 字面量可以不带它
+   * ⇒ 不带 = 没有设计级覆盖(一切按代码常量走)。
+   *
+   * **稀疏的** —— DB 里有那件设计的行才有键。
+   */
+  readonly designs?: ReadonlyMap<string, StorefrontDesignConfig>;
   /**
    * DB **读失败**了 —— 这份配置可能不完整。
    *

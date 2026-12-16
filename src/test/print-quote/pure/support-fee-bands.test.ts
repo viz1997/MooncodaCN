@@ -263,11 +263,11 @@ describe("computePrintQuote —— 分段支撑费接进报价", () => {
       selfSupportRatio: 1.5,
     });
     expect(quote).not.toBeNull();
-    // 6.667 g × ¥0.50/g = ¥3.3333 → **向上取整 ¥3.34**
-    expect(quote?.supportFeeCents).toBe(334);
+    // 6.667 g × ¥0.50/g = ¥3.3333 → 向上取整到 0.1 元 = ¥3.4
+    expect(quote?.supportFeeCents).toBe(340);
     expect(quote?.supportFeeBands).toHaveLength(1);
     expect(at(quote?.supportFeeBands ?? [], 0).priceCentsPerGram).toBe(50);
-    expect(at(quote?.supportFeeBands ?? [], 0).feeCents).toBe(334);
+    expect(at(quote?.supportFeeBands ?? [], 0).feeCents).toBe(340);
   });
 
   it("超过 1:2 → 两档都收", () => {

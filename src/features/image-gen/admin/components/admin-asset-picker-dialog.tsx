@@ -22,6 +22,8 @@ export interface AdminAssetPickerDialogProps {
   open: boolean;
   onClose: () => void;
   onPick: (url: string) => void;
+  /** 打开时停在哪个目录（比如商品图停在 `product-images/`） */
+  initialPrefix?: string;
 }
 
 const ERROR_TEXT: Record<string, string> = {
@@ -34,6 +36,7 @@ export function AdminAssetPickerDialog({
   open,
   onClose,
   onPick,
+  initialPrefix = "",
 }: AdminAssetPickerDialogProps) {
   const [listing, setListing] = useState<AdminFilesListing | null>(null);
   const [loading, setLoading] = useState(false);
@@ -81,8 +84,8 @@ export function AdminAssetPickerDialog({
   useEffect(() => {
     if (!open) return;
     setListing(null);
-    void load("");
-  }, [open, load]);
+    void load(initialPrefix);
+  }, [open, load, initialPrefix]);
 
   const prefix = listing?.prefix ?? "";
   const segments = useMemo(() => prefix.split("/").filter(Boolean), [prefix]);

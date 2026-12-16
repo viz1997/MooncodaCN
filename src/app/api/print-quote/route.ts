@@ -115,7 +115,7 @@ const quoteInputSchema = z.object({
    *
    * 不传 = 顺丰到付。传了不认识的 zod 会拒掉 —— 那是 400,不是「按最贵的算」。
    */
-  shippingOption: z.enum(["cod", "standard", "air"]).nullish(),
+  shippingOption: z.enum(["yto", "standard", "cod"]).nullish(),
 });
 
 async function handle(request: NextRequest) {

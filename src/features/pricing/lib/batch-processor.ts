@@ -37,6 +37,7 @@ import {
   SUPPORT_LIFT_MM,
   SUPPORT_RELIEF_LIFT_MM,
 } from "@mooncoda/print-tool-core/mesh/support-shell";
+import { SUPPORT_DECIMATE_MAX_TRIANGLES } from "@mooncoda/print-tool-core/mesh/decimate";
 import type { OptimalAngle, SupportParams } from "@mooncoda/print-tool-core/pricing/angle-optimizer";
 import { AngleOptimizerClient } from "./angle-optimizer-client";
 import { computeMaterialWeight } from "@mooncoda/print-tool-core/weight/material-weight";
@@ -282,14 +283,22 @@ export async function processBatch(
       // ---- 1. Extract (ZIP / direct OBJ) ---------------------------------
       let model: ModelFile | null = null;
       try {
-        const extractResult = await extractModelZip(item.file, (p) => {
-          const pct = Math.min(40, 5 + Math.floor(p.percent * 0.35));
-          update(item, {
-            status: p.phase === "unzip" ? "extracting" : "parsing",
-            progress: pct,
-            message: p.phase === "unzip" ? "解压中..." : "解析几何...",
-          });
-        });
+        const extractResult = await extractModelZip(
+          item.file,
+          (p) => {
+            const pct = Math.min(40, 5 + Math.floor(p.percent * 0.35));
+            update(item, {
+              status: p.phase === "unzip" ? "extracting" : "parsing",
+              progress: pct,
+              message: p.phase === "unzip" ? "解压中..." : "解析几何...",
+            });
+          },
+          // 大模型自动减面 + PLY 懒加载：支撑按减面网格估算（体积仍按原始模型算）
+          {
+            maxSupportTriangles: SUPPORT_DECIMATE_MAX_TRIANGLES,
+            deferObjText: true,
+          }
+        );
         if (extractResult.error || !extractResult.model) {
           update(item, {
             status: "error",
@@ -421,7 +430,9 @@ export async function processBatch(
       if (positions) {
         const client = new AngleOptimizerClient();
         try {
-          await client.load(item.id, positions);
+          await client.load(item.id, positions, undefined, {
+            supportApprox: model.parseResult.supportApprox != null,
+          });
         } catch (err) {
           console.warn(`[${item.name}] Worker load failed:`, err);
         }

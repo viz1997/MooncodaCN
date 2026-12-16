@@ -70,7 +70,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { useRouter } from "@/i18n/routing";
+import { Link, useRouter } from "@/i18n/routing";
 import { useSession } from "@/lib/auth/client";
 import { formatCents } from "@/lib/money";
 
@@ -94,6 +94,12 @@ interface TransformResponse {
   originalImageUrl: string;
   aiStyleId: string;
   estimatedLatencyMs: number;
+  /** apimart 异步任务：提交后先回 processing + taskId，客户端轮询 */
+  status?: "processing" | "completed";
+  taskId?: string;
+  model?: string;
+  /** 轮询/失败时的提示 */
+  message?: string;
 }
 
 interface PricingResponse {
@@ -113,6 +119,38 @@ const MAX_QUANTITY = 100;
 
 /** 刻字输入的防抖 —— 每敲一个字都打一次定价接口没必要 */
 const ENGRAVING_DEBOUNCE_MS = 300;
+
+/**
+ * AI 预览轮询（2026-12-09 改 apimart 异步）
+ *
+ * 上游（apimart）只回 task_id，实测 4~5 分钟出图 ⇒ 前端 3 秒一轮、最多 8 分钟。
+ * 超时/失败都抛错，由 `handleTransform` 统一提示。
+ */
+const TRANSFORM_POLL_INTERVAL_MS = 3000;
+const TRANSFORM_POLL_TIMEOUT_MS = 8 * 60 * 1000;
+
+/**
+ * 2026-12-16：反代 / 网关超时回的是 **HTML 504/502**（`<html> <h1>…`），
+ * 直接 `res.json()` 会抛 `Unexpected token '<'` —— 用户只看到一串乱码。
+ * 这里先看 content-type 再读：不是 JSON 就返回 null，由调用方按「服务繁忙」
+ * 或「本轮轮询失败，下一轮重试」处理。
+ */
+async function readJsonSafely<T>(
+  res: Response
+): Promise<{ data: T | null; text: string }> {
+  const raw = await res.text().catch(() => "");
+  const contentType = res.headers.get("content-type") ?? "";
+  const looksJson =
+    contentType.toLowerCase().includes("json") ||
+    raw.trimStart().startsWith("{") ||
+    raw.trimStart().startsWith("[");
+  if (!looksJson) return { data: null, text: raw };
+  try {
+    return { data: JSON.parse(raw) as T, text: raw };
+  } catch {
+    return { data: null, text: raw };
+  }
+}
 
 /** 规格区的小节标题 */
 function SpecLabel({ children }: { children: React.ReactNode }) {
@@ -429,6 +467,7 @@ export function CustomWorkshop() {
     }
 
     const seq = ++transformSeqRef.current;
+    const startedAtMs = Date.now();
     setIsTransforming(true);
     setTransformError(null);
 
@@ -440,6 +479,13 @@ export function CustomWorkshop() {
           imageDataUrl: uploadedImage,
           aiStyleId: style.id,
           productTypeCode: product?.productTypeCode ?? "R",
+          // 2026-12-09：自定义风格不在全局字典里，服务端要按 handle 找这件
+          // 商品的 styles 才认得出来
+          ...(product?.handle ? { productHandle: product.handle } : {}),
+          // 这个风格配了效果模板（写实 / Q版 各一个）就用它；没配退到商品默认模板
+          ...((style.maskId ?? product?.maskId)
+            ? { maskId: style.maskId ?? product?.maskId }
+            : {}),
         }),
       });
 
@@ -454,9 +500,65 @@ export function CustomWorkshop() {
         return false;
       }
 
-      const data = await res.json();
+      const parsedTransform = await readJsonSafely<TransformResponse>(res);
+      if (!parsedTransform.data) {
+        // 反代超时 / 网关错误回的 HTML —— 别把 `<html>` 抛给用户看
+        throw new Error(
+          res.status >= 500
+            ? "服务繁忙，请稍后重试"
+            : `AI 转换失败（${res.status || "网络异常"}）`
+        );
+      }
+      let data = parsedTransform.data;
       if (!res.ok) {
         throw new Error(data?.message ?? "AI 转换失败");
+      }
+
+      // apimart 是异步任务（提交只回 taskId）—— 轮询到出图
+      if (data.status === "processing" && data.taskId) {
+        const taskId = data.taskId;
+        const model = data.model ?? "apimart_gpt_image";
+        const deadline = Date.now() + TRANSFORM_POLL_TIMEOUT_MS;
+        let previewImageUrl: string | null = null;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, TRANSFORM_POLL_INTERVAL_MS)
+          );
+          // 用户换了商品 / 又点了一次 —— 放弃这一轮
+          if (seq !== transformSeqRef.current) return false;
+
+          const pollRes = await fetch("/api/store/ai/transform/poll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ taskId, model }),
+          });
+          const parsedPoll = await readJsonSafely<{
+            status?: string;
+            previewImageUrl?: string;
+            error?: string;
+          }>(pollRes);
+          const pollData = parsedPoll.data;
+          // 非 JSON（504/502 的 HTML 页）或 5xx —— 本轮当没问到，下一轮继续；
+          // 以前 await res.json() 直接抛 Unexpected token '<' 把轮询打断
+          if (!pollData) {
+            if (pollRes.status === 401) throw new Error("登录状态已失效，请重新登录");
+            continue;
+          }
+          if (pollData.status === "completed" && pollData.previewImageUrl) {
+            previewImageUrl = pollData.previewImageUrl;
+            break;
+          }
+          if (pollData.status === "failed") {
+            throw new Error(pollData.error ?? "AI 生成失败");
+          }
+        }
+        if (!previewImageUrl) throw new Error("生成超时，请重试");
+        data = {
+          ...data,
+          previewImageUrl,
+          status: "completed",
+          estimatedLatencyMs: Date.now() - startedAtMs,
+        };
       }
 
       // 已经有更新的请求了(或者用户换商品了)—— 丢弃这次响应
@@ -468,14 +570,13 @@ export function CustomWorkshop() {
       // 记下这张预览是哪个风格生成的 —— 后面换风格时靠它判 stale
       setPreviewStyleId(result.aiStyleId ?? style.id);
 
-      const latencySec = Math.round(result.estimatedLatencyMs / 1000);
       toast({
         title:
           style.id === "ai_original" ? "原图保留" : `${style.name} 应用成功`,
         description:
           style.id === "ai_original"
             ? "未应用 AI 风格,保留原始照片"
-            : `预览生成完成,耗时 ${latencySec}s`,
+            : "预览生成完成,已保存到「我的 AI 预览」",
       });
       return true;
     } catch (err) {
@@ -864,11 +965,11 @@ export function CustomWorkshop() {
                         <span className="text-sm font-medium leading-tight">
                           {style.name}
                         </span>
-                        <span className="text-[11px] text-muted-foreground leading-tight">
-                          {style.id === "ai_original"
-                            ? "不应用 AI"
-                            : `约 ${style.estimatedLatencySec} 秒`}
-                        </span>
+                        {style.id === "ai_original" && (
+                          <span className="text-[11px] text-muted-foreground leading-tight">
+                            不应用 AI
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -876,7 +977,7 @@ export function CustomWorkshop() {
                 {isTransforming && (
                   <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
-                    AI 转换中...可能需要 30 秒
+                    AI 转换中...
                   </div>
                 )}
                 {transformError && (
@@ -1317,13 +1418,26 @@ export function CustomWorkshop() {
         {phase === "style" && (
           <div className="shrink-0 border-t bg-background/95 backdrop-blur px-5 sm:px-6 py-3">
             <div className="mx-auto max-w-4xl flex items-center gap-4 flex-wrap">
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                {hasPreview && !styleStale
-                  ? "预览已生成,风格没变 —— 直接继续,不用再等一次 AI。"
-                  : aiStyle?.id === "ai_original"
-                    ? "保留原图,不跑 AI,生成几乎不耗时。"
-                    : `生成预览大约需要 ${aiStyle?.estimatedLatencySec ?? 30} 秒。`}
-              </p>
+              {(() => {
+                const hint =
+                  hasPreview && !styleStale
+                    ? "预览已生成,风格没变 —— 直接继续,不用再等一次 AI。"
+                    : aiStyle?.id === "ai_original"
+                      ? "保留原图,不跑 AI。"
+                      : null;
+                return hint ? (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    {hint}
+                  </p>
+                ) : null;
+              })()}
+              <Link
+                href="/account/ai-previews"
+                onClick={() => setCustomize(null)}
+                className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
+              >
+                查看生成记录
+              </Link>
               <div className="ml-auto flex items-center gap-3">
                 <span className="text-sm text-muted-foreground">
                   {formatSizeWithInches(selectedSizeCm)} · {aiStyle?.name}

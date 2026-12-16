@@ -1,5 +1,17 @@
 "use client";
 
+import {
+  decimateIndexedGeometry,
+  decimateTriangleSoup,
+} from "@mooncoda/print-tool-core/mesh/decimate";
+import type {
+  ObjParseResult,
+  Vec3,
+} from "@mooncoda/print-tool-core/parse/obj-parser";
+import {
+  decodeObjBytes,
+  describeEmptyObjFile,
+} from "@mooncoda/print-tool-core/parse/obj-text";
 /**
  * 移植自 wjp-source-code/src/lib/zip-extractor.ts —— 耗材克重报价计算器（PolyJet 全彩打印）。
  *
@@ -20,17 +32,19 @@ import {
   combineObjSources,
   diagnoseMaterialTextures,
   matchMaterialTextures,
+  normalizeAssetPath,
   parseMtl,
   parseMtllibNames,
   parseUsemtlNames,
   pickMtlFileName,
   pickPreviewTextureUrl,
+  rewriteMtlTextureRefs,
   type TextureDiagnostic,
   type TextureUrlMap,
 } from "./obj-materials";
-import type { ObjParseResult, Vec3 } from "@mooncoda/print-tool-core/parse/obj-parser";
-import { decodeObjBytes, describeEmptyObjFile } from "@mooncoda/print-tool-core/parse/obj-text";
 import { type ObjWorkerResult, parseObjInWorker } from "./obj-worker-client";
+import { expandPlyColorsToSoup, plyVertexColorsToLinear } from "./ply-colors";
+import type { PlySourceMesh } from "./ply-exporter";
 import { loadUnrarWasm } from "./unrar-wasm-loader";
 
 // ---------------------------------------------------------------------------
@@ -42,7 +56,20 @@ export type ModelFile = {
   objFileName: string;
   mtlFileName?: string | undefined;
   textureFileNames: string[];
+  /**
+   * OBJ 文本 —— 只有 OBJ / ZIP(OBJ) 这条路（以及磁吸孔）会有内容。
+   *
+   * **PLY 的克重路径是空串**（2026-12-09）：大模型转 OBJ 要 454MB 文本，
+   * 加载时不再生成，改为留一份 `sourceMesh`，下单 / 导出时再编码成
+   * **二进制 PLY**（见 `ply-exporter.ts`）。
+   */
   objText: string;
+  /**
+   * 原始**索引几何**（PLY 懒加载路径）—— 下单 / 导出时才重新编码。
+   *
+   * `objText` 这时是空串。磁吸孔 / OBJ 路径不会设置它。
+   */
+  sourceMesh?: (PlySourceMesh & { fingerprint: string }) | undefined;
   mtlText?: string | undefined; // MTL file content (for 3D viewer)
   parseResult: ObjParseResult;
   /** 第一张 base color 贴图的 object URL（缩略图 / 单材质兜底） */
@@ -140,6 +167,9 @@ function workerResultToParseResult(r: ObjWorkerResult): ObjParseResult {
     uvs: r.uvs,
     materialNames: r.materialNames,
     materialIndex: r.materialIndex,
+    mtllibNames: r.mtllibNames,
+    uvIndices: r.uvIndices,
+    uvValues: r.uvValues,
   };
 }
 
@@ -151,8 +181,86 @@ const yieldToUI = (): Promise<void> =>
 // Public: dispatch by file extension
 // ---------------------------------------------------------------------------
 
+export type ExtractOptions = {
+  /**
+   * 支撑 / 预览网格的三角面上限 —— 超过就自动减面（2026-12-09）
+   *
+   * **只有克重工具传这个**。磁吸孔必须拿**原始几何**去切（减面会毁掉成品），
+   * 所以它不传 ⇒ 走原路径。批量克重也传（它只算重量，不切模型）。
+   */
+  maxSupportTriangles?: number | undefined;
+  /**
+   * **PLY 懒加载**：加载时不生成 454MB OBJ 文本，只留索引几何
+   * （`sourceMesh`），下单 / 导出时再编码成二进制 PLY（2026-12-09）。
+   *
+   * 只有克重工具 / 批量克重传；磁吸孔不传（它要原始几何 + OBJ 文本）。
+   */
+  deferObjText?: boolean | undefined;
+  /** 与 MTL / 贴图一起选择的文件路径，用于解析相对 mtllib / map_Kd 引用。 */
+  assetPaths?: ReadonlyMap<File, string> | undefined;
+};
+
 /**
- * Extract and parse an uploaded model file.
+ * 解析上传的模型文件。
+ *
+ * 传了 `options.maxSupportTriangles` 且在超限时，返回的
+ * `parseResult.positions` 是**减面后**的网格（用于支撑 / 预览），
+ * 其它指标（体积 / 面积 / 包围盒 / 面数）仍按**原始模型**算。
+ */
+export async function extractModelZip(
+  file: File,
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
+): Promise<ZipExtractResult> {
+  const result = await extractByExtension(file, onProgress, options);
+  const cap = options.maxSupportTriangles;
+  if (!cap || !result.model || !result.model.objText.trim()) return result;
+  return withSupportDecimation(result, cap);
+}
+
+/**
+ * 超过面上限时，把 `parseResult.positions` 换成减面后的网格。
+ *
+ * 只动 `positions` + 写一个 `supportApprox` 标记 —— 体积 / 面积 / 包围盒 /
+ * 面数都是原始模型算的标量，**一个都不改**（耗材克重和基础价按原始算）。
+ */
+function withSupportDecimation(
+  result: ZipExtractResult,
+  maxTriangles: number
+): ZipExtractResult {
+  const model = result.model;
+  const parseResult = model?.parseResult;
+  const positions = parseResult?.positions;
+  if (!model || !parseResult || !positions) return result;
+
+  const decimated = decimateTriangleSoup(
+    positions,
+    maxTriangles,
+    parseResult.vertexColors ?? null
+  );
+  if (!decimated) return result;
+
+  return {
+    ...result,
+    model: {
+      ...model,
+      parseResult: {
+        ...parseResult,
+        positions: decimated.positions,
+        /* 颜色跟着减面一起走（同一个格子取第一个顶点的颜色） */
+        vertexColors: decimated.colors,
+        supportApprox: {
+          sourceTriangleCount: decimated.sourceTriangleCount,
+          usedTriangleCount: decimated.triangleCount,
+          cellSizeMM: decimated.cellSizeMM,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Extract and parse an uploaded model file (by extension).
  *
  * Accepts:
  *   - `.zip` — looks for *.obj (required), *.mtl (optional), *.png/*.jpg/*.jpeg (textures)
@@ -162,9 +270,10 @@ const yieldToUI = (): Promise<void> =>
  * Both branches parse the OBJ via a Web Worker (off the main thread) and
  * report progress through `onProgress`.
  */
-export async function extractModelZip(
+async function extractByExtension(
   file: File,
-  onProgress?: (p: ExtractProgress) => void
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".obj")) {
@@ -174,16 +283,16 @@ export async function extractModelZip(
     return extractStl(file, onProgress);
   }
   if (lower.endsWith(".ply")) {
-    return extractPly(file, onProgress);
+    return extractPly(file, onProgress, options);
   }
   if (lower.endsWith(".glb") || lower.endsWith(".gltf")) {
     return extractGlb(file, onProgress);
   }
   if (lower.endsWith(".zip")) {
-    return extractZip(file, onProgress);
+    return extractZip(file, onProgress, options);
   }
   if (lower.endsWith(".rar") || lower.endsWith(".cbr")) {
-    return extractRar(file, onProgress);
+    return extractRar(file, onProgress, options);
   }
   return {
     model: null,
@@ -414,11 +523,19 @@ export async function extractStl(
 
 /**
  * 解析 PLY 文件
+ *
+ * - 默认路径：转 OBJ 文本 → worker 解析（磁吸孔 / 旧调用方）
+ * - `deferObjText: true`：**懒加载**（2026-12-09）—— 直接算指标 + 减面，
+ *   不生成 OBJ 文本；留一份索引几何，下单 / 导出时再编码成二进制 PLY。
  */
 export async function extractPly(
   file: File,
-  onProgress?: (p: ExtractProgress) => void
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
+  if (options.deferObjText) {
+    return extractPlyDeferred(file, onProgress, options);
+  }
   try {
     onProgress?.({ phase: "unzip", percent: 10 });
     const arrayBuffer = await file.arrayBuffer();
@@ -428,6 +545,310 @@ export async function extractPly(
     const geometry = loader.parse(arrayBuffer);
 
     return geometryToModel(geometry, file.name, onProgress);
+  } catch (err) {
+    return {
+      model: null,
+      allFiles: [],
+      error: `PLY 解析失败：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+function asFloat32Array(array: ArrayLike<number>): Float32Array {
+  return array instanceof Float32Array ? array : Float32Array.from(array);
+}
+
+function asUint32Array(array: ArrayLike<number>): Uint32Array {
+  return array instanceof Uint32Array ? array : Uint32Array.from(array);
+}
+
+function sequentialIndices(vertexCount: number): Uint32Array {
+  const count = Math.floor(vertexCount / 3) * 3;
+  const out = new Uint32Array(count);
+  for (let i = 0; i < count; i++) out[i] = i;
+  return out;
+}
+
+/** 索引几何 → 三角汤（3 个 float / 顶点，9 个 float / 三角形） */
+function indexedToSoup(
+  positions: Float32Array,
+  indices: Uint32Array
+): Float32Array {
+  const out = new Float32Array(indices.length * 3);
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i] as number;
+    out[i * 3] = positions[v * 3] as number;
+    out[i * 3 + 1] = positions[v * 3 + 1] as number;
+    out[i * 3 + 2] = positions[v * 3 + 2] as number;
+  }
+  return out;
+}
+
+/** 从**原始索引几何**算体积 / 表面积 / 包围盒（口径跟 OBJ worker 一致） */
+function computeIndexedMetrics(
+  positions: Float32Array,
+  indices: Uint32Array
+): {
+  vertexCount: number;
+  triangleCount: number;
+  boundingBox: { min: Vec3; max: Vec3; size: Vec3 };
+  volumeMM3: number;
+  surfaceAreaMM2: number;
+} | null {
+  const vertexCount = Math.floor(positions.length / 3);
+  const triangleCount = Math.floor(indices.length / 3);
+  if (vertexCount === 0 || triangleCount === 0) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i];
+    const y = positions[i + 1];
+    const z = positions[i + 2];
+    if (x === undefined || y === undefined || z === undefined) continue;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      continue;
+    }
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return null;
+
+  let vol6 = 0;
+  let area = 0;
+  for (let t = 0; t < triangleCount; t++) {
+    const ia = indices[t * 3];
+    const ib = indices[t * 3 + 1];
+    const ic = indices[t * 3 + 2];
+    if (ia === undefined || ib === undefined || ic === undefined) continue;
+    if (ia >= vertexCount || ib >= vertexCount || ic >= vertexCount) continue;
+    const ax = positions[ia * 3] as number;
+    const ay = positions[ia * 3 + 1] as number;
+    const az = positions[ia * 3 + 2] as number;
+    const bx = positions[ib * 3] as number;
+    const by = positions[ib * 3 + 1] as number;
+    const bz = positions[ib * 3 + 2] as number;
+    const cx = positions[ic * 3] as number;
+    const cy = positions[ic * 3 + 1] as number;
+    const cz = positions[ic * 3 + 2] as number;
+    vol6 +=
+      ax * (by * cz - bz * cy) -
+      ay * (bx * cz - bz * cx) +
+      az * (bx * cy - by * cx);
+    const e1x = bx - ax;
+    const e1y = by - ay;
+    const e1z = bz - az;
+    const e2x = cx - ax;
+    const e2y = cy - ay;
+    const e2z = cz - az;
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    area += Math.hypot(nx, ny, nz) / 2;
+  }
+
+  const size: Vec3 = {
+    x: Math.abs(maxX - minX),
+    y: Math.abs(maxY - minY),
+    z: Math.abs(maxZ - minZ),
+  };
+  return {
+    vertexCount,
+    triangleCount,
+    boundingBox: {
+      min: { x: minX, y: minY, z: minZ },
+      max: { x: maxX, y: maxY, z: maxZ },
+      size,
+    },
+    volumeMM3: Math.abs(vol6) / 6,
+    surfaceAreaMM2: area,
+  };
+}
+
+/** PLY 顶点颜色 → Uint8 rgb（三通道） */
+function readPlyVertexColors(
+  geometry: THREE.BufferGeometry,
+  vertexCount: number
+): Uint8Array | undefined {
+  const attr = geometry.getAttribute("color");
+  if (!attr || attr.count < vertexCount) return undefined;
+  const array = attr.array as ArrayLike<number>;
+  const stride = attr.itemSize;
+  const isFloat = array instanceof Float32Array;
+  const out = new Uint8Array(vertexCount * 3);
+  for (let i = 0; i < vertexCount; i++) {
+    for (let k = 0; k < 3; k++) {
+      const raw = array[i * stride + k];
+      const v = raw === undefined ? 0 : raw;
+      out[i * 3 + k] = isFloat
+        ? Math.max(0, Math.min(255, Math.round(v * 255)))
+        : Math.max(0, Math.min(255, Math.round(v)));
+    }
+  }
+  return out;
+}
+
+/**
+ * sRGB 8bit → 线性 0~1 的查表 + 三角汤展开都在 `./ply-colors.ts`
+ * （`expandPlyColorsToSoup`，2026-12-11）—— 那边是纯函数、进 `unit` project 测。
+ */
+
+/** 上传缓存键 / 去重用的轻量指纹（长度 + 采样顶点） */
+function sourceMeshFingerprint(
+  positions: Float32Array,
+  indices: Uint32Array
+): string {
+  let h = 2166136261;
+  const mix = (n: number): void => {
+    h ^= n >>> 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  };
+  mix(positions.length);
+  mix(indices.length);
+  const step = Math.max(3, Math.floor(positions.length / 600) * 3);
+  for (let i = 0; i < positions.length; i += step) {
+    mix(Math.round((positions[i] ?? 0) * 1000));
+    mix(Math.round((positions[i + 1] ?? 0) * 1000));
+    mix(Math.round((positions[i + 2] ?? 0) * 1000));
+  }
+  return `${h.toString(16)}-${positions.length}-${indices.length}`;
+}
+
+/**
+ * PLY 懒加载：不生成 OBJ 文本，留索引几何给下单 / 导出用
+ */
+async function extractPlyDeferred(
+  file: File,
+  onProgress: ((p: ExtractProgress) => void) | undefined,
+  options: ExtractOptions
+): Promise<ZipExtractResult> {
+  try {
+    onProgress?.({ phase: "unzip", percent: 10 });
+    const arrayBuffer = await file.arrayBuffer();
+    onProgress?.({ phase: "unzip", percent: 40 });
+
+    const geometry = new PLYLoader().parse(arrayBuffer);
+    const posAttr = geometry.getAttribute("position");
+    if (!posAttr || posAttr.count === 0) {
+      return {
+        model: null,
+        allFiles: [],
+        error: "模型几何体为空，未找到顶点数据",
+      };
+    }
+
+    const positions = asFloat32Array(posAttr.array);
+    const vertexCount = Math.floor(positions.length / 3);
+    const indexAttr = geometry.getIndex();
+    const indices =
+      indexAttr && indexAttr.count >= 3
+        ? asUint32Array(indexAttr.array)
+        : sequentialIndices(vertexCount);
+    const trimmedIndices = indices.subarray(
+      0,
+      Math.floor(indices.length / 3) * 3
+    );
+
+    const metrics = computeIndexedMetrics(positions, trimmedIndices);
+    if (!metrics) {
+      return { model: null, allFiles: [], error: "解析失败，未找到三角形" };
+    }
+
+    onProgress?.({ phase: "parse", percent: 70 });
+
+    // 支撑 / 预览用的几何（超上限就**直接对索引几何减面**，不摊三角汤）
+    const cap = options.maxSupportTriangles;
+    /*
+     * PLY 顶点颜色（2026-12-11）
+     *
+     * - 没减面：直接把「顶点色」按索引摊成三角汤颜色（逐三角形 9 个 float）
+     * - 减面：颜色**跟着减面一起走**（`decimateIndexedGeometry(..., colors)`），
+     *   取「该格子第一个顶点」的颜色 —— 大模型（ZBrush 高模）也有颜色。
+     *   颜色在减面里是**线性 0~1**，所以先过一遍 `plyVertexColorsToLinear`。
+     */
+    const colors = readPlyVertexColors(geometry, vertexCount);
+
+    let previewPositions: Float32Array;
+    let previewColors: Float32Array | undefined;
+    let supportApprox: ObjParseResult["supportApprox"];
+    if (cap && metrics.triangleCount > cap) {
+      // 只有减面那条路才需要「逐顶点线性颜色」—— 不超上限就别多分配一份
+      const vertexLinear = colors
+        ? plyVertexColorsToLinear(colors, vertexCount)
+        : undefined;
+      const decimated = decimateIndexedGeometry(
+        positions,
+        trimmedIndices,
+        cap,
+        vertexLinear
+      );
+      if (decimated) {
+        previewPositions = decimated.positions;
+        previewColors = decimated.colors;
+        supportApprox = {
+          sourceTriangleCount: decimated.sourceTriangleCount,
+          usedTriangleCount: decimated.triangleCount,
+          cellSizeMM: decimated.cellSizeMM,
+        };
+      } else {
+        previewPositions = indexedToSoup(positions, trimmedIndices);
+        previewColors = colors
+          ? expandPlyColorsToSoup(colors, trimmedIndices)
+          : undefined;
+      }
+    } else {
+      previewPositions = indexedToSoup(positions, trimmedIndices);
+      previewColors = colors
+        ? expandPlyColorsToSoup(colors, trimmedIndices)
+        : undefined;
+    }
+
+    const sourceMesh: PlySourceMesh & { fingerprint: string } = {
+      positions,
+      indices: trimmedIndices,
+      ...(colors ? { colors } : {}),
+      fingerprint: sourceMeshFingerprint(positions, trimmedIndices),
+    };
+
+    const fileBaseName = file.name.split("/").pop() || file.name;
+    const nameWithoutExt = fileBaseName.replace(/\.[^.]+$/, "");
+
+    const parseResult: ObjParseResult = {
+      vertexCount: metrics.vertexCount,
+      faceCount: metrics.triangleCount,
+      triangleCount: metrics.triangleCount,
+      boundingBox: metrics.boundingBox,
+      volumeMM3: metrics.volumeMM3,
+      volumeCM3: metrics.volumeMM3 / 1000,
+      surfaceAreaMM2: metrics.surfaceAreaMM2,
+      surfaceAreaCM2: metrics.surfaceAreaMM2 / 100,
+      positions: previewPositions,
+      ...(previewColors ? { vertexColors: previewColors } : {}),
+      ...(supportApprox ? { supportApprox } : {}),
+    };
+
+    onProgress?.({ phase: "parse", percent: 100 });
+
+    return {
+      model: {
+        name: nameWithoutExt,
+        objFileName: file.name,
+        textureFileNames: [],
+        // 懒加载：不生成 454MB OBJ 文本；下单 / 导出时编码二进制 PLY
+        objText: "",
+        sourceMesh,
+        parseResult,
+      },
+      allFiles: [{ name: file.name, size: file.size }],
+    };
   } catch (err) {
     return {
       model: null,
@@ -494,6 +915,13 @@ type VertexAttribute = {
 type GlbPart = {
   positions: VertexAttribute;
   uv: VertexAttribute | undefined;
+  /**
+   * 顶点色(`COLOR_0`,**线性**)—— 2026-12-11 加
+   *
+   * glTF 规范里 COLOR_0 就是线性值(three 直接给原始数据,不做 sRGB 转换),
+   * 所以拿过来原样当预览的顶点色用。
+   */
+  color?: VertexAttribute | undefined;
   /** 每个三角形 3 个顶点下标 */
   vIdx: number[];
   /** 每个三角形 3 个 UV 下标(没有 uv 时为 undefined) */
@@ -514,6 +942,14 @@ async function sceneToObjAssets(
   objText: string;
   mtlText: string;
   textureBlobs: { name: string; blob: Blob }[];
+  /**
+   * `COLOR_0` 顶点色(线性,三角汤顺序,每三角形 9 个 float)—— 没有就是 undefined
+   *
+   * 2026-12-11:GLB 的顶点色以前**整条丢光**(转 OBJ 只写 `v` / `vt` / `f`),
+   * 纯顶点色的 GLB 在预览里是白模。现在按 OBJ 的三角形顺序一起带出来,
+   * 挂到 `parseResult.vertexColors`,跟 PLY 走同一套渲染。
+   */
+  vertexColors?: Float32Array | undefined;
 }> {
   const meshes: THREE.Mesh[] = [];
   scene.traverse((child) => {
@@ -533,6 +969,7 @@ async function sceneToObjAssets(
     const positions = geo.attributes.position;
     if (!positions || positions.count === 0) continue;
     const uv = geo.attributes.uv;
+    const colorAttr = geo.attributes.color as VertexAttribute | undefined;
     const index = geo.index;
     const meshMaterials = Array.isArray(mesh.material)
       ? mesh.material
@@ -579,6 +1016,7 @@ async function sceneToObjAssets(
       parts.push({
         positions,
         uv,
+        color: colorAttr,
         vIdx,
         tIdx: uv ? tIdx : undefined,
         material,
@@ -635,13 +1073,22 @@ async function sceneToObjAssets(
   };
 
   const mtlLines: string[] = [];
+  const srgbScratch = new THREE.Color();
   for (const material of materials) {
     const name = nameByMaterial.get(material);
     if (!name) continue;
     const std = material as THREE.MeshStandardMaterial;
     const color = std.color;
+    /*
+     * MTL 的 `Kd` 是 **sRGB**（OBJ 规范），而 GLTFLoader 给我们的
+     * `material.color` 已经是**线性**值 —— 原样写进去，预览再按 sRGB→线性
+     * 转一次，等于**转换两次**，没有贴图的 GLB 会明显偏暗（2026-12-11 修）。
+     */
     const kd: [number, number, number] = color
-      ? [color.r, color.g, color.b]
+      ? (() => {
+          color.getRGB(srgbScratch, THREE.SRGBColorSpace);
+          return [srgbScratch.r, srgbScratch.g, srgbScratch.b];
+        })()
       : [0.8, 0.8, 0.8];
     mtlLines.push(`newmtl ${name}`);
     mtlLines.push(
@@ -657,6 +1104,12 @@ async function sceneToObjAssets(
   const lines: string[] = [`mtllib ${mtlFileName}`];
   let vertexOffset = 0;
   let uvOffset = 0;
+  /*
+   * 顶点色：OBJ 没有标准写法，颜色单独带出来（三角汤顺序，跟 `f` 一一对应）。
+   * 只有至少一块网格有 COLOR_0 才产出；没有颜色的块补白色（乘贴图/本色不变）。
+   */
+  const hasAnyColor = parts.some((p) => !!p.color);
+  const colorSoup: number[] | null = hasAnyColor ? [] : null;
 
   for (const part of parts) {
     const pos = part.positions;
@@ -685,6 +1138,17 @@ async function sceneToObjAssets(
       } else {
         lines.push(`f ${a} ${b} ${c}`);
       }
+      if (colorSoup) {
+        const cols = part.color;
+        for (let k = 0; k < 3; k++) {
+          const vi = part.vIdx[i + k]!;
+          colorSoup.push(
+            cols ? cols.getX(vi) : 1,
+            cols ? cols.getY(vi) : 1,
+            cols ? cols.getZ(vi) : 1
+          );
+        }
+      }
     }
 
     vertexOffset += pos.count;
@@ -695,6 +1159,7 @@ async function sceneToObjAssets(
     objText: lines.join("\n"),
     mtlText: mtlLines.join("\n"),
     textureBlobs,
+    ...(colorSoup ? { vertexColors: new Float32Array(colorSoup) } : {}),
   };
 }
 
@@ -754,6 +1219,10 @@ export async function extractGlb(
         error: "GLB/GLTF 解析失败，未找到顶点数据",
       };
     }
+    // COLOR_0 顶点色（线性，跟 `f` 同序）—— 有就挂上，跟 PLY 走同一套渲染
+    if (assets.vertexColors) {
+      parseResult.vertexColors = assets.vertexColors;
+    }
 
     // 按材质解析贴图:每个材质挂它自己的 map_Kd
     const materials = parseMtl(assets.mtlText);
@@ -798,12 +1267,383 @@ export async function extractGlb(
 }
 
 // ---------------------------------------------------------------------------
+// Internal: OBJ + MTL + 贴图 → ModelFile(zip / rar / 多文件共用)
+// ---------------------------------------------------------------------------
+
+/**
+ * 装配好的一份 OBJ 资产 —— `assembleObjModel()` 的入参
+ *
+ * 「装配」= 把可能来自不同地方(压缩包里的条目、用户一起选中的几个文件)的
+ * OBJ 文本、MTL 文本、贴图 blob 收成同一份形状。之后的步骤(空文件判定 /
+ * worker 解析 / 材质贴图匹配 / ModelFile 组装)两边完全一样,所以抽在这里 ——
+ * **只写一份**,两条路不会漂。
+ */
+type AssembledObjModel = {
+  /** 合并后的 OBJ 文本 */
+  objText: string;
+  /** 合并后的 MTL 文本(没有 MTL 时为 undefined) */
+  mtlText?: string | undefined;
+  /** 合并后 OBJ 里 `mtllib` 指向的文件名 */
+  mtlFileName?: string | undefined;
+  /** 模型显示名(**不带扩展名**) */
+  name: string;
+  /** OBJ 文件名(单个时是真实文件名) */
+  objFileName: string;
+  textureBlobs: { name: string; blob: Blob }[];
+  textureFileNames: string[];
+  allFiles: { name: string; size: number }[];
+  /** OBJ 原始字节数 —— 文本为空时用来分辨「空壳」还是「编码不对」 */
+  totalObjBytes: number;
+  /**
+   * 文本为空时那句话的开头
+   *
+   * 压缩包那条说「压缩包里的」,多文件那条说「选中的」—— 用户得知道
+   * 到底是**哪一个**来源的文件是空的。
+   */
+  emptyLabel: string;
+  deferObjText?: boolean | undefined;
+};
+
+/**
+ * 延迟 OBJ（不重写整段面文本）：只带几何、UV 索引与分组，
+ * 导出 / 上传时再生成对应的 OBJ，避免长 OBJ 被复制多份。
+ */
+
+
+/**
+ * OBJ 文本 + MTL + 贴图 → `ModelFile`
+ *
+ * 步骤:空文本判定 → worker 解析 → 材质贴图匹配 → 组装。
+ */
+async function assembleObjModel(
+  assembled: AssembledObjModel,
+  onProgress?: (p: ExtractProgress) => void
+): Promise<ZipExtractResult> {
+  const {
+    objText,
+    mtlText,
+    mtlFileName,
+    name,
+    objFileName,
+    textureBlobs,
+    allFiles,
+    totalObjBytes,
+    emptyLabel,
+  } = assembled;
+
+  // OBJ 是空的 —— 说清楚是「空壳」还是「编码不对」
+  //
+  // 0 字节 ⇒ 那个 `.obj` 本身就是空壳(打包的时候没放进去 / 放的是快捷方式 /
+  // 云盘占位符);有字节但解不出来 ⇒ 编码不对。
+  if (!objText.trim()) {
+    return {
+      model: null,
+      allFiles,
+      error: `${emptyLabel} OBJ 读出来是空的(${objFileName})—— ${describeEmptyObjFile(totalObjBytes)}`,
+    };
+  }
+
+  // Yield so the UI can paint before kicking off the worker
+  await yieldToUI();
+
+  const workerResult = await parseObjInWorker(objText, {
+    sendGeometry: true,
+    ...(assembled.deferObjText ? { timeoutMs: 300_000 } : {}),
+    onProgress: (wp) => {
+      const pct = 30 + Math.round((wp.percent / 95) * 65);
+      onProgress?.({ phase: "parse", percent: pct });
+    },
+  });
+
+  onProgress?.({ phase: "parse", percent: 100 });
+
+  const parseResult = workerResultToParseResult(workerResult);
+
+  if (parseResult.vertexCount === 0) {
+    return {
+      model: null,
+      allFiles,
+      error: "OBJ 文件解析失败，未找到顶点数据",
+    };
+  }
+
+  // 按材质解析贴图：每个材质挂它自己 map_Kd 指向的那张图
+  let previewUrl: string | undefined;
+  let textureUrls: TextureUrlMap | undefined;
+  let textureDiagnostics: TextureDiagnostic[] | undefined;
+  let usedTextureBlobs: { name: string; blob: Blob }[] = [];
+  let usedTextureNames: string[] = [];
+  if (mtlText) {
+    const materials = parseMtl(mtlText);
+    const materialTextures = matchMaterialTextures(materials, textureBlobs);
+    const usedNames = new Set<string>();
+    for (const entry of Object.values(materialTextures)) {
+      for (const key of ["map", "specularMap", "normalMap"] as const) {
+        const name = entry[key];
+        if (name) usedNames.add(name);
+      }
+    }
+    usedTextureBlobs = textureBlobs.filter((tb) => usedNames.has(tb.name));
+    usedTextureNames = usedTextureBlobs.map((tb) => tb.name);
+    const urlsByMaterial = buildTextureUrlMap(
+      materialTextures,
+      usedTextureBlobs,
+      (blob) => URL.createObjectURL(blob)
+    );
+    // viewer 是拿 OBJ 的 `usemtl` 名查贴图的,而贴图按 MTL 的 `newmtl` 名存着
+    // —— 两者对不上(大小写 / `.001` 后缀)就会查不到,模型直接变白模。
+    // 这里把 `usemtl` 名也建成别名,两边都能查到。
+    const slotNames = parseUsemtlNames(objText);
+    textureUrls = buildSlotTextureUrls(materials, urlsByMaterial, slotNames);
+    previewUrl = pickPreviewTextureUrl(materials, textureUrls);
+    textureDiagnostics = diagnoseMaterialTextures(
+      materials,
+      materialTextures,
+      slotNames.length > 0 ? slotNames : materials.map((m) => m.name)
+    );
+  }
+
+  const model: ModelFile = {
+    name,
+    objFileName,
+    mtlFileName,
+    textureFileNames: usedTextureNames,
+    objText: assembled.deferObjText ? "" : objText,
+    mtlText,
+    parseResult,
+    previewUrl,
+    textureBlobs: usedTextureBlobs,
+    textureUrls,
+    textureDiagnostics,
+  };
+  return { model, allFiles };
+}
+
+// ---------------------------------------------------------------------------
+// Public helper: OBJ + MTL + 贴图 **多选**(不经压缩包)
+// ---------------------------------------------------------------------------
+
+const ARCHIVE_EXTENSIONS = [".zip", ".rar", ".cbr"];
+
+function isObjName(lowerName: string): boolean {
+  return lowerName.endsWith(".obj");
+}
+
+function isMtlName(lowerName: string): boolean {
+  return lowerName.endsWith(".mtl");
+}
+
+function isArchiveName(lowerName: string): boolean {
+  return ARCHIVE_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+}
+
+/**
+ * 用户一次选中 / 拖进来**多个文件**时的入口
+ *
+ * ## 为什么需要它
+ *
+ * 以前拖进来的文件只看**第一个**:`.obj` 走 `extractDirectObj()`(明说
+ * 「no textures / MTL」),带贴图的模型只能先自己打成 zip —— 工作室手上
+ * 导出的常常就是 `model.obj` + `model.mtl` + `texture.png` 三件散着的。
+ *
+ * ## 分组口径
+ *
+ * - 选中的是**一个**文件 ⇒ 原样走 `extractModelZip()`(行为一个字节不变)
+ * - 有 `.obj` ⇒ OBJ 文本 + 选中的 `.mtl` + 贴图一起装配
+ * - 没有 `.obj`、但只有一个压缩包 ⇒ 走那个压缩包(拖拽时多带了一个 `.txt`
+ *   之类的不该报错)
+ * - 其它 ⇒ 说清楚缺的是 `.obj`
+ *
+ * MTL 的挑选跟压缩包那条完全一致:OBJ 的 `mtllib` 指向哪个就用哪个,
+ * 没写就退回第一个候选。
+ */
+function dirPrefix(path: string): string {
+  const clean = path.replace(/\\/g, "/").replace(/^\.\/+/, "");
+  const pos = clean.lastIndexOf("/");
+  return pos >= 0 ? clean.slice(0, pos + 1) : "";
+}
+
+export async function extractModelFiles(
+  files: File[],
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
+): Promise<ZipExtractResult> {
+  if (files.length === 0) {
+    return { model: null, allFiles: [], error: "没有选中任何文件" };
+  }
+  if (files.length === 1) {
+    const result = await extractModelZip(files[0]!, onProgress, options);
+    return result.model && options.maxSupportTriangles
+      ? withSupportDecimation(result, options.maxSupportTriangles)
+      : result;
+  }
+
+  const objFiles: File[] = [];
+  const mtlFiles: File[] = [];
+  const textureFiles: File[] = [];
+  const archives: File[] = [];
+  for (const f of files) {
+    const lower = f.name.toLowerCase();
+    if (isObjName(lower)) objFiles.push(f);
+    else if (isMtlName(lower)) mtlFiles.push(f);
+    else if (isTextureName(lower)) textureFiles.push(f);
+    else if (isArchiveName(lower)) archives.push(f);
+  }
+
+  if (objFiles.length === 0) {
+    // 只选了一个压缩包(多带了张无关的文件)⇒ 还是走压缩包那条路
+    if (archives.length === 1) {
+      return extractModelZip(archives[0]!, onProgress, options);
+    }
+    return {
+      model: null,
+      allFiles: files.map((f) => ({ name: f.name, size: f.size })),
+      error:
+        "选中的文件里没有 .obj —— 请把 OBJ 模型和它的 MTL / 贴图一起选中" +
+        "(或者直接拖入 ZIP 压缩包)",
+    };
+  }
+
+  // 仅一个 OBJ、无外部材质与贴图时保留直接解析；其他散文件一起交给材质装配器。
+  if (objFiles.length === 1 && mtlFiles.length === 0 && textureFiles.length === 0) {
+    return extractModelZip(objFiles[0]!, onProgress, options);
+  }
+  const assetPaths =
+    options.assetPaths ?? new Map(files.map((file) => [file, file.name]));
+  const cleanPath = (path: string): string =>
+    path.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/");
+  const pathOf = (file: File): string => cleanPath(assetPaths.get(file) ?? file.name);
+  const allFiles = [...objFiles, ...mtlFiles, ...textureFiles].map((f) => ({
+    name: f.name,
+    size: f.size,
+  }));
+  const nameOf = pathOf;
+  const mtlTexts = new Map<File, string>();
+  for (const file of mtlFiles) {
+    mtlTexts.set(file, decodeObjBytes(new Uint8Array(await file.arrayBuffer())));
+  }
+  const textureBlobs = textureFiles.map((file) => ({
+    name: nameOf(file),
+    blob: file,
+  }));
+  const textureNames = textureBlobs.map((tb) => tb.name);
+  const keyOf = (path: string): string => normalizeAssetPath(path);
+
+  const findMtlForObj = (
+    objPath: string,
+    refs: string[]
+  ): { file: File; text: string } | undefined => {
+    if (mtlFiles.length === 0) return undefined;
+    const objDir = dirPrefix(objPath);
+    for (const ref of refs) {
+      const refBase = baseName(ref).toLowerCase();
+      const exact = mtlFiles.filter(
+        (m) => keyOf(nameOf(m)) === keyOf(`${objDir}${ref}`)
+      );
+      if (exact.length > 0) {
+        return { file: exact[0]!, text: mtlTexts.get(exact[0]!) ?? "" };
+      }
+      const byBase = mtlFiles.filter(
+        (m) => baseName(nameOf(m)).toLowerCase() === refBase
+      );
+      const sameDir = byBase.filter((m) => dirPrefix(nameOf(m)) === objDir);
+      const picked = (sameDir.length > 0 ? sameDir : byBase)[0];
+      if (picked) return { file: picked, text: mtlTexts.get(picked) ?? "" };
+    }
+    const sameDir = mtlFiles.find((m) => dirPrefix(nameOf(m)) === objDir);
+    const picked = sameDir ?? mtlFiles[0]!;
+    return { file: picked, text: mtlTexts.get(picked) ?? "" };
+  };
+
+  const resolveTextureRef = (
+    ref: string,
+    mtlDir: string
+  ): string | undefined => {
+    const raw = ref.replace(/\\/g, "/");
+    const refBase = baseName(raw).toLowerCase();
+    const desired = keyOf(`${mtlDir}${raw}`);
+    const exact = textureBlobs.filter((tb) => keyOf(tb.name) === desired);
+    if (exact.length === 1) return exact[0]!.name;
+    if (exact.length > 1) return undefined;
+    const sameDir = textureBlobs.filter(
+      (tb) =>
+        keyOf(dirPrefix(tb.name)) === keyOf(mtlDir) &&
+        baseName(tb.name).toLowerCase() === refBase
+    );
+    if (sameDir.length === 1) return sameDir[0]!.name;
+    if (sameDir.length > 1) return undefined;
+    const byBase = textureBlobs.filter(
+      (tb) => baseName(tb.name).toLowerCase() === refBase
+    );
+    if (byBase.length === 1) return byBase[0]!.name;
+    return undefined;
+  };
+
+  const sources = [];
+  let totalObjBytes = 0;
+  for (const [index, file] of objFiles.entries()) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    totalObjBytes += bytes.length;
+    const text = decodeObjBytes(bytes);
+    if (!text.trim()) {
+      return {
+        model: null,
+        allFiles,
+        error: `选中的 OBJ 读出来是空的(${file.name}) —— ${describeEmptyObjFile(bytes.length)}`,
+      };
+    }
+    const objName = nameOf(file);
+    const matchedMtl = findMtlForObj(objName, parseMtllibNames(text));
+    const mtlDir = matchedMtl ? dirPrefix(nameOf(matchedMtl.file)) : "";
+    const mtlText = matchedMtl
+      ? rewriteMtlTextureRefs(matchedMtl.text, (ref) =>
+          resolveTextureRef(ref, mtlDir)
+        )
+      : undefined;
+    sources.push({
+      objText: text,
+      objFileName: objName,
+      mtlFileName: matchedMtl ? nameOf(matchedMtl.file) : undefined,
+      mtlText,
+    });
+    onProgress?.({
+      phase: "unzip",
+      percent: 10 + Math.round(((index + 1) / objFiles.length) * 20),
+    });
+  }
+  const combined = combineObjSources(sources);
+  const isSingleObj = objFiles.length === 1;
+  const outputObjName = isSingleObj
+    ? baseName(nameOf(objFiles[0]!))
+    : `${objFiles.length} 个 OBJ 合并`;
+  const modelName = isSingleObj
+    ? baseName(outputObjName).replace(/\.[^.]+$/, "")
+    : `组合模型(${objFiles.length})`;
+  return assembleObjModel(
+    {
+      objText: combined.objText,
+      mtlText: combined.mtlText,
+      mtlFileName: combined.mtlFileName,
+      name: modelName,
+      objFileName: outputObjName,
+      textureBlobs,
+      textureFileNames: textureNames,
+      allFiles,
+      totalObjBytes,
+      emptyLabel: "选中的",
+    },
+    onProgress
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Public helper: extract from a ZIP archive
 // ---------------------------------------------------------------------------
 
 export async function extractZip(
   file: File,
-  onProgress?: (p: ExtractProgress) => void
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
   try {
     onProgress?.({ phase: "unzip", percent: 5 });
@@ -896,53 +1736,11 @@ export async function extractZip(
 
     // 合并：顶点与 UV 索引分别偏移，材质名撞车时同步改名
     const combined = combineObjSources(sources);
-    const objText = combined.objText;
-    const mtlText = combined.mtlText;
-    const mtlFileName = combined.mtlFileName;
     const objFileName =
       objFiles.length === 1
         ? objFiles[0]!.name
         : `${objFiles.length} 个 OBJ 合并`;
     onProgress?.({ phase: "unzip", percent: 30 });
-
-    // 包里的 OBJ 是空的 —— 说清楚是「空壳」还是「编码不对」
-    //
-    // 跟另外两条路一个口径(`describeEmptyObjFile`):0 字节 ⇒ 压缩包里那个
-    // .obj 本身就是空壳(打包的时候没放进去 / 放的是快捷方式 / 云盘占位符);
-    // 有字节但解不出来 ⇒ 编码不对。
-    if (!objText.trim()) {
-      return {
-        model: null,
-        allFiles,
-        error:
-          `压缩包里的 OBJ 读出来是空的(${objFileName})—— ` +
-          describeEmptyObjFile(totalObjBytes),
-      };
-    }
-
-    // Yield so the UI can paint before kicking off the worker
-    await yieldToUI();
-
-    // Parse OBJ via Web Worker (off main thread)
-    const workerResult = await parseObjInWorker(objText, {
-      sendGeometry: true,
-      onProgress: (wp) => {
-        const pct = 30 + Math.round((wp.percent / 95) * 65);
-        onProgress?.({ phase: "parse", percent: pct });
-      },
-    });
-
-    onProgress?.({ phase: "parse", percent: 100 });
-
-    const parseResult = workerResultToParseResult(workerResult);
-
-    if (parseResult.vertexCount === 0) {
-      return {
-        model: null,
-        allFiles,
-        error: "OBJ 文件解析失败，未找到顶点数据",
-      };
-    }
 
     // 模型名称：单个文件取文件名，多个文件用合并名
     let nameWithoutExt: string;
@@ -954,52 +1752,27 @@ export async function extractZip(
       nameWithoutExt = `组合模型(${objFiles.length})`;
     }
 
-    // 按材质解析贴图：每个材质挂它自己 map_Kd 指向的那张图
-    let previewUrl: string | undefined;
-    let textureUrls: TextureUrlMap | undefined;
-    let textureDiagnostics: TextureDiagnostic[] | undefined;
-    if (mtlText) {
-      const materials = parseMtl(mtlText);
-      const materialTextures = matchMaterialTextures(materials, textureBlobs);
-      const urlsByMaterial = buildTextureUrlMap(
-        materialTextures,
-        textureBlobs,
-        (blob) => URL.createObjectURL(blob)
-      );
-      // viewer 是拿 OBJ 的 `usemtl` 名查贴图的,而贴图按 MTL 的 `newmtl` 名存着
-      // —— 两者对不上(大小写 / `.001` 后缀)就会查不到,模型直接变白模。
-      // 这里把 `usemtl` 名也建成别名,两边都能查到。
-      const slotNames = parseUsemtlNames(objText);
-      textureUrls = buildSlotTextureUrls(materials, urlsByMaterial, slotNames);
-      previewUrl = pickPreviewTextureUrl(materials, textureUrls);
-      textureDiagnostics = diagnoseMaterialTextures(
-        materials,
-        materialTextures,
-        slotNames.length > 0 ? slotNames : materials.map((m) => m.name)
-      );
-    }
-
-    return {
-      model: {
+    return await assembleObjModel(
+      {
+        objText: combined.objText,
+        mtlText: combined.mtlText,
+        mtlFileName: combined.mtlFileName,
         name: nameWithoutExt,
         objFileName,
-        mtlFileName,
-        textureFileNames,
-        objText,
-        mtlText,
-        parseResult,
-        previewUrl,
         textureBlobs,
-        textureUrls,
-        textureDiagnostics,
+        textureFileNames,
+        allFiles,
+        totalObjBytes,
+        emptyLabel: "压缩包里的",
+        deferObjText: options.deferObjText,
       },
-      allFiles,
-    };
+      onProgress
+    );
   } catch (err) {
     return {
       model: null,
       allFiles: [],
-      error: `解压失败：${err instanceof Error ? err.message : String(err)}`,
+      error: `[${err instanceof Error ? err.stack : "unknown"}] 解压失败：${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -1010,7 +1783,8 @@ export async function extractZip(
 
 export async function extractRar(
   file: File,
-  onProgress?: (p: ExtractProgress) => void
+  onProgress?: (p: ExtractProgress) => void,
+  options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
   try {
     onProgress?.({ phase: "unzip", percent: 5 });
@@ -1121,56 +1895,11 @@ export async function extractRar(
 
     // 合并：顶点与 UV 索引分别偏移，材质名撞车时同步改名
     const combined = combineObjSources(sources);
-    const objText = combined.objText;
-    const mtlText = combined.mtlText;
-    const mtlFileName = combined.mtlFileName;
     const objFileName =
       objFiles.length === 1
         ? objFiles[0]!.name
         : `${objFiles.length} 个 OBJ 合并`;
     onProgress?.({ phase: "unzip", percent: 30 });
-
-    await yieldToUI();
-
-    /**
-     * 合并后的 OBJ 是空的 —— 说清楚**是哪一种空**
-     *
-     * 跟直接拖进来的那条路一个口径(`describeEmptyObjFile`):
-     *
-     * - 全是 0 字节 ⇒ 压缩包里那几个 `.obj` **本身就是空壳**(打包的时候
-     *   没把文件放进去 / 放的是快捷方式 / 云盘占位符)
-     * - 有字节但解不出来 ⇒ 编码不对(UTF-32 之类)
-     *
-     * 不说清楚的话,用户只会看到「空 OBJ 文本」,以为自己的模型坏了。
-     */
-    if (!objText.trim()) {
-      return {
-        model: null,
-        allFiles,
-        error: `压缩包里的 OBJ 读出来是空的(${objFileName})—— ${describeEmptyObjFile(totalObjBytes)}`,
-      };
-    }
-
-    // Parse OBJ via Web Worker
-    const workerResult = await parseObjInWorker(objText, {
-      sendGeometry: true,
-      onProgress: (wp) => {
-        const pct = 30 + Math.round((wp.percent / 95) * 65);
-        onProgress?.({ phase: "parse", percent: pct });
-      },
-    });
-
-    onProgress?.({ phase: "parse", percent: 100 });
-
-    const parseResult = workerResultToParseResult(workerResult);
-
-    if (parseResult.vertexCount === 0) {
-      return {
-        model: null,
-        allFiles,
-        error: "OBJ 文件解析失败，未找到顶点数据",
-      };
-    }
 
     // Model name
     let nameWithoutExt: string;
@@ -1182,48 +1911,22 @@ export async function extractRar(
       nameWithoutExt = `组合模型(${objFiles.length})`;
     }
 
-    // 按材质解析贴图：每个材质挂它自己 map_Kd 指向的那张图
-    let previewUrl: string | undefined;
-    let textureUrls: TextureUrlMap | undefined;
-    let textureDiagnostics: TextureDiagnostic[] | undefined;
-    if (mtlText) {
-      const materials = parseMtl(mtlText);
-      const materialTextures = matchMaterialTextures(
-        materials,
-        rarTextureBlobs
-      );
-      const urlsByMaterial = buildTextureUrlMap(
-        materialTextures,
-        rarTextureBlobs,
-        (blob) => URL.createObjectURL(blob)
-      );
-      // 同 ZIP 分支：`usemtl` 名也建成别名,viewer 按它查得到贴图
-      const slotNames = parseUsemtlNames(objText);
-      textureUrls = buildSlotTextureUrls(materials, urlsByMaterial, slotNames);
-      previewUrl = pickPreviewTextureUrl(materials, textureUrls);
-      textureDiagnostics = diagnoseMaterialTextures(
-        materials,
-        materialTextures,
-        slotNames.length > 0 ? slotNames : materials.map((m) => m.name)
-      );
-    }
-
-    return {
-      model: {
+    return await assembleObjModel(
+      {
+        objText: combined.objText,
+        mtlText: combined.mtlText,
+        mtlFileName: combined.mtlFileName,
         name: nameWithoutExt,
         objFileName,
-        mtlFileName,
-        textureFileNames,
-        objText,
-        mtlText,
-        parseResult,
-        previewUrl,
         textureBlobs: rarTextureBlobs,
-        textureUrls,
-        textureDiagnostics,
+        textureFileNames,
+        allFiles,
+        totalObjBytes,
+        emptyLabel: "压缩包里的",
+        deferObjText: options.deferObjText,
       },
-      allFiles,
-    };
+      onProgress
+    );
   } catch (err) {
     return {
       model: null,

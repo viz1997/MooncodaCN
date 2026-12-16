@@ -37,7 +37,11 @@ import {
   createUserAction,
   getAllUsersAction,
 } from "@/features/support/actions";
-import { UserEditDialog, UserRoleSelect } from "@/features/support/components";
+import {
+  UserAudienceSelect,
+  UserEditDialog,
+  UserRoleSelect,
+} from "@/features/support/components";
 import { useSessionContext } from "@/lib/auth/session-context";
 
 interface UserWithDetails {
@@ -46,6 +50,8 @@ interface UserWithDetails {
   email: string;
   image: string | null;
   role: "user" | "admin";
+  /** 商城用户 / 控制台用户（2026-12-08） */
+  audience: "storefront" | "console";
   banned: boolean;
   bannedReason: string | null;
   emailVerified: boolean;
@@ -469,6 +475,7 @@ export default function AdminUsersPage() {
                     <th className="px-4 py-3">积分</th>
                     <th className="px-4 py-3">订阅</th>
                     <th className="px-4 py-3">角色</th>
+                    <th className="px-4 py-3">控制台</th>
                     <th className="px-4 py-3">操作</th>
                   </tr>
                 </thead>
@@ -551,6 +558,12 @@ export default function AdminUsersPage() {
                       </td>
                       <td className="px-4 py-3">
                         <UserRoleSelect userId={u.id} currentRole={u.role} />
+                      </td>
+                      <td className="px-4 py-3">
+                        <UserAudienceSelect
+                          userId={u.id}
+                          currentAudience={u.audience}
+                        />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">

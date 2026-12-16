@@ -131,19 +131,31 @@
         "title": "Pet Badge",
         "subtitle": "30-50mm wearable keepsake",
         "description": "The most loved way to carry your pet, character, or memory. Pin it on a jacket, a bag, a hat — always close.",
-        "examples": ["Pet memorial", "Character pin", "Mini gift tag"]
+        "examples": [
+          "Pet memorial",
+          "Character pin",
+          "Mini gift tag"
+        ]
       },
       "keychain": {
         "title": "Keychain / Magnet",
         "subtitle": "40-100mm hanging or sticking",
         "description": "Carry them on your keys, your fridge, your phone. Great gifts at a sweet price point — also a popular ToB merch format.",
-        "examples": ["Daily keychain", "Fridge magnet", "Phone charm"]
+        "examples": [
+          "Daily keychain",
+          "Fridge magnet",
+          "Phone charm"
+        ]
       },
       "figure": {
         "title": "Figure / Standee",
         "subtitle": "100-200mm desktop collectible",
         "description": "Your OC, your wedding portrait, your brand mascot — as a full-color desktop piece. Comes with display base.",
-        "examples": ["OC / character figure", "Wedding standee", "Brand mascot"]
+        "examples": [
+          "OC / character figure",
+          "Wedding standee",
+          "Brand mascot"
+        ]
       },
       "gift": {
         "title": "Gift Set",
@@ -950,6 +962,7 @@
       "agentManagement": "Agent Management",
       "productManagement": "Product Management",
       "products": "Products",
+      "storefrontDesigns": "Storefront Designs",
       "productEffects": "Product Effects",
       "showcases": "Showcase",
       "imageModels": "Image Models",
@@ -973,7 +986,8 @@
       "taobaoLinks": "Taobao Links",
       "shopSettings": "Shop Integration",
       "shipments": "Shipping Desk",
-      "refunds": "Refunds"
+      "refunds": "Refunds",
+      "petTags": "NFC tags"
     }
   },
   "AdminOrders": {
@@ -1092,10 +1106,11 @@
       "failed": "Failed: ",
       "loadingPreview": "Loading 3D preview…",
       "dropTitle": "Drop a model file",
-      "dropHint": "ZIP / RAR / OBJ / STL / PLY / GLB — just drag it in",
+      "dropHint": "ZIP / RAR / OBJ / STL / PLY / GLB — an OBJ can bring its MTL and textures along (select or drop them together)",
       "dropNow": "Release to load",
       "dropSoon": "The file is parsed locally and never uploaded",
       "pickFile": "Choose file",
+      "pickFolder": "Choose a folder with materials and textures",
       "scaledBy": "Scaled ×{k}",
       "reupload": "Replace",
       "removeModel": "Remove model"
@@ -1115,6 +1130,8 @@
       "poseCurrent": "Current pose X {x}° Y {y}° Z {z}°",
       "supportNeedsModel": "Upload a model to compute it",
       "weightFormula": "Weight = volume × material density",
+      "supportApproxNotice": "This model has {source} triangles, so it was automatically reduced to {used} for support and preview. Volume and surface area come from the original mesh; support weight is an estimate (with a 5% safety margin).",
+      "decimatedBadge": "Support estimated ({used} tris)",
       "density": "Material density",
       "totalVolume": "Total volume",
       "realVolume": "Solid volume",
@@ -1159,6 +1176,9 @@
       "gizmoHint": "Drag the colored rings to rotate the model"
     },
     "preview": {
+      "lighting": "Lighting",
+      "lightingOff": "No lights",
+      "lightingTitle": "On: real lighting + environment reflections (closer to the physical print); Off: unlit — see textures / vertex colours directly, no lighting involved",
       "texture": "Texture",
       "textureTitle": "Show the model's own textures (each MTL material gets its own map_Kd); turn it off for the plain colour view",
       "support": "Wrap-around support",
@@ -1456,6 +1476,7 @@
       "blender": "Cut with local Blender",
       "blenderHint": "Cuts on your own machine — non-manifold and self-intersecting models work too. The model only goes to 127.0.0.1; it never leaves this computer.",
       "blenderWhy": "Why is this needed? The browser engine cuts almost every model; this path is the fallback for self-intersecting models it cannot boolean. The bridge installs two ways: as a real Blender add-on (download the zip, install it under Preferences → Add-ons, and it starts automatically every time Blender opens) or with nothing to install at all (double-click the launcher — Blender stays in the background, no window). It does one thing: open a port on this computer's loopback address so the page can hand the model over and take the cut model back.",
+      "blenderStartFix": "If Blender won't start and prints Failed to replace function free in module ucrtbase.dll (the window closes instantly), set the environment variable TBB_MALLOC_DISABLE_REPLACEMENT=1 before launching — that's Blender's official workaround (issue #96960) and has nothing to do with this tool.",
       "portLabel": "Port",
       "check": "Check Blender",
       "checking": "Checking…",
@@ -1859,9 +1880,9 @@
       "receiverPays": "Receiver pays",
       "row": "Shipping · {method}",
       "option": {
-        "cod": "SF Express COD",
-        "standard": "SF Express Standard",
-        "air": "SF Express Air"
+        "yto": "YTO Express",
+        "standard": "SF Express",
+        "cod": "Cash on delivery"
       }
     },
     "invoice": {
@@ -2591,6 +2612,73 @@
       "alipay_sandbox_notify_url": "Sandbox notification URL"
     }
   },
+  "AdminStorefrontDesigns": {
+    "title": "Products",
+    "subtitle": "The store sells 12 designs (4 keychains + 4 figures + 4 fridge magnets). This page edits each design's title / subtitle / description / images / cover / badge / lead time / visibility / order one by one. Leave a field empty to use the code default.",
+    "notice": {
+      "title": "This page manages the 12 storefront products; \"Model / SKU\" handles pricing",
+      "detail": "\"Model / SKU\" manages the 6 models (R / A / P / RM / LB / M): base price / listing / model name / order. A model-level cover or description copied onto the design level would turn 4 designs into the same image / same text, so those fields deliberately do not follow the model.",
+      "detail2": "This page fills that gap: each design's own title / images / cover is edited here. Leave a field empty to use the code default (mock-catalog); the grey hint shows the current default."
+    },
+    "list": {
+      "title": "Design list",
+      "summary": "{count} of {total} designs configured"
+    },
+    "table": {
+      "design": "Design",
+      "thumbnail": "Image",
+      "status": "Status",
+      "updatedAt": "Updated",
+      "actions": "Actions"
+    },
+    "status": {
+      "active": "Live",
+      "hidden": "Hidden",
+      "overrideCount": "{count} fields changed",
+      "default": "Code default"
+    },
+    "actions": {
+      "edit": "Edit",
+      "reset": "Reset",
+      "resetConfirm": "Reset all overrides for this design back to the code default?"
+    },
+    "form": {
+      "title": "Title (Chinese)",
+      "titleEn": "Title (English)",
+      "subtitle": "Subtitle (Chinese)",
+      "subtitleEn": "Subtitle (English)",
+      "description": "Description",
+      "thumbnail": "Main image URL",
+      "coverUrl": "Cover (original) URL",
+      "images": "Gallery images (one URL per line)",
+      "imagesHint": "The code default has {count} image(s). Leave empty to use the default.",
+      "badge": "Badge",
+      "leadTimeDays": "Lead time (days)",
+      "sortOrder": "Sort within series",
+      "sortOrderHint": "Smaller comes first; empty = after the configured ones",
+      "hidden": "Hide this design",
+      "hiddenHint": "When on, this design disappears from the store (an extra gate on top of the model-level listing)",
+      "useDefaultHint": "Empty = default: {value}",
+      "none": "None",
+      "save": "Save",
+      "saving": "Saving…",
+      "cancel": "Cancel"
+    },
+    "messages": {
+      "loading": "Loading…",
+      "empty": "No designs",
+      "loadFailed": "Failed to load — please refresh and retry",
+      "saveSuccess": "Saved — the store updates immediately",
+      "resetSuccess": "Reset — back to the code default",
+      "instantEffect": "Saves take effect on the store immediately, no redeploy needed."
+    },
+    "errors": {
+      "DESIGN_NOT_FOUND": "This design is not in the store catalog (handle mismatch)",
+      "INVALID_FIELD": "A field is invalid (e.g. a negative lead time)",
+      "MIGRATION_MISSING": "The database has not been upgraded (storefront_design table missing) — run the migration script first",
+      "SAVE_FAILED": "Save failed — please retry later"
+    }
+  },
   "AdminTaobaoLinks": {
     "title": "Taobao Links",
     "subtitle": "When a buyer picks “Order on Taobao” at checkout, they jump to the Taobao listing for that design and pay there (with Taobao's buyer protection). One link per design — a buyer must never land on a different design.",
@@ -2900,6 +2988,30 @@
       "qrHint": "Scan with WeChat — this row turns into \"Paid\" once the payment lands",
       "openLink": "Open payment link"
     }
+  },
+  "StorefrontAiPreview": {
+    "list": {
+      "title": "My AI previews",
+      "description": "Every preview you generate in the custom workshop is kept here — closed the window? It's still here.",
+      "browse": "Start customizing",
+      "emptyTitle": "Nothing generated yet",
+      "emptyDescription": "Upload a photo on a product page and generate an AI preview — it will show up here.",
+      "emptyAction": "Browse designs",
+      "openProduct": "Customize again",
+      "download": "Download",
+      "downloading": "Downloading...",
+      "view": "View original",
+      "refresh": "Refresh"
+    },
+    "status": {
+      "processing": "Generating",
+      "completed": "Completed",
+      "failed": "Failed"
+    },
+    "processingHint": "Still generating — this usually takes a few minutes. You can close the page and come back later.",
+    "failedHint": "This one did not finish. Go back to the product page to generate it again.",
+    "loadFailed": "Could not refresh your previews — check the server logs",
+    "styleFallback": "Custom style"
   },
   "AdminShipment": {
     "title": "Shipping Desk",
@@ -3329,5 +3441,335 @@
       "MIGRATION_MISSING": "The showcase table does not exist yet — run pnpm migrate:apply-showcase",
       "SAVE_FAILED": "Save failed — check the server log"
     }
+  },
+  "NfcPet": {
+    "meta": {
+      "title": "Pet profile"
+    },
+    "missing": {
+      "title": "Profile not found",
+      "description": "This tag is not linked to a pet yet, or the link is incomplete. If you just bought it, please contact the studio."
+    },
+    "error": {
+      "title": "Temporarily unavailable",
+      "description": "Something went wrong — please try again in a moment."
+    },
+    "unbound": {
+      "title": "This tag is not linked yet",
+      "description": "The studio is preparing this profile — tap again later, or contact us."
+    },
+    "disabled": {
+      "title": "This profile is disabled",
+      "description": "If this is your tag, please contact the studio to re-enable it."
+    },
+    "about": "About",
+    "aboutNamed": "About {name}",
+    "photos": "Photos",
+    "footer": "Made by Mooncoda · tag {code}",
+    "tagNo": "No. {code}",
+    "facts": {
+      "weight": "Weight {value}",
+      "neutered": "Neutered",
+      "notNeutered": "Not neutered",
+      "vaccinated": "Vaccinated",
+      "notVaccinated": "Not vaccinated"
+    },
+    "ageMonths": "{n} mo",
+    "ageYears": "{n} yr",
+    "species": {
+      "dog": "Dog",
+      "cat": "Cat",
+      "other": "Pet"
+    },
+    "gender": {
+      "male": "Boy",
+      "female": "Girl",
+      "unknown": "Not set"
+    },
+    "account": {
+      "title": "My pets",
+      "description": "Your linked pets. Tap Edit to open the standalone editor — profile, vaccine records, cloud drive links and lost-mode contact.",
+      "empty": "No pets linked yet. Once you receive a claim link you can edit it here.",
+      "unnamed": "Unnamed",
+      "code": "Tag {code}",
+      "viewPublic": "View page",
+      "edit": "Edit",
+      "cancel": "Cancel"
+    },
+    "form": {
+      "name": "Name",
+      "species": "Species",
+      "breed": "Breed",
+      "gender": "Gender",
+      "birthday": "Birthday",
+      "adoptedAt": "Adoption day",
+      "bio": "About",
+      "avatar": "Avatar",
+      "cover": "Cover",
+      "upload": "Upload",
+      "clear": "Clear",
+      "photos": "Photo wall",
+      "addPhoto": "Add photo",
+      "noPhotos": "No photos yet",
+      "removePhoto": "Remove",
+      "lostMode": "Lost mode",
+      "lostModeHint": "When on, someone who finds your pet sees your contact (phone / WeChat only — never your address).",
+      "contactPhone": "Phone",
+      "contactWechat": "WeChat ID",
+      "lostNote": "A note for whoever finds them",
+      "submit": "Claim and save",
+      "saving": "Saving…",
+      "save": "Save",
+      "traits": "Traits",
+      "traitsPlaceholder": "clingy, shy, foodie",
+      "traitsHint": "Comma separated, up to 6, 8 characters each",
+      "habits": "Little habits",
+      "habitsPlaceholder": "Loves the keyboard, sprints at the treat bag",
+      "habitsHint": "Comma separated, up to 6, 8 characters each — they show up as stickers on the page",
+      "records": "Vaccine / health records",
+      "addRecord": "Add record",
+      "noRecords": "No records yet — vaccines, checkups and deworming all go here",
+      "links": "Cloud drive links",
+      "linksHint": "Only common cloud drive / NAS share links (Baidu / Alibaba / Quark / fnOS NAS …) — albums and videos stay in your own drive; image / video direct links render on the page",
+      "addLink": "Add link",
+      "noLinks": "No cloud drive links yet",
+      "linkTitle": "Title",
+      "linkTitlePlaceholder": "e.g. Doudou's album",
+      "linkUrl": "Cloud drive link",
+      "linkUrlPlaceholder": "https://pan.baidu.com/s/…",
+      "removeLink": "Remove",
+      "recordKind": "Type",
+      "recordTitle": "Title",
+      "recordTitlePlaceholder": "e.g. Rabies vaccine / Annual checkup",
+      "recordedAt": "Date",
+      "nextDueAt": "Next due",
+      "recordNote": "Note",
+      "recordNotePlaceholder": "e.g. clinic / batch / reminder",
+      "removeRecord": "Remove",
+      "weight": "Weight",
+      "weightPlaceholder": "e.g. 28kg",
+      "neutered": "Neutered",
+      "vaccinated": "Vaccinated",
+      "unknown": "Not set",
+      "yes": "Yes",
+      "no": "No"
+    },
+    "claim": {
+      "title": "Claim this profile",
+      "description": "Once saved, tapping the tag shows their page.",
+      "invalid": "Invalid link",
+      "invalidHint": "Ask the studio for a new claim link.",
+      "used": "Already claimed",
+      "usedHint": "This profile is already linked to an account.",
+      "expired": "Link expired",
+      "expiredHint": "Claim links are valid for 7 days — ask the studio for a new one."
+    },
+    "errors": {
+      "INVALID_INPUT": "Invalid input",
+      "NOT_FOUND": "Profile not found",
+      "FORBIDDEN": "Not allowed",
+      "CLAIM_EXPIRED": "This claim link has expired",
+      "CLAIM_USED": "This profile has already been claimed",
+      "TOO_MANY_PHOTOS": "Too many photos (24 max)",
+      "TOO_MANY_WHISPERS": "That's enough notes for now (500 max)",
+      "MIGRATION_MISSING": "The database is not migrated yet",
+      "SAVE_FAILED": "Save failed — please try again",
+      "UPLOAD_FAILED": "Image upload failed (≤5MB, JPG/PNG/WEBP)"
+    },
+    "editThisPage": "Edit this page",
+    "adminFill": "Manage in admin",
+    "contact": {
+      "title": "Found this pet?",
+      "call": "Call",
+      "copy": "Copy",
+      "copied": "Copied",
+      "wechatLabel": "WeChat"
+    },
+    "edit": {
+      "title": "Edit profile",
+      "description": "Saving takes you back to the pet page — tag {code}.",
+      "back": "Back to the pet page",
+      "notOwner": "This is not your pet",
+      "notOwnerHint": "Only the owner can edit. If the studio filled it in, ask them for a claim link."
+    },
+    "theme": {
+      "label": "Page style",
+      "hint": "Pick a palette. The pet page shows it after you save.",
+      "options": {
+        "cream": "Warm cream",
+        "ink": "Ink green",
+        "blossom": "Blossom pink",
+        "forest": "Forest green",
+        "dusk": "Dusk dark"
+      }
+    },
+    "moments": {
+      "quoteWelcome": "Welcome home, {name}",
+      "quoteDays": "{name} has been by your side for {days, plural, one {# day} other {# days}}",
+      "quoteMoreLove": "Another day of loving {name}",
+      "quoteHumanAge": "{name} is {years} years old — about {humanYears} in human years",
+      "quoteAnniversary": "{days, plural, one {# day} other {# days}} until {name}'s {kind}",
+      "kindBirthday": "birthday",
+      "kindAdoption": "homecoming anniversary",
+      "daysUnit": "days",
+      "daysCaption": "days {name} has spent by your side",
+      "plusOne": "today +1",
+      "anniversaryBirthday": "{days, plural, one {# day} other {# days}} until {name}'s birthday",
+      "anniversaryAdoption": "{days, plural, one {# day} other {# days}} until your meeting anniversary",
+      "anniversaryTodayBirthday": "It's {name}'s birthday today 🎉",
+      "anniversaryTodayAdoption": "Today marks the day {name} came home 🎉",
+      "anniversaryHint": "What surprise are you planning? 🎂"
+    },
+    "mood": {
+      "title": "Today's mood",
+      "hint": "Pick one for today — it tucks itself away tomorrow.",
+      "options": {
+        "happy": "Happy",
+        "miss": "Wants company",
+        "lazy": "Lazy",
+        "proud": "Proud",
+        "sleepy": "Sleepy"
+      }
+    },
+    "habits": {
+      "title": "Little habits"
+    },
+    "records": {
+      "vaccineTitle": "Vaccines",
+      "healthTitle": "Health records",
+      "count": "{n}",
+      "nextDue": "Next due {date}",
+      "empty": "No vaccine or health records yet",
+      "addHint": "Add a record",
+      "editHint": "Manage records"
+    },
+    "links": {
+      "title": "Cloud drive",
+      "count": "{n} link(s)",
+      "open": "Open",
+      "untitled": "Cloud drive link",
+      "notice": "Albums and videos stay in the owner's own cloud drive — image and video direct links are shown right here.",
+      "empty": "No cloud drive links yet",
+      "addHint": "Add one",
+      "editHint": "Manage links",
+      "invalid": "Only common cloud drive / NAS share links are supported (Baidu / Alibaba / Quark / fnOS NAS …)"
+    },
+    "memory": {
+      "title": "Photo album",
+      "count": "{n} moments",
+      "empty": "When was {name}'s first photo?",
+      "emptyHint": "Upload one and this starts growing into an album.",
+      "addHint": "Add photos"
+    },
+    "whispers": {
+      "title": "Notes",
+      "placeholder": "Something you want to tell {name} today…",
+      "submit": "Say it",
+      "saving": "Saving…",
+      "empty": "No notes yet. Write the first one — this slowly becomes a little book.",
+      "private": "Only you can see this",
+      "monthReport": "this month: {whispers} notes · {photos} photos",
+      "delete": "Delete"
+    },
+    "owner": {
+      "title": "Just for you"
+    },
+    "nfc": {
+      "title": "Tap",
+      "headline": "Tap to say I love you",
+      "body": "Tap your phone on the tag and you're back in this little room. On the fridge, on your keys — every tap is a small ritual of thinking of {name}."
+    },
+    "share": {
+      "button": "Share {name}'s cuteness",
+      "guestText": "Come see {name}'s little room",
+      "copied": "Link copied"
+    }
+  },
+  "AdminPetTags": {
+    "columns": {
+      "code": "Code",
+      "pet": "Pet",
+      "tag": "Tag",
+      "uid": "Tag UID",
+      "actions": "Actions"
+    },
+    "unnamed": "Not filled",
+    "owned": "Claimed",
+    "petStatus": {
+      "draft": "Draft",
+      "active": "In use",
+      "disabled": "Disabled"
+    },
+    "tagStatus": {
+      "blank": "Blank",
+      "written": "Written",
+      "locked": "Locked",
+      "retired": "Retired"
+    },
+    "actions": {
+      "copyUrl": "Copy URL",
+      "claimLink": "Claim link",
+      "markWritten": "Mark written",
+      "markLocked": "Mark locked"
+    },
+    "baseUrlNotice": "URL written into tags (decoupled from the main site): {baseUrl}. Changing the env var only affects new tags.",
+    "generateLabel": "Batch create",
+    "generate": "Create tags",
+    "exportCsv": "Export CSV",
+    "uidPlaceholder": "UID after writing",
+    "uidHint": "UID is for reconciliation only, never for auth",
+    "fill": {
+      "title": "Studio fills in (when the customer does not claim)",
+      "name": "Name",
+      "breed": "Breed",
+      "phone": "Phone",
+      "wechat": "WeChat ID",
+      "lostMode": "Lost mode",
+      "bio": "About",
+      "lostNote": "Lost note",
+      "save": "Save and activate",
+      "traits": "Traits (comma separated)",
+      "records": "Vaccine / health records",
+      "addRecord": "Add record",
+      "recordTitle": "Record title",
+      "recordNote": "Note",
+      "links": "Cloud drive links",
+      "addLink": "Add link",
+      "linkTitle": "Title",
+      "linkUrl": "Link"
+    },
+    "species": {
+      "dog": "Dog",
+      "cat": "Cat",
+      "other": "Pet"
+    },
+    "messages": {
+      "created": "Created {n} tags",
+      "claimCopied": "Claim link copied",
+      "copied": "Copied",
+      "marked": "Status updated",
+      "filled": "Saved"
+    },
+    "errors": {
+      "INVALID_INPUT": "Invalid input",
+      "NOT_FOUND": "Tag not found",
+      "MIGRATION_MISSING": "Database not migrated (run pnpm migrate:apply-nfc-pet)",
+      "SAVE_FAILED": "Save failed",
+      "CODE_COLLISION": "Code collision, please retry"
+    },
+    "writer": {
+      "open": "Write tag (Android Chrome)",
+      "title": "Write an NFC tag with your phone",
+      "description": "Android Chrome only (Web NFC). Hold the tag against the back of the phone, pick an unwritten tag and tap Write. Locking needs a dedicated writer — the web cannot lock a tag.",
+      "select": "Tag",
+      "selectPlaceholder": "Search by code",
+      "url": "URL to write",
+      "uidPlaceholder": "Optional: UID after writing",
+      "submit": "Write this tag",
+      "written": "Written — remember to mark it locked in the list",
+      "failed": "Write failed — hold the tag against the phone and retry",
+      "unsupported": "This browser does not support Web NFC — use Android Chrome, or a desktop reader"
+    },
+    "searchPlaceholder": "Search by code or name"
   }
 }

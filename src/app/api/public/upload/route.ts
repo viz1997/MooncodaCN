@@ -17,6 +17,7 @@ import {
   logImageGen,
   putObject,
 } from "@/features/image-gen";
+import { normalizeUploadFolder } from "@/features/shared/lib/upload-folder";
 import {
   checkRateLimit,
   createRateLimitResponse,
@@ -231,8 +232,14 @@ export async function POST(req: NextRequest) {
   // jpeg 后缀用 .jpg(浏览器/web 上传都用 .jpg),其它直接取 subtype
   const sub = file.mimetype.split("/")[1] ?? "bin";
   const ext = sub === "jpeg" ? "jpg" : sub;
+  // 目录：客户端可选（商品图走 `product-images`）。认不出来一律退回
+  // `public-uploads` —— 白名单在 `@/features/shared/lib/upload-folder`。
+  const rawFolder = (nodeReq as { body?: Record<string, unknown> }).body
+    ?.folder;
+  const folderField = typeof rawFolder === "string" ? rawFolder : null;
+  const folder = normalizeUploadFolder(folderField);
   const objectKey =
-    `public-uploads/${new Date().toISOString().slice(0, 10)}/` +
+    `${folder}/${new Date().toISOString().slice(0, 10)}/` +
     `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
 
   try {

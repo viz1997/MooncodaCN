@@ -9,7 +9,11 @@ export type ImageModelId =
   | "gpt_image_2" // OpenAI GPT-Image-2 via WellAPI
   | "nano_banana2" // Google Nano Banana 2 (gemini-3.1-flash-image-preview)
   | "apimart_gpt_image" // 2026-10-XX：apimart.ai gpt-image-2.5-flare（默认款）
-  | "apimart_gpt_image_sunburst"; // 2026-10-XX：apimart.ai gpt-image-2.5-sunburst（精度优先）
+  | "apimart_gpt_image_sunburst" // 2026-10-XX：apimart.ai gpt-image-2.5-sunburst（精度优先）
+  | "apimart_gpt_image_25_ext" // 2026-12-10：apimart.ai gpt-image-2.5-ext（Ext 通道）
+  | "apimart_gpt_image_26_ext" // 2026-12-10：apimart.ai gpt-image-2.6-ext（Ext 通道）
+  | "apimart_nano_banana_3" // 2026-12-10：apimart.ai gemini-nano-banana-3
+  | "apimart_nano_banana_3_ext"; // 2026-12-10：apimart.ai gemini-nano-banana-3-ext
 
 // 生成模式
 export type GenerationMode =
@@ -412,6 +416,218 @@ export const IMAGE_MODELS: Record<ImageModelId, ImageModelConfig> = {
     isDomestic: false,
     isAvailable: true,
   },
+
+  // 6. 2026-12-10：Apimart GPT-Image-2.5 Ext（Ext 通道，按张计费更便宜）
+  apimart_gpt_image_25_ext: {
+    id: "apimart_gpt_image_25_ext",
+    name: "Apimart GPT-Image-2.5 Ext",
+    fullName: "Apimart gpt-image-2.5-ext",
+    vendor: "Apimart",
+    vendorUrl: "https://apimart.ai",
+    color: "#8b5cf6",
+    gradient: "from-violet-500 to-indigo-600",
+    apiEndpoint: "https://api.apimart.ai/v1/images/generations",
+    apiKeyEnv: "APIMART_API_KEY",
+    authType: "bearer",
+    asyncMode: true,
+    pollingInterval: 3000,
+    maxPollingTime: 300000,
+    capabilities: {
+      modes: ["text_to_image", "image_to_image", "image_editing", "inpainting"],
+      sizes: [
+        "512x512",
+        "1024x1024",
+        "1024x1536",
+        "1536x1024",
+        "1024x1792",
+        "1792x1024",
+        "2048x2048",
+        "720x1280",
+        "1280x720",
+        "768x1024",
+        "1024x768",
+        "auto",
+      ],
+      maxBatchSize: 4,
+      supportsNegativePrompt: false,
+      supportsSeed: false,
+      supportsGuidance: false,
+      supportsStyle: true,
+      supportsSafetyCheck: true,
+      maxInferenceSteps: 0,
+    },
+    avgDuration: 25000,
+    qualityScore: 94,
+    stabilityScore: 93,
+    pricePerImage: 0.0085,
+    currency: "USD",
+    freeQuota: 0,
+    status: "active",
+    description:
+      "Apimart gpt-image-2.5-ext（Ext 通道）：按张计费，支持 1K/2K/4K、参考图编辑与 mask_url 局部重绘，适合批量出图与成本敏感场景",
+    bestFor: ["批量出图", "成本敏感", "商品图", "参考图编辑"],
+    totalGenerated: 0,
+    successRate: 95,
+    isDomestic: false,
+    isAvailable: true,
+  },
+
+  // 7. 2026-12-10：Apimart GPT-Image-2.6 Ext（2.6 的 Ext 通道，官方称快 50%）
+  apimart_gpt_image_26_ext: {
+    id: "apimart_gpt_image_26_ext",
+    name: "Apimart GPT-Image-2.6 Ext",
+    fullName: "Apimart gpt-image-2.6-ext",
+    vendor: "Apimart",
+    vendorUrl: "https://apimart.ai",
+    color: "#6366f1",
+    gradient: "from-indigo-500 to-violet-700",
+    apiEndpoint: "https://api.apimart.ai/v1/images/generations",
+    apiKeyEnv: "APIMART_API_KEY",
+    authType: "bearer",
+    asyncMode: true,
+    pollingInterval: 3000,
+    maxPollingTime: 300000,
+    capabilities: {
+      modes: ["text_to_image", "image_to_image", "image_editing", "inpainting"],
+      sizes: [
+        "512x512",
+        "1024x1024",
+        "1024x1536",
+        "1536x1024",
+        "1024x1792",
+        "1792x1024",
+        "2048x2048",
+        "720x1280",
+        "1280x720",
+        "768x1024",
+        "1024x768",
+        "auto",
+      ],
+      maxBatchSize: 4,
+      supportsNegativePrompt: false,
+      supportsSeed: false,
+      supportsGuidance: false,
+      supportsStyle: true,
+      supportsSafetyCheck: true,
+      maxInferenceSteps: 0,
+    },
+    avgDuration: 18000,
+    qualityScore: 96,
+    stabilityScore: 94,
+    pricePerImage: 0.0085,
+    currency: "USD",
+    freeQuota: 0,
+    status: "active",
+    description:
+      "Apimart gpt-image-2.6-ext（Ext 通道）：2.6 代官方称比上一代快约 50%，支持 1K–4K、最多 16 张参考图、mask 与 markup，Ext 通道按张计费",
+    bestFor: ["快速批量", "商品图", "海报排版", "参考图编辑"],
+    totalGenerated: 0,
+    successRate: 95,
+    isDomestic: false,
+    isAvailable: true,
+  },
+
+  // 8. 2026-12-10：Apimart Nano Banana 3（Google gemini-nano-banana-3）
+  apimart_nano_banana_3: {
+    id: "apimart_nano_banana_3",
+    name: "Nano Banana 3",
+    fullName: "Apimart gemini-nano-banana-3",
+    vendor: "Apimart",
+    vendorUrl: "https://apimart.ai",
+    color: "#f59e0b",
+    gradient: "from-amber-500 to-orange-600",
+    apiEndpoint: "https://api.apimart.ai/v1/images/generations",
+    apiKeyEnv: "APIMART_API_KEY",
+    authType: "bearer",
+    asyncMode: true,
+    pollingInterval: 3000,
+    // 8K 透明背景实测约 2 分钟，留 5 分钟
+    maxPollingTime: 300000,
+    capabilities: {
+      modes: ["text_to_image", "image_to_image", "image_editing", "inpainting"],
+      sizes: [
+        "1024x1024",
+        "1024x1536",
+        "1536x1024",
+        "2048x2048",
+        "720x1280",
+        "1280x720",
+        "auto",
+      ],
+      maxBatchSize: 4,
+      supportsNegativePrompt: false,
+      supportsSeed: false,
+      supportsGuidance: false,
+      supportsStyle: false,
+      supportsSafetyCheck: true,
+      maxInferenceSteps: 0,
+    },
+    avgDuration: 30000,
+    qualityScore: 96,
+    stabilityScore: 93,
+    pricePerImage: 0.02,
+    currency: "USD",
+    freeQuota: 0,
+    status: "active",
+    description:
+      "Apimart gemini-nano-banana-3：支持文生图、参考图与蒙版编辑、透明背景、超分放大与联网搜索；1K/2K/4K/8K 四档，最多 14 张参考图",
+    bestFor: ["角色一致性", "商品图", "透明背景", "多语言海报"],
+    totalGenerated: 0,
+    successRate: 95,
+    isDomestic: false,
+    isAvailable: true,
+  },
+
+  // 9. 2026-12-10：Apimart Nano Banana 3 Ext（gemini-nano-banana-3-ext）
+  apimart_nano_banana_3_ext: {
+    id: "apimart_nano_banana_3_ext",
+    name: "Nano Banana 3 Ext",
+    fullName: "Apimart gemini-nano-banana-3-ext",
+    vendor: "Apimart",
+    vendorUrl: "https://apimart.ai",
+    color: "#f97316",
+    gradient: "from-orange-500 to-amber-600",
+    apiEndpoint: "https://api.apimart.ai/v1/images/generations",
+    apiKeyEnv: "APIMART_API_KEY",
+    authType: "bearer",
+    asyncMode: true,
+    pollingInterval: 3000,
+    maxPollingTime: 300000,
+    capabilities: {
+      modes: ["text_to_image", "image_to_image", "image_editing"],
+      sizes: [
+        "1024x1024",
+        "1024x1536",
+        "1536x1024",
+        "2048x2048",
+        "720x1280",
+        "1280x720",
+        "auto",
+      ],
+      // Ext 通道要求省略 n（一次一张）
+      maxBatchSize: 1,
+      supportsNegativePrompt: false,
+      supportsSeed: false,
+      supportsGuidance: false,
+      supportsStyle: false,
+      supportsSafetyCheck: true,
+      maxInferenceSteps: 0,
+    },
+    avgDuration: 35000,
+    qualityScore: 95,
+    stabilityScore: 92,
+    pricePerImage: 0.015,
+    currency: "USD",
+    freeQuota: 0,
+    status: "active",
+    description:
+      "Apimart gemini-nano-banana-3-ext：Ext 通道，支持文生图、参考图编辑与批量超分；参数用 aspect_ratio，一次一张，按成功出图计费",
+    bestFor: ["参考图编辑", "批量超分", "成本敏感", "透明背景"],
+    totalGenerated: 0,
+    successRate: 95,
+    isDomestic: false,
+    isAvailable: true,
+  },
 };
 
 export const IMAGE_MODEL_LIST = Object.values(IMAGE_MODELS);
@@ -478,6 +694,11 @@ export interface GenerateImageResult {
   safetyFiltered?: boolean | undefined;
   // 错误
   error?: string | undefined;
+  /**
+   * 2026-12-16：这次失败是**临时性**的（上游超时 / 网络抖动）——
+   * 轮询方应当当作「还没完」继续下一轮，而不是把任务标成失败。
+   */
+  retryable?: boolean | undefined;
   raw?: unknown;
 }
 

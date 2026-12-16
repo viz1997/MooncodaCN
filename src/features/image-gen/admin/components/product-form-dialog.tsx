@@ -137,6 +137,7 @@ export function ProductFormFields({ showCode = true }: { showCode?: boolean }) {
         <Form.Item name="coverUrl" label="封面图">
           <ImageUploadInput
             label="封面图"
+            folder="product-images"
             placeholder="留空则用首个 AI 模板的封面"
           />
         </Form.Item>

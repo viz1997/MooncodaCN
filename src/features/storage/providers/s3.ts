@@ -69,6 +69,10 @@ function getS3Client(): S3Client {
       },
       // Cloudflare R2 需要的配置
       forcePathStyle: true,
+      // 预签名上传不能带「空 body 的 CRC32」—— 跟 image-gen/lib/r2.ts 同一个坑:
+      // SDK 默认会把空串的校验和签进 URL,真传文件时 R2 直接断连接。
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
     });
   }
 

@@ -61,6 +61,20 @@ export const user = pgTable(
     emailVerified: boolean("email_verified").notNull().default(false),
     image: text("image"),
     role: userRoleEnum("role").notNull().default("user"),
+    /**
+     * 用户类型（2026-12-08）：
+     *
+     * - `storefront` —— **商城用户**（默认）：能在商城下单 / 看自己的订单，
+     *   **不能进控制台**（`/dashboard/**`）。
+     * - `console`    —— **控制台用户**：可以使用 AI 工具控制台。
+     *
+     * 新注册默认 `storefront`；控制台权限由后台「用户管理」手动开通。
+     * 迁移把**已有用户**回填成 `console`（维持现状），随后把列默认值改成
+     * `storefront`（新用户）。
+     */
+    audience: text("audience", { enum: ["storefront", "console"] })
+      .notNull()
+      .default("storefront"),
     banned: boolean("banned").notNull().default(false),
     bannedReason: text("banned_reason"),
     needsVerification: boolean("needs_verification").notNull().default(false),
@@ -2497,6 +2511,135 @@ export const productTaobaoLink = pgTable(
 export type ProductTaobaoLinkRow = typeof productTaobaoLink.$inferSelect;
 export type NewProductTaobaoLinkRow = typeof productTaobaoLink.$inferInsert;
 
+/**
+ * 商城「设计级」商品资料(2026-12-08)
+ *
+ * ## 为什么要有这张表
+ *
+ * 后台一直管的只有 `product` 表(**6 个型号**:R / A / P / RM / LB / M),
+ * 而商城卖的是**12 件设计**(4 钥匙扣 + 4 手办 + 4 冰箱贴)。荣号级的
+ * `name` / `description` / `cover_url` 盖到设计级上会把 4 件设计变成同一张图 /
+ * 同一段文案(`applyCatalogConfig()` 因此**刻意不盖**这几个字段)⇒ 工作室在
+ * 后台改了型号的封面,商城那几件设计**纹丝不动** —— 工作室报的
+ * 「商城产品没有使用后台管理的对应商品」就是这么来的。
+ *
+ * ⇒ 这张表按 **handle** 存**设计级**的资料(`mock-catalog.ts` 的
+ * `SEEDS[].handle`,也是 `storefront_order_item.product_handle` 那个字符串)。
+ *
+ * ## 每一列都可空 —— null = 用代码常量
+ *
+ * **不播种**(迁移脚本一行都不写)⇒ 跑完迁移线上行为一个字节都不变。
+ * 工作室第一次在后台保存某个字段,那一列才有值;没配的列一律回退到
+ * `mock-catalog.ts` 的代码常量。**逐字段兜底**,不是整行兜底。
+ *
+ * ## 为什么 key 是 handle 而不是 id
+ *
+ * 商城那 12 件设计的**唯一稳定标识**就是 handle(URL 里也是它)。用一个
+ * 自增 / nanoid 的 id 当主键,后台跟代码里的 12 件设计就对不上了。
+ */
+export const storefrontDesign = pgTable(
+  "storefront_design",
+  {
+    /**
+     * 商城那件设计的 handle(主键)
+     *
+     * = `mock-catalog.ts` 的 `SEEDS[].handle`,
+     * = `storefront_order_item.product_handle`。
+     */
+    handle: text("handle").primaryKey(),
+    /** 设计标题(中文)—— null = 用代码常量 */
+    title: text("title"),
+    /** 设计标题(英文)—— null = 用代码常量 */
+    titleEn: text("title_en"),
+    /** 副标题(中文)—— null = 用代码常量 */
+    subtitle: text("subtitle"),
+    /** 副标题(英文)—— null = 用代码常量 */
+    subtitleEn: text("subtitle_en"),
+    /** 详情描述 —— null = 用代码常量 */
+    description: text("description"),
+    /** 主图(网格里的封面图)—— null = 用代码常量 */
+    thumbnail: text("thumbnail"),
+    /**
+     * 渲染前原图(定制流程的 cover)—— null = 用代码常量
+     *
+     * 对应 `StorefrontProduct.originalPhoto`(种子里的 `cover`)。
+     */
+    coverUrl: text("cover_url"),
+    /** gallery 图列表 —— null = 用代码常量 */
+    images: json("images").$type<string[] | null>(),
+    /** 徽章(New / Best Seller / Limited)—— null = 用代码常量 */
+    badge: text("badge"),
+    /** 制作天数 —— null = 用代码常量 */
+    leadTimeDays: integer("lead_time_days"),
+    /**
+     * 设计级上架开关
+     *
+     * - `null` = 没配 ⇒ **上架**(回退代码默认)
+     * - `true` = 上架
+     * - `false` = **下架** ⇒ 这件设计从商城消失(型号级 `product.status` 之外
+     *   多一层更细的闸门)
+     */
+    isActive: boolean("is_active"),
+    /**
+     * 设计级排序 —— **系列之内**的先后
+     *
+     * 系列之间的顺序仍然是 `WJP_SERIES` 代码常量(那是营销资产,后台管不了)。
+     * null = 没配 ⇒ 排在配过的后面(同组内保持代码原序)。
+     */
+    sortOrder: integer("sort_order"),
+    /**
+     * 生图定制用的 maskId（= `product_effect.id`，2026-12-08）
+     *
+     * 定制生成时按它去取对应的**提示词模板**（`product_effect.promptTemplateId`
+     * → `prompt_template.prompt`）。null = 不指定（用商品自带的 AI 风格 prompt）。
+     */
+    maskId: text("mask_id"),
+    /**
+     * 逐风格的**效果模板**：`{ [styleId]: maskId }`（2026-12-08）
+     *
+     * 手办有「写实 / Q版」等风格，每个风格对应不同的提示词 ⇒ 分别配效果模板。
+     * null = 没配（用商品级 `maskId` 或旧的 AI 风格 prompt）。
+     */
+    styleMasks: json("style_masks").$type<Record<string, string> | null>(),
+    /**
+     * 设计级的**风格列表**（2026-12-09）
+     *
+     * 每件商品有自己的风格：`[{ id, name?, surchargeCents?, maskId? }]`，
+     * **数组顺序 = 商城展示顺序**（2026-12-09 改成**自由填写**）。
+     *
+     * - `id` = 稳定标识（自定义风格 `sty_…`；老数据 = 字典 id）。
+     * - `name` / `surchargeCents` = 后台自己填的**显示名 + 加价** ——
+     *   结算按这里算钱，不再依赖全局字典。
+     * - `maskId` = 这个风格用哪个效果模板（`product_effect.id`）；
+     *   空 = 用设计级默认 `maskId`。
+     * - null / 空数组 = 没配 ⇒ 用全局默认风格列表（所有设计同一套）。
+     */
+    styles: json("styles").$type<
+      | {
+          /** 稳定 id（自定义风格 `sty_…`；老数据 = 字典 id） */
+          id?: string | null;
+          /** 老字段（2026-12-08）：字典 id */
+          styleId?: string | null;
+          name?: string | null;
+          nameEn?: string | null;
+          /** 加价（分）—— 结算按它算钱 */
+          surchargeCents?: number | null;
+          maskId?: string | null;
+        }[]
+      | null
+    >(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 目录里按上架状态过滤
+    index("storefront_design_active_idx").on(t.isActive),
+  ]
+);
+
+export type StorefrontDesignRow = typeof storefrontDesign.$inferSelect;
+export type NewStorefrontDesignRow = typeof storefrontDesign.$inferInsert;
+
 // ============================================================================
 //  商品目录字典（2026-11-14）
 //
@@ -2842,19 +2985,19 @@ export const printOrder = pgTable(
     /**
      * 配送方式(2026-11-17)
      *
-     * - cod      —— 顺丰到付(运费 ¥0,默认)
-     * - standard —— 顺丰标快(默认 ¥18)
-     * - air      —— 顺丰空运(默认 ¥22)
+     * - yto      —— 圆通快递(¥4,默认)
+     * - standard —— 顺丰快递(¥18)
+     * - cod      —— 到付(运费 ¥0,收件人付)
      *
      * ⚠️ **别把这一列跟 `delivery_tier` 混进同一个枚举** —— 交期档位管
      * 「多快发货」(按小计的**比例**加钱),配送方式管「怎么寄」(**按单收**
      * 绝对金额)。两个**正交的**轴,两列分开。
      */
     shippingOption: text("shipping_option", {
-      enum: ["cod", "standard", "air"],
+      enum: ["yto", "standard", "cod"],
     })
       .notNull()
-      .default("cod"),
+      .default("yto"),
     /**
      * 运费(分)—— **按单收**,不乘件数
      *
@@ -3332,14 +3475,19 @@ export const printPricingConfig = pgTable("print_pricing_config", {
    * (跟 `delivery_express_rate` / `delivery_urgent_rate` 那两个**比例**列
    * 不是一个东西)。
    */
-  /** 顺丰到付(收件人付)—— 默认 0 */
+  /** 到付(收件人付)—— 默认 0 */
   shippingCodCents: integer("shipping_cod_cents").notNull().default(0),
-  /** 顺丰标快 —— 默认 1800(¥18) */
+  /** 顺丰快递 —— 默认 1800(¥18) */
   shippingStandardCents: integer("shipping_standard_cents")
     .notNull()
     .default(1800),
-  /** 顺丰空运 —— 默认 2200(¥22) */
-  shippingAirCents: integer("shipping_air_cents").notNull().default(2200),
+  /**
+   * 圆通快递 —— 默认 400(¥4)
+   *
+   * ⚠️ 列名沿用历史的 `shipping_air_cents`(原「顺丰空运」)—— 2026-12-08
+   * 改成圆通后**复用这一列**,免得再走一次加列迁移。后台标签已改成圆通。
+   */
+  shippingAirCents: integer("shipping_air_cents").notNull().default(400),
   /**
    * 访客可见计价 —— **默认开**(2026-11-07)
    *
@@ -4555,3 +4703,368 @@ export const storefrontCase = pgTable(
 
 export type StorefrontCaseRow = typeof storefrontCase.$inferSelect;
 export type NewStorefrontCaseRow = typeof storefrontCase.$inferInsert;
+
+// ============================================
+// 2026-12-09：商城 AI 预览记录（关掉窗口也能找回来）
+// ============================================
+//
+// 商城定制页的 AI 预览原来**只存在浏览器内存里**（`previewUrl` 是一个
+// React state）—— 用户生成完不小心关掉窗口 / 换台设备，那张图就再也找不
+// 回来了：R2 上明明有，但没有任何一条记录指向它。
+//
+// 这张表按**用户**存下每次生成：原图 / 效果图 / 风格 / 商品。
+//   - 列表页 `/account/ai-previews` 读它
+//   - 工作台在生成完成时写一条
+//
+// ## 为什么把 task_id 也存下来
+//
+// apimart 是**异步**的（实测 4~5 分钟出图）。用户可能等不及关掉窗口 ——
+// 那时任务还在上游跑。列表页拿这个 task_id 去查单，出了图就补落库，
+// 用户不用重新生成一次（也不用再花一次上游的钱）。
+//
+// ## 名字是**快照**
+//
+// `style_name` / `product_title` 存的是**生成当时**的名字 —— 后台后来把
+// 风格改名了，历史记录仍显示当时那个名字（跟订单里的商品标题一个道理）。
+//
+// ## 迁移
+//
+// `scripts/apply-ai-preview-schema.ts`（幂等，**不播种任何一行**）。
+
+/** 商城 AI 预览的状态 —— 跟 apimart 的异步任务对齐 */
+export const aiPreviewStatusValues = [
+  "processing",
+  "completed",
+  "failed",
+] as const;
+export type AiPreviewStatus = (typeof aiPreviewStatusValues)[number];
+
+export const aiPreview = pgTable(
+  "ai_preview",
+  {
+    id: text("id").primaryKey(),
+    /** 归属用户 —— 列表只查自己的 */
+    userId: text("user_id").notNull(),
+    status: text("status", { enum: ["processing", "completed", "failed"] })
+      .notNull()
+      .default("processing"),
+    /** 上游异步任务号（`ai_original` 这种不调上游的是 null） */
+    taskId: text("task_id"),
+    /** 上游模型 id —— 查单要用（`apimart_gpt_image` 等） */
+    model: text("model"),
+    /** 商品 handle —— 点了能回到那件商品 */
+    productHandle: text("product_handle"),
+    /** 商品标题**快照** */
+    productTitle: text("product_title"),
+    /** 风格 id（全局字典或这件商品自定义的） */
+    styleId: text("style_id"),
+    /** 风格名**快照** */
+    styleName: text("style_name"),
+    /** 上传的原图（R2 永久地址） */
+    originalImageUrl: text("original_image_url").notNull(),
+    /** 生成的效果图（R2 永久地址）—— 没出图之前是 null */
+    previewImageUrl: text("preview_image_url"),
+    /** 失败原因（给用户看的简述） */
+    error: text("error"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    /**
+     * 最后一次**变动**时间。
+     *
+     * 查单兜底会用它做节流：`processing` 的行 20 秒内不重复打上游
+     * （付款成功页那种轮询会把这个接口打很多次）。
+     */
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 列表：WHERE user_id = ? ORDER BY created_at DESC
+    index("ai_preview_user_created_idx").on(t.userId, t.createdAt),
+    // 查单：WHERE task_id = ?
+    index("ai_preview_task_id_idx").on(t.taskId),
+  ]
+);
+
+export type AiPreviewRow = typeof aiPreview.$inferSelect;
+export type NewAiPreviewRow = typeof aiPreview.$inferInsert;
+
+/* -------------------------------------------------------------------------- */
+/*  NFC 宠物吊牌（2026-12-13）                                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 宠物档案 —— NFC 吊牌点开看到的**内容**
+ *
+ * ## 内容与卡分离
+ *
+ * `code` 是写进标签（NDEF URI）的短码，档案内容改多少次、换几张贴纸都不动它。
+ * 标签坏了换一张、写**同一个 code**，页面内容照旧。
+ *
+ * ## 认领
+ *
+ * 工作室先建档案（`status = "draft"`，name 可以是占位空串），把
+ * `/pet/claim/<claimToken>` 发给客户；客户登录后认领，`ownerUserId` 填上、
+ * `status` 变 `active`。淘宝单 / 线下单走同一条路。
+ */
+export const petProfile = pgTable(
+  "pet_profile",
+  {
+    id: text("id").primaryKey(),
+    /** 写进标签的短码（大写 Crockford base32，10 位） */
+    code: text("code").notNull(),
+    /** 归属用户 —— null = 工作室代建 / 未认领 */
+    ownerUserId: text("owner_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    /** 名字（draft 时可以是空串） */
+    name: text("name").notNull().default(""),
+    /** 物种：dog / cat / other */
+    species: text("species", { enum: ["dog", "cat", "other"] })
+      .notNull()
+      .default("other"),
+    breed: text("breed"),
+    /** 性别：male / female / unknown */
+    gender: text("gender", { enum: ["male", "female", "unknown"] })
+      .notNull()
+      .default("unknown"),
+    /** 生日（YYYY-MM-DD）—— 用文本避开时区 */
+    birthday: text("birthday"),
+    /** 到家日（YYYY-MM-DD） */
+    adoptedAt: text("adopted_at"),
+    /**
+     * 性格标签 —— **逗号分隔**（最多 6 个，每个 ≤8 字）
+     *
+     * 公开页把它们摆成名字下面的一排小胶囊（2026-12-13 版式重做时加的）。
+     * 存字符串而不是数组：标签本来就少，逗号分隔在后台 / 迁移里都更好改。
+     */
+    traits: text("traits"),
+    /**
+     * 今天的心情（`pet-moments.ts` 的 `PET_MOODS` 之一，可空）
+     *
+     * **只在 `moodDay` 是今天（北京时间）时显示** —— 隔天自动「过期」，
+     * 不需要定时任务去清。情绪化改版（2026-12-13）加的。
+     */
+    mood: text("mood"),
+    /** 心情是哪天设的（YYYY-MM-DD，北京时间） */
+    moodDay: text("mood_day"),
+    /**
+     * 小习惯标签墙 —— **逗号分隔**（跟 `traits` 同一个存储口径）
+     *
+     * 「爱趴键盘」「听到零食袋就飞奔」这种只属于这只宠物的细节，页面上
+     * 是散落的彩色贴纸。
+     */
+    habits: text("habits"),
+    /**
+     * 体重（自由文本，比如「28」或「4.5kg」）
+     *
+     * 不强行换算单位 —— 有人填公斤、有人填斤，填什么显示什么。
+     */
+    weightKg: text("weight_kg"),
+    /** 是否绝育（null = 没填，页面上就不显示这个徽标） */
+    neutered: boolean("neutered"),
+    /** 是否接种过疫苗（null = 没填） */
+    vaccinated: boolean("vaccinated"),
+    bio: text("bio"),
+    /**
+     * 页面风格模板 id（见 `features/nfc-pet/lib/pet-theme.ts`）
+     *
+     * 版式只有一份，换的是**一组颜色 token**。老档案 / 非法值一律按 `cream`
+     * 渲染（`normalizePetTheme()` 兜底），所以这一列用普通 text、给个默认值就够。
+     */
+    theme: text("theme").notNull().default("cream"),
+    /** R2 object key（不是完整 URL —— 换 bucket / 域名时还能用） */
+    avatarKey: text("avatar_key"),
+    coverKey: text("cover_key"),
+    /**
+     * 丢失模式 —— **默认开**（工作室 2026-12-13 定的：「要」）
+     *
+     * 开着才在公开页显示联系方式；没填联系方式时横幅也不出现。
+     */
+    lostMode: boolean("lost_mode").notNull().default(true),
+    /** 丢失时的一句备注（「他叫豆豆，怕生」） */
+    lostNote: text("lost_note"),
+    contactPhone: text("contact_phone"),
+    contactWechat: text("contact_wechat"),
+    /** draft = 还没认领；active = 正常；disabled = 已停用（售后追溯用） */
+    status: text("status", { enum: ["draft", "active", "disabled"] })
+      .notNull()
+      .default("draft"),
+    /** 认领 token（一次性，7 天过期） */
+    claimToken: text("claim_token"),
+    claimExpiresAt: timestamp("claim_expires_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("pet_profile_code_uniq").on(t.code),
+    index("pet_profile_owner_idx").on(t.ownerUserId),
+    index("pet_profile_claim_token_idx").on(t.claimToken),
+  ]
+);
+
+export type PetProfileRow = typeof petProfile.$inferSelect;
+export type NewPetProfileRow = typeof petProfile.$inferInsert;
+
+/** 宠物照片墙（封面 / 头像另存在 profile 上） */
+export const petPhoto = pgTable(
+  "pet_photo",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => petProfile.id, { onDelete: "cascade" }),
+    /** R2 object key */
+    objectKey: text("object_key").notNull(),
+    caption: text("caption"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("pet_photo_profile_idx").on(t.profileId, t.sortOrder)]
+);
+
+export type PetPhotoRow = typeof petPhoto.$inferSelect;
+
+/**
+ * 疫苗 / 健康记录（2026-12-13 第五版之后加的）
+ *
+ * 取代原来的「小习惯贴纸墙 / 本月报告 / 心情 / 悄悄话」那一套情感化内容 ——
+ * 国内宠物主更在意的是「打没打疫苗」「上次体检是什么时候」，而且这些是
+ * **访客也看得到**的硬信息（约等于宠物医院的病历本）。
+ *
+ * `kind` 只有两种：
+ * - `vaccine` —— 疫苗（标题 = 疫苗名，`nextDueAt` = 下次到期日）
+ * - `health`  —— 健康记录（体检 / 驱虫 / 就诊，`nextDueAt` 一般不用）
+ */
+export const petHealthRecord = pgTable(
+  "pet_health_record",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => petProfile.id, { onDelete: "cascade" }),
+    /** vaccine / health */
+    kind: text("kind", { enum: ["vaccine", "health"] })
+      .notNull()
+      .default("health"),
+    /** 标题：疫苗名 / 体检 / 驱虫 / 就诊 … */
+    title: text("title").notNull(),
+    /** 发生日期（YYYY-MM-DD）—— 文本避开时区 */
+    recordedAt: text("recorded_at").notNull(),
+    /** 下次到期日（YYYY-MM-DD，可空；疫苗用来提醒下一针） */
+    nextDueAt: text("next_due_at"),
+    note: text("note"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("pet_health_record_profile_idx").on(
+      t.profileId,
+      t.kind,
+      t.recordedAt
+    ),
+  ]
+);
+
+export type PetHealthRecordRow = typeof petHealthRecord.$inferSelect;
+export type NewPetHealthRecordRow = typeof petHealthRecord.$inferInsert;
+
+/**
+ * 网盘链接（2026-12-13）
+ *
+ * 宠物页不托管相册 / 视频 / 音频 —— 主人把自己的网盘分享链接填在这里，
+ * 页面只渲染成外链（`rel="noopener noreferrer nofollow"`）。
+ *
+ * 域名白名单在 `features/nfc-pet/lib/netdisk.ts`（只认常见网盘）。
+ */
+export const petLink = pgTable(
+  "pet_link",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => petProfile.id, { onDelete: "cascade" }),
+    /** 链接标题（空串 = 用网盘平台名兜底） */
+    title: text("title").notNull().default(""),
+    /** 已经校验 + 规范化的网盘地址 */
+    url: text("url").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("pet_link_profile_idx").on(t.profileId, t.sortOrder)]
+);
+
+export type PetLinkRow = typeof petLink.$inferSelect;
+export type NewPetLinkRow = typeof petLink.$inferInsert;
+
+/**
+ * 「悄悄话」—— 主人写给宠物的那些话（2026-12-13 情绪化改版）
+ *
+ * 默认**只有主人自己看得到**（`isPublic = false`）。页面上按时间倒序摆成
+ * 时间轴，是「表达」而不是「展示」。
+ */
+export const petWhisper = pgTable(
+  "pet_whisper",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => petProfile.id, { onDelete: "cascade" }),
+    content: text("content").notNull(),
+    /** 主人选择公开时，拜访者也能看到（目前页面只给主人看） */
+    isPublic: boolean("is_public").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("pet_whisper_profile_idx").on(t.profileId, t.createdAt)]
+);
+
+export type PetWhisperRow = typeof petWhisper.$inferSelect;
+
+/**
+ * 实体吊牌 —— 一张卡一行
+ *
+ * 卡上只写 `code` 对应的 URL；`tagUid` 只用于**对账 / 防重复写**，
+ * **不做鉴权**（UID 可被克隆）。
+ */
+export const nfcTag = pgTable(
+  "nfc_tag",
+  {
+    id: text("id").primaryKey(),
+    code: text("code").notNull(),
+    /** 标签 UID（写卡时回填） */
+    tagUid: text("tag_uid"),
+    /** blank = 还没写；written = 已写；locked = 已锁；retired = 报废 */
+    status: text("status", { enum: ["blank", "written", "locked", "retired"] })
+      .notNull()
+      .default("blank"),
+    /** 绑定的档案 —— 一张卡一个档案；换卡时把新卡指到同一个档案 */
+    profileId: text("profile_id").references(() => petProfile.id, {
+      onDelete: "set null",
+    }),
+    /** 关联的商城订单行（可选，方便售后对账） */
+    orderItemId: text("order_item_id"),
+    note: text("note"),
+    writtenAt: timestamp("written_at"),
+    lockedAt: timestamp("locked_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("nfc_tag_code_uniq").on(t.code),
+    index("nfc_tag_status_idx").on(t.status),
+    index("nfc_tag_profile_idx").on(t.profileId),
+  ]
+);
+
+export type NfcTagRow = typeof nfcTag.$inferSelect;
+export type NewNfcTagRow = typeof nfcTag.$inferInsert;
+
+/** 扫码统计（只按天聚合，不存 IP / UA） */
+export const petScanDaily = pgTable(
+  "pet_scan_daily",
+  {
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => petProfile.id, { onDelete: "cascade" }),
+    /** YYYY-MM-DD（北京时间） */
+    day: text("day").notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.profileId, t.day] })]
+);

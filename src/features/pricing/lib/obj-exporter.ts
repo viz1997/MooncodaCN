@@ -94,6 +94,28 @@ function rotateVertex(
 }
 
 /**
+ * 按行遍历（给 `a`/`b` 两个下标，不切字符串数组）—— 200MB 文本 split 会 OOM。
+ *
+ * 语义跟 `text.split(/\r?\n/)` 对齐：末尾有换行时最后会多一个空行。
+ */
+function forEachLineRange(
+  text: string,
+  fn: (start: number, end: number) => void
+): void {
+  const n = text.length;
+  let pos = 0;
+  while (pos <= n) {
+    let nl = text.indexOf("\n", pos);
+    if (nl < 0) nl = n;
+    let end = nl;
+    if (end > pos && text.charCodeAt(end - 1) === 13) end--;
+    fn(pos, end);
+    if (nl >= n) break;
+    pos = nl + 1;
+  }
+}
+
+/**
  * Apply rotation + floor-snap to an OBJ text and return the new OBJ text.
  *
  * The output preserves:
@@ -125,85 +147,122 @@ export function exportRotatedObj(
     return objText;
   }
 
-  const lines = objText.split(/\r?\n/);
-  const out: string[] = [];
-
-  if (options.comment) {
-    out.push(`# ${options.comment}`);
-    const scaleStr =
-      sx === sy && sy === sz ? `${sx}` : `X=${sx} Y=${sy} Z=${sz}`;
-    out.push(`# Rotated: X=${rotX}° Y=${rotY}° Z=${rotZ}° scale=${scaleStr}`);
-  }
-
-  // Pass 1: 处理所有顶点行
-  // Z-up 坐标系：Z 是高度方向，贴底用 Z
-  const transformedZ: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    // 顶点行的判定必须跟 obj-parser.ts 的切词方式一致：
-    // 去空白后按空白切，第一个 token 正好是 "v"。
-    //
-    // 之前只认「行首是 `v `」（v 后面必须是一个空格），漏掉了缩进过的
-    // 和用制表符分隔的顶点行 —— 那种模型量出来是缩放后的尺寸（报价按
-    // 缩放算），导出的文件却没缩放，工作室拿到的模型跟报价单对不上。
-    const trimmed = line.trim();
-    const parts = trimmed.length > 0 ? trimmed.split(/\s+/) : [];
-    if (parts[0] === "v" && parts.length >= 4) {
-      // v x y z [w]
-      const x = parseFloat(parts[1] ?? "") || 0;
-      const y = parseFloat(parts[2] ?? "") || 0;
-      const z = parseFloat(parts[3] ?? "") || 0;
-      // 先按 XYZ 缩放（OBJ 原始坐标系）
-      const scaledX = x * sx;
-      const scaledY = y * sy;
-      const scaledZ = z * sz;
-      // 第 5 个 token 是可选的 w 分量，原样带过去
-      const extra = parts.length > 4 ? ` ${parts.slice(4).join(" ")}` : "";
-      if (hasRotation) {
-        // 有旋转时：旋转顶点
-        const [tx, ty, tz] = rotateVertex(
-          scaledX,
-          scaledY,
-          scaledZ,
-          rotX,
-          rotY,
-          rotZ
-        );
-        transformedZ.push(tz);
-        out.push(`__V__ ${tx} ${ty} ${tz}${extra}`);
-      } else {
-        // 无旋转时：仅缩放，保留原始精度格式
-        transformedZ.push(scaledZ);
-        out.push(`__V__ ${scaledX} ${scaledY} ${scaledZ}${extra}`);
-      }
-    } else {
-      out.push(line);
-    }
-  }
-
-  // Pass 2: 计算最小 Z（贴底到 Z=0），替换 __V__ 占位符
+  // ---- 2026-12-09：不再 split 整段文本 / 不再逐行攒字符串 --------------
+  //
+  // 旧实现把 200MB 文本切成几百万行、再给每行一个 `out` 条目 —— 检测 / 上传
+  // 大模型直接 OOM(Chrome「Out of Memory」)。现在:
+  //   Pass 1: 只扫 `v` 行，把变换后的顶点存进 Float64Array(顺带求 minZ)；
+  //   Pass 2: 再扫一遍全文，按原顺序输出(每 4096 行拼一块)。
+  let vCount = 0;
+  let tx = new Float64Array(4096);
+  let ty = new Float64Array(4096);
+  let tz = new Float64Array(4096);
+  const extras: (string | null)[] = [];
+  const vLineNos: number[] = [];
   let minZ = Infinity;
-  for (const z of transformedZ) {
-    if (z < minZ) minZ = z;
-  }
+  let lineNo = 0;
+
+  const isVertexLine = (a: number, b: number): boolean => {
+    let p = a;
+    while (p < b) {
+      const c = objText.charCodeAt(p);
+      if (c === 32 || c === 9) p++;
+      else break;
+    }
+    if (p >= b || objText.charCodeAt(p) !== 118 /* v */) return false;
+    const next = p + 1;
+    if (next >= b) return false;
+    const c = objText.charCodeAt(next);
+    return c === 32 || c === 9;
+  };
+
+  const growVerts = (need: number): void => {
+    if (need <= tx.length) return;
+    let next = tx.length;
+    while (next < need) next = Math.max(1024, (next * 1.6) | 0);
+    const nx = new Float64Array(next);
+    nx.set(tx);
+    tx = nx;
+    const ny = new Float64Array(next);
+    ny.set(ty);
+    ty = ny;
+    const nz = new Float64Array(next);
+    nz.set(tz);
+    tz = nz;
+  };
+
+  forEachLineRange(objText, (a, b) => {
+    const thisLine = lineNo;
+    lineNo += 1;
+    if (!isVertexLine(a, b)) return;
+    const parts = objText.slice(a, b).trim().split(/\s+/);
+    if (parts.length < 4) return;
+    // v x y z [w]
+    const x = parseFloat(parts[1] ?? "") || 0;
+    const y = parseFloat(parts[2] ?? "") || 0;
+    const z = parseFloat(parts[3] ?? "") || 0;
+    const scaledX = x * sx;
+    const scaledY = y * sy;
+    const scaledZ = z * sz;
+    let ox = scaledX;
+    let oy = scaledY;
+    let oz = scaledZ;
+    if (hasRotation) {
+      const r = rotateVertex(scaledX, scaledY, scaledZ, rotX, rotY, rotZ);
+      ox = r[0];
+      oy = r[1];
+      oz = r[2];
+    }
+    growVerts(vCount + 1);
+    tx[vCount] = ox;
+    ty[vCount] = oy;
+    tz[vCount] = oz;
+    extras[vCount] = parts.length > 4 ? parts.slice(4).join(" ") : null;
+    vLineNos[vCount] = thisLine;
+    if (oz < minZ) minZ = oz;
+    vCount += 1;
+  });
+
   if (!Number.isFinite(minZ)) minZ = 0;
   // 只有有旋转时才贴底（避免缩放时模型位置不必要的偏移）
   const shouldFloorSnap = hasRotation;
 
-  for (let i = 0; i < out.length; i++) {
-    const line = out[i]!;
-    if (line.startsWith("__V__ ")) {
-      const parts = line.substring(6).trim().split(/\s+/);
-      const x = parseFloat(parts[0] ?? "") || 0;
-      const y = parseFloat(parts[1] ?? "") || 0;
-      const z =
-        (parseFloat(parts[2] ?? "") || 0) - (shouldFloorSnap ? minZ : 0);
-      const rest = parts.slice(3).join(" ");
-      out[i] = `v ${x} ${y} ${z}${rest ? ` ${rest}` : ""}`;
+  const chunks: string[] = [];
+  let buf: string[] = [];
+  const flush = (): void => {
+    if (buf.length > 0) {
+      chunks.push(buf.join("\n"));
+      buf = [];
     }
+  };
+  const pushLine = (line: string): void => {
+    buf.push(line);
+    if (buf.length >= 4096) flush();
+  };
+
+  if (options.comment) {
+    pushLine(`# ${options.comment}`);
+    const scaleStr =
+      sx === sy && sy === sz ? `${sx}` : `X=${sx} Y=${sy} Z=${sz}`;
+    pushLine(`# Rotated: X=${rotX}° Y=${rotY}° Z=${rotZ}° scale=${scaleStr}`);
   }
 
-  return out.join("\n");
+  let vi = 0;
+  let outLineNo = 0;
+  forEachLineRange(objText, (a, b) => {
+    const thisLine = outLineNo;
+    outLineNo += 1;
+    if (vi < vCount && vLineNos[vi] === thisLine) {
+      const z = tz[vi]! - (shouldFloorSnap ? minZ : 0);
+      const extra = extras[vi];
+      pushLine(`v ${tx[vi]!} ${ty[vi]!} ${z}${extra ? ` ${extra}` : ""}`);
+      vi += 1;
+      return;
+    }
+    pushLine(objText.slice(a, b));
+  });
+  flush();
+  return chunks.join("\n");
 }
 
 /**
@@ -232,23 +291,27 @@ export function downloadObjFile(objText: string, filename: string): void {
  * 合并模型的 OBJ 名则是「3 个 OBJ 合并」这种没有扩展名的显示名 ——
  * 直接当 zip entry 名写进去,工作室那边双击打不开。
  */
-function objEntryName(fileName: string): string {
-  const base = baseName(fileName).trim();
-  if (!base) return "model.obj";
-  if (base.toLowerCase().endsWith(".obj")) return base;
+export function objEntryName(fileName: string): string {
+  const base = (baseName(fileName).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\.+$/, "").trim()) || "model";
+  if (/\.obj$/i.test(base)) return base;
   const stem = base.replace(/\.(stl|glb|gltf|ply)$/i, "");
   return `${stem || base}.obj`;
+}
+
+/** 去掉真实扩展名；不许用 `\.` 剥掉标题末尾的点号。 */
+function fileBaseName(text: string): string {
+  return text.replace(/\.[a-z0-9]{1,8}$/i, "");
 }
 
 /**
  * zip 里 MTL 条目的文件名 —— 统一成 `.mtl`。
  */
-function mtlEntryName(fileName: string | undefined, fallback: string): string {
-  const base = baseName((fileName ?? "").trim()) || baseName(fallback);
-  if (!base) return "model.mtl";
-  if (base.toLowerCase().endsWith(".mtl")) return base;
-  const stem = base.replace(/\.[^.]+$/, "");
-  return `${stem || base}.mtl`;
+export function mtlEntryName(fileName: string | undefined, fallback: string): string {
+  const raw = (fileBaseName(fileName ?? "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim());
+  if (raw.toLowerCase().endsWith(".mtl")) return raw;
+  if (raw) return `${raw}.mtl`;
+  const base = fileBaseName(fallback).replace(/\.(obj|stl|glb|gltf|ply)$/i, "").replace(/\.+$/, "");
+  return `${base || "model"}.mtl`;
 }
 
 /**
@@ -323,6 +386,47 @@ function makeTextureResolver(
  * 而 MTL 写的是 `wood.png`,解压出来引用就断了 —— 这正是「导出的模型贴图丢失」
  * 的原因。所以纹理按 basename 平铺,并同步改写 MTL 里的贴图引用。
  */
+export type PreparedModelPackage = {
+  entries: Record<string, Blob>;
+  manifest: { text: string; blob: Blob; files: { name: string; size: number }[] };
+};
+
+/** OBJ / MTL / 原始贴图字节：多文件交付不重新编码贴图，也不丢失非纹理指令。 */
+export function prepareModelPackage(
+  objText: string,
+  mtlText: string | undefined,
+  textureBlobs: { name: string; blob: Blob }[] | undefined,
+  objFileName: string,
+  mtlFileName: string | undefined
+): PreparedModelPackage {
+  const textures = textureBlobs ?? [];
+  const objEntry = objEntryName(objFileName);
+  const mtlEntry = mtlText !== undefined ? mtlEntryName(mtlFileName, objEntry) : undefined;
+  const flatNames = buildFlatTextureNames(textures);
+  const outObjText = mtlEntry ? rewriteMtllib(objText, mtlEntry) : objText;
+  const outMtlText = mtlText !== undefined
+    ? rewriteMtlTextureRefs(mtlText, makeTextureResolver(textures, flatNames))
+    : undefined;
+  const entries: Record<string, Blob> = {
+    [objEntry]: new Blob([outObjText], { type: "text/plain;charset=utf-8" }),
+  };
+  if (outMtlText !== undefined && mtlEntry) {
+    entries[mtlEntry] = new Blob([outMtlText], { type: "text/plain;charset=utf-8" });
+  }
+  for (const texture of textures) {
+    const flat = flatNames.get(texture.name);
+    if (flat) entries[flat] = texture.blob;
+  }
+  return {
+    entries,
+    manifest: {
+      text: "",
+      blob: new Blob([], { type: "application/json" }),
+      files: Object.keys(entries).map((name) => ({ name, size: entries[name]!.size })),
+    },
+  };
+}
+
 export async function buildModelZipBlob(
   objText: string,
   mtlText: string | undefined,
@@ -383,6 +487,7 @@ export async function downloadModelZip(
   mtlFileName: string | undefined,
   zipFilename: string
 ): Promise<void> {
+
   if (typeof window === "undefined" || typeof document === "undefined") return;
 
   const zipBlob = await buildModelZipBlob(

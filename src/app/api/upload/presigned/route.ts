@@ -18,6 +18,9 @@ const s3Client = new S3Client({
     accessKeyId: process.env.STORAGE_ACCESS_KEY_ID || "",
     secretAccessKey: process.env.STORAGE_SECRET_ACCESS_KEY || "",
   },
+  // 预签名 PUT 不能带「空 body 的 CRC32」(SDK 默认会签进去,真传时 R2 断连接)
+  requestChecksumCalculation: "WHEN_REQUIRED",
+  responseChecksumValidation: "WHEN_REQUIRED",
 });
 
 const BUCKET_NAME = process.env.STORAGE_BUCKET_NAME || "mooncoda-uploads";

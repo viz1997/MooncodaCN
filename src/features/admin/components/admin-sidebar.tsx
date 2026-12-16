@@ -53,6 +53,8 @@ export function AdminSidebar() {
       工单管理: t("nav.ticketManagement"),
       商品管理: t("nav.productManagement"),
       商品: t("nav.products"),
+      // 2026-12-08：商城「设计级」资料（按 handle 改 12 件设计自己的标题/图/封面）
+      商城设计: t("nav.storefrontDesigns"),
       效果模板: t("nav.productEffects"),
       案例展示: t("nav.showcases"),
       生图模型: t("nav.imageModels"),
@@ -74,6 +76,8 @@ export function AdminSidebar() {
       打印定价: t("nav.printPricing"),
       文件管理: t("nav.files"),
       优惠码: t("nav.coupons"),
+      // 2026-12-13：NFC 宠物吊牌制卡台
+      "NFC 吊牌": t("nav.petTags"),
       设置: t("nav.settings"),
       站点设置: t("nav.siteSettings"),
       支付设置: t("nav.paymentSettings"),

@@ -69,6 +69,10 @@ export type ObjWorkerResult = {
    * 拿「第一个 .mtl」就是贴图错乱的常见来源。
    */
   mtllibNames?: string[];
+  /** Per-triangle UV indices, to retain UVs when separate faces use different texture coordinates. */
+  uvIndices?: Uint32Array;
+  /** Texture coordinate values referenced by uvIndices. */
+  uvValues?: Float32Array;
 };
 
 export type ObjWorkerError = {
@@ -96,291 +100,525 @@ export const WORKER_SOURCE = `
 self.onmessage = function (e) {
   try {
     var data = e.data || {};
-    var objText = data.objText || '';
+    var objText = data.objText || "";
     var sendGeometry = !!data.sendGeometry;
     if (!objText) {
-      // 把「收到的是什么」写清楚 —— 只说「空 OBJ 文本」的话,
-      // 用户会以为自己的模型文件坏了(工作室 2026-11-10 报的就是这个:
-      // 「实际不是空的」—— 其实浏览器拿到的就是个 0 字节的空壳)。
-      //
-      // ⚠️ 这段源码在 TS 模板字符串里 —— **不能写模板插值占位符**(会被插值)。
-      self.postMessage({ type: 'error', message: '空 OBJ 文本(收到 0 个字符)' });
+      self.postMessage({ type: "error", message: "空 OBJ 文本(收到 0 个字符)" });
       return;
     }
 
-    var lines = objText.split(/\\r?\\n/);
-    var totalLines = lines.length;
+    // 2026-12-09 重写：**单遍字节级扫描 + 可增长 TypedArray**。
+    //
+    // 旧实现 objText.split(行) + 每个面 {v:[],t:[]} 对象 —— 200MB 的 OBJ
+    // (几百万行/面)会在 Chrome 里直接 OOM(标签页崩溃 "Out of Memory")。
+    // 现在:不建行数组、不建面对象,顶点/贴图/三角形都是紧凑 TypedArray。
 
-    // ---- Pass 1: vertices + uvs (0-30%) -----------------------------------
-    var vertices = [];  // flat [x,y,z, ...]
-    var uvs = [];       // flat [u,v, ...]
-    var faces = [];     // each entry: { v: number[], t: number[], m: number } (顶点下标 / 贴图下标 / 材质下标, 0-based)
-    var materialNames = [];        // usemtl 材质名,按首次出现顺序
-    var materialLookup = {};       // 材质名 → materialNames 下标
-    var currentMaterial = -1;      // 当前 usemtl 指向的材质下标(-1 = 还没声明过)
-    var mtllibNames = [];          // OBJ 声明的 mtllib 文件名
+    var N = objText.length;
+    var CH_LF = 10;
+    var CH_CR = 13;
+    var CH_SPACE = 32;
+    var CH_TAB = 9;
+    var CH_HASH = 35;
+    var CH_SLASH = 47;
+    var CH_MINUS = 45;
+    var CH_PLUS = 43;
+    var CH_DOT = 46;
+    var CH_0 = 48;
+    var CH_9 = 57;
 
-    var i, j, line, sp, cmd, rest, parts;
-
-    for (i = 0; i < totalLines; i++) {
-      line = lines[i];
-      var trimStart = 0;
-      while (trimStart < line.length && (line.charCodeAt(trimStart) === 32 || line.charCodeAt(trimStart) === 9)) trimStart++;
-      line = line.substring(trimStart);
-      if (!line) continue;
-      if (line.charAt(0) === '#') continue;
-
-      sp = line.indexOf(' ');
-      if (sp < 0) sp = line.indexOf('\\t');
-      if (sp < 0) continue;
-      cmd = line.substring(0, sp);
-      rest = line.substring(sp + 1).trim();
-
-      if (cmd === 'v') {
-        parts = rest.split(/\\s+/);
-        vertices.push(parseFloat(parts[0]) || 0);
-        vertices.push(parseFloat(parts[1]) || 0);
-        vertices.push(parseFloat(parts[2]) || 0);
-      } else if (cmd === 'vt') {
-        parts = rest.split(/\\s+/);
-        uvs.push(parseFloat(parts[0]) || 0);
-        uvs.push(parseFloat(parts[1]) || 0);
-      } else if (cmd === 'mtllib') {
-        // mtllib 一行可以写多个文件名
-        var mtlTokens = rest.split(/\\s+/);
-        for (j = 0; j < mtlTokens.length; j++) {
-          if (mtlTokens[j]) mtllibNames.push(mtlTokens[j]);
-        }
-      }
-
-      if ((i & 8191) === 0) {
-        self.postMessage({
-          type: 'progress',
-          phase: 'vertices',
-          percent: Math.min(30, ((i / totalLines) * 30) | 0),
-        });
-      }
+    function growF32(arr, need) {
+      if (need <= arr.length) return arr;
+      var cap = arr.length || 65536;
+      while (cap < need) cap = (cap * 1.6) | 0;
+      var next = new Float32Array(cap);
+      next.set(arr);
+      return next;
+    }
+    function growU32(arr, need) {
+      if (need <= arr.length) return arr;
+      var cap = arr.length || 65536;
+      while (cap < need) cap = (cap * 1.6) | 0;
+      var next = new Uint32Array(cap);
+      next.set(arr);
+      return next;
+    }
+    function growI32(arr, need) {
+      if (need <= arr.length) return arr;
+      var cap = arr.length || 65536;
+      while (cap < need) cap = (cap * 1.6) | 0;
+      var next = new Int32Array(cap);
+      next.set(arr);
+      return next;
+    }
+    function growU16(arr, need) {
+      if (need <= arr.length) return arr;
+      var cap = arr.length || 65536;
+      while (cap < need) cap = (cap * 1.6) | 0;
+      var next = new Uint16Array(cap);
+      next.set(arr);
+      return next;
     }
 
-    var vertexCount = (vertices.length / 3) | 0;
-    var uvCount = (uvs.length / 2) | 0;
+    /**
+     * 解析一个浮点数（不含科学计数法的主路径）。
+     * 遇到 e/E/n/N/i/I（指数 / NaN / Inf）就退回原生 parseFloat(slice)。
+     */
+    function parseFloatAt(s, start, end) {
+      var i = start;
+      var neg = false;
+      var ch = s.charCodeAt(i);
+      if (ch === CH_MINUS) {
+        neg = true;
+        i++;
+      } else if (ch === CH_PLUS) {
+        i++;
+      }
+      var val = 0;
+      var frac = 0;
+      var div = 1;
+      var seenDot = false;
+      for (; i < end; i++) {
+        ch = s.charCodeAt(i);
+        if (ch >= CH_0 && ch <= CH_9) {
+          if (seenDot) {
+            frac = frac * 10 + (ch - CH_0);
+            div *= 10;
+          } else {
+            val = val * 10 + (ch - CH_0);
+          }
+        } else if (ch === CH_DOT) {
+          seenDot = true;
+        } else if (ch === 101 || ch === 69) {
+          return parseFloat(s.slice(start, end));
+        } else if (ch === 110 || ch === 78 || ch === 105 || ch === 73) {
+          return parseFloat(s.slice(start, end));
+        } else {
+          break;
+        }
+      }
+      var out = val + frac / div;
+      return neg ? -out : out;
+    }
 
-    // ---- Pass 2: faces (30-70%) -------------------------------------------
-    // 到目前为止已经出现的 v / vt 数量 —— 负下标按它解析(见下方说明)
+    /** 解析一个整数（面 / 贴图下标） */
+    function parseIntAt(s, start, end) {
+      var i = start;
+      var neg = false;
+      var ch = s.charCodeAt(i);
+      if (ch === CH_MINUS) {
+        neg = true;
+        i++;
+      } else if (ch === CH_PLUS) {
+        i++;
+      }
+      var val = 0;
+      for (; i < end; i++) {
+        ch = s.charCodeAt(i);
+        if (ch >= CH_0 && ch <= CH_9) val = val * 10 + (ch - CH_0);
+        else break;
+      }
+      return neg ? -val : val;
+    }
+
+    // ---- 紧凑存储 --------------------------------------------------------
+    var verts = new Float32Array(3 * 262144); // x,y,z 连续存放
+    var vLen = 0;
+    var texs = null; // u,v 连续存放（有 vt 才分配）
+    var tLen = 0;
+    var tris = new Uint32Array(3 * 131072); // 每个三角形 3 个顶点下标
+    var triCount = 0;
+    var triUv = null; // 每个三角形 3 个 vt 下标（-1 = 该角没有）
+    var triMat = null; // 每个三角形 1 个材质下标
+
+    var materialNames = [];
+    var materialLookup = {};
+    var currentMaterial = -1;
+    var mtllibNames = [];
+
+    var faceCount = 0;
     var vSeen = 0;
     var vtSeen = 0;
-    for (i = 0; i < totalLines; i++) {
-      line = lines[i];
-      var s = 0;
-      while (s < line.length && (line.charCodeAt(s) === 32 || line.charCodeAt(s) === 9)) s++;
-      line = line.substring(s);
-      if (!line || line.charAt(0) === '#') continue;
 
-      sp = line.indexOf(' ');
-      if (sp < 0) sp = line.indexOf('\\t');
-      if (sp < 0) continue;
-      cmd = line.substring(0, sp);
-      rest = line.substring(sp + 1).trim();
+    var minX = Infinity, minY = Infinity, minZ = Infinity;
+    var maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
-      // v / vt 计数 —— 负下标按「到该行为止」的数量解析
-      if (cmd === 'v') { vSeen++; continue; }
-      if (cmd === 'vt') { vtSeen++; continue; }
+    var pos = 0;
+    var lineCount = 0;
 
-      // usemtl 切换当前材质 —— 之后的每个面都归它
-      if (cmd === 'usemtl') {
-        var mname = rest.trim();
-        if (mname) {
-          if (materialLookup[mname] === undefined) {
-            materialLookup[mname] = materialNames.length;
-            materialNames.push(mname);
-          }
-          currentMaterial = materialLookup[mname];
+    while (pos < N) {
+      // 找行尾（不用 split —— 200MB 分成几百万个字符串就是 OOM 的源头）
+      var nl = pos;
+      while (nl < N) {
+        if (objText.charCodeAt(nl) === CH_LF) break;
+        nl++;
+      }
+      var end = nl;
+      if (end > pos && objText.charCodeAt(end - 1) === CH_CR) end--;
+
+      var i = pos;
+      while (i < end) {
+        var c = objText.charCodeAt(i);
+        if (c === CH_SPACE || c === CH_TAB) i++;
+        else break;
+      }
+
+      if (i < end && objText.charCodeAt(i) !== CH_HASH) {
+        var c0 = objText.charCodeAt(i);
+        var ci = i;
+        while (ci < end) {
+          var cc = objText.charCodeAt(ci);
+          if (cc === CH_SPACE || cc === CH_TAB) break;
+          ci++;
         }
-        continue;
-      }
-      if (cmd !== 'f') continue;
+        var cmdLen = ci - i;
 
-      var tokens = rest.split(/\\s+/);
-      var vIdx = [];
-      var tIdx = [];
-      for (j = 0; j < tokens.length; j++) {
-        var tok = tokens[j];
-        if (!tok) continue;
-        var slashes = tok.split('/');
-        var vi = parseInt(slashes[0], 10);
-        var ti = slashes.length > 1 && slashes[1] ? parseInt(slashes[1], 10) : NaN;
-        // 负下标按「到该行为止已经出现的 v / vt 数量」解析,而不是整个文件的数量。
-        //
-        // OBJ 规范说 -N 是「从文件末尾数第 N 个」,但很多导出器是流式写文件的:
-        // 每写一个面就紧跟写它自己的几个 vt,面里用 -3 -2 -1 引用「刚写的那几个」。
-        // 按规范解析的话,每个面都会拿到文件最后几个 vt —— 整张模型的 UV 全变成
-        // 同几个点,贴图采样出来是一整块纯色(看起来就是「模型没有贴图」)。
-        // 常规文件(v / vt 全写在 f 之前)两种解析结果完全一致,没有回归。
-        if (vi > 0) vIdx.push(vi - 1);
-        else if (vi < 0) vIdx.push(vSeen + vi);
-        else continue; // 顶点下标非法 → 整个角丢掉(vIdx / tIdx 必须等长)
-        // 该角没有 vt → 记 -1,后面逐角兜底(而不是让整面 UV 归零)
-        if (ti > 0) tIdx.push(ti - 1);
-        else if (ti < 0) tIdx.push(vtSeen + ti);
-        else tIdx.push(-1);
-      }
-      if (vIdx.length >= 3) faces.push({ v: vIdx, t: tIdx, m: currentMaterial });
+        if (c0 === 118 /* v */) {
+          if (cmdLen === 1) {
+            // v x y z
+            var p = ci;
+            var nvals = 0;
+            var vx = 0, vy = 0, vz = 0;
+            while (nvals < 3) {
+              while (p < end) {
+                var cs = objText.charCodeAt(p);
+                if (cs === CH_SPACE || cs === CH_TAB) p++;
+                else break;
+              }
+              if (p >= end) break;
+              var st = p;
+              while (p < end) {
+                var ce = objText.charCodeAt(p);
+                if (ce === CH_SPACE || ce === CH_TAB) break;
+                p++;
+              }
+              var fv = parseFloatAt(objText, st, p);
+              if (nvals === 0) vx = fv;
+              else if (nvals === 1) vy = fv;
+              else vz = fv;
+              nvals++;
+            }
+            vSeen++;
+            verts = growF32(verts, vLen + 3);
+            verts[vLen++] = vx;
+            verts[vLen++] = vy;
+            verts[vLen++] = vz;
+            if (vx < minX) minX = vx;
+            if (vx > maxX) maxX = vx;
+            if (vy < minY) minY = vy;
+            if (vy > maxY) maxY = vy;
+            if (vz < minZ) minZ = vz;
+            if (vz > maxZ) maxZ = vz;
+          } else if (cmdLen === 2 && objText.charCodeAt(i + 1) === 116 /* t */) {
+            // vt u v [w]
+            var p2 = ci;
+            var uu = 0, vv = 0, got = 0;
+            while (got < 2) {
+              while (p2 < end) {
+                var cs2 = objText.charCodeAt(p2);
+                if (cs2 === CH_SPACE || cs2 === CH_TAB) p2++;
+                else break;
+              }
+              if (p2 >= end) break;
+              var st2 = p2;
+              while (p2 < end) {
+                var ce2 = objText.charCodeAt(p2);
+                if (ce2 === CH_SPACE || ce2 === CH_TAB) break;
+                p2++;
+              }
+              var fv2 = parseFloatAt(objText, st2, p2);
+              if (got === 0) uu = fv2;
+              else vv = fv2;
+              got++;
+            }
+            if (!texs) texs = new Float32Array(2 * 65536);
+            texs = growF32(texs, tLen + 2);
+            texs[tLen++] = uu;
+            texs[tLen++] = vv;
+            vtSeen++;
+          }
+          // vn 忽略
+        } else if (c0 === 102 /* f */ && cmdLen === 1) {
+          // f v/vt/vn v/vt/vn ...
+          var pf = ci;
+          var firstV = -1, firstT = -1;
+          var prevV = -1, prevT = -1;
+          var corner = 0;
+          while (true) {
+            while (pf < end) {
+              var cf = objText.charCodeAt(pf);
+              if (cf === CH_SPACE || cf === CH_TAB) pf++;
+              else break;
+            }
+            if (pf >= end) break;
+            var tStart = pf;
+            while (pf < end) {
+              var cf2 = objText.charCodeAt(pf);
+              if (cf2 === CH_SPACE || cf2 === CH_TAB) break;
+              pf++;
+            }
+            var tEnd = pf;
 
-      if ((i & 8191) === 0) {
+            // 第一个 '/' 之前的顶点下标
+            var slash1 = -1;
+            for (var q = tStart; q < tEnd; q++) {
+              if (objText.charCodeAt(q) === CH_SLASH) {
+                slash1 = q;
+                break;
+              }
+            }
+            var vEnd = slash1 < 0 ? tEnd : slash1;
+            var rawV = parseIntAt(objText, tStart, vEnd);
+            var vi;
+            if (rawV > 0) vi = rawV - 1;
+            else if (rawV < 0) vi = vSeen + rawV;
+            else {
+              // 非法顶点下标 → 整个角丢掉
+              corner++;
+              prevV = -1;
+              prevT = -1;
+              continue;
+            }
+
+            // 贴图下标（"v/vt" 或 "v/vt/vn"；"v//vn" 没有 vt）
+            var ti = -1;
+            if (slash1 >= 0) {
+              var ts = slash1 + 1;
+              var slash2 = -1;
+              for (var q2 = ts; q2 < tEnd; q2++) {
+                if (objText.charCodeAt(q2) === CH_SLASH) {
+                  slash2 = q2;
+                  break;
+                }
+              }
+              var te = slash2 < 0 ? tEnd : slash2;
+              if (te > ts) {
+                var rawT = parseIntAt(objText, ts, te);
+                if (rawT > 0) ti = rawT - 1;
+                else if (rawT < 0) ti = vtSeen + rawT;
+              }
+            }
+
+            if (corner === 0) {
+              firstV = vi;
+              firstT = ti;
+            } else if (corner >= 2) {
+              // 扇形三角化：(first, prev, cur)
+              tris = growU32(tris, (triCount + 1) * 3);
+              tris[triCount * 3] = firstV;
+              tris[triCount * 3 + 1] = prevV;
+              tris[triCount * 3 + 2] = vi;
+
+              if (triUv) {
+                triUv = growI32(triUv, (triCount + 1) * 3);
+                triUv[triCount * 3] = firstT;
+                triUv[triCount * 3 + 1] = prevT;
+                triUv[triCount * 3 + 2] = ti;
+              } else if (firstT >= 0 || prevT >= 0 || ti >= 0) {
+                // 迟到的 UV：给已有三角形补 -1（0 是合法下标，不能靠零初始化）
+                triUv = new Int32Array(Math.max((triCount + 1) * 3, 3 * 65536));
+                for (var k = 0; k < triCount * 3; k++) triUv[k] = -1;
+                triUv[triCount * 3] = firstT;
+                triUv[triCount * 3 + 1] = prevT;
+                triUv[triCount * 3 + 2] = ti;
+              }
+
+              if (triMat) {
+                triMat = growU16(triMat, triCount + 1);
+                triMat[triCount] = currentMaterial >= 0 ? currentMaterial : 0;
+              }
+
+              triCount++;
+            }
+
+            prevV = vi;
+            prevT = ti;
+            corner++;
+          }
+          if (corner >= 3) faceCount++;
+        } else if (c0 === 117 /* u */ && cmdLen === 6) {
+          // usemtl 名称
+          var mname = objText.slice(ci, end).trim();
+          if (mname) {
+            if (materialLookup[mname] === undefined) {
+              materialLookup[mname] = materialNames.length;
+              materialNames.push(mname);
+            }
+            currentMaterial = materialLookup[mname];
+            if (!triMat) {
+              triMat = new Uint16Array(Math.max(triCount + 1, 65536));
+              // 已有三角形默认 0（第一个材质）—— 零初始化正好
+            }
+          }
+        } else if (c0 === 109 /* m */ && cmdLen === 6) {
+          // mtllib 一行可以写多个文件名
+          var pm = ci;
+          while (pm < end) {
+            while (pm < end) {
+              var cm = objText.charCodeAt(pm);
+              if (cm === CH_SPACE || cm === CH_TAB) pm++;
+              else break;
+            }
+            if (pm >= end) break;
+            var ms = pm;
+            while (pm < end) {
+              var cm2 = objText.charCodeAt(pm);
+              if (cm2 === CH_SPACE || cm2 === CH_TAB) break;
+              pm++;
+            }
+            mtllibNames.push(objText.slice(ms, pm));
+          }
+        }
+      }
+
+      pos = nl + 1;
+      lineCount++;
+      if ((lineCount & 32767) === 0) {
         self.postMessage({
-          type: 'progress',
-          phase: 'faces',
-          percent: 30 + Math.min(40, ((i / totalLines) * 40) | 0),
+          type: "progress",
+          phase: "vertices",
+          percent: Math.min(60, ((pos / N) * 60) | 0)
         });
       }
     }
 
-    // ---- Pass 3: bounding box, volume, surface area, geometry (70-95%) -----
-    var minX = Infinity, minY = Infinity, minZ = Infinity;
-    var maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (i = 0; i < vertices.length; i += 3) {
-      var x = vertices[i], y = vertices[i + 1], z = vertices[i + 2];
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-    }
-    if (!isFinite(minX)) { minX = minY = minZ = 0; maxX = maxY = maxZ = 0; }
+    var vertexCount = (vLen / 3) | 0;
+    var uvCount = (tLen / 2) | 0;
 
-    // Pre-compute total triangle count for exact buffer allocation
-    var totalTriangles = 0;
-    for (i = 0; i < faces.length; i++) {
-      var n = faces[i].v.length;
-      if (n >= 3) totalTriangles += (n - 2);
+    if (!isFinite(minX)) {
+      minX = minY = minZ = 0;
+      maxX = maxY = maxZ = 0;
     }
 
+    // ---- 第二遍：体积 / 表面积 / 几何（60-95%）-------------------------
     var positions = null;
     var uvArray = null;
     var materialIndex = null;
+    var uvIndices = null;
     if (sendGeometry) {
-      positions = new Float32Array(totalTriangles * 9);
-      if (uvCount > 0) uvArray = new Float32Array(totalTriangles * 6);
-      if (materialNames.length > 0) materialIndex = new Uint16Array(totalTriangles);
+      if (triUv) {
+        uvIndices = new Uint32Array(triCount * 3);
+        for (var q = 0; q < triCount * 3; q++) uvIndices[q] = triUv[q] < 0 ? 0xffffffff : triUv[q];
+      }
+      positions = new Float32Array(triCount * 9);
+      if (triUv && uvCount > 0) uvArray = new Float32Array(triCount * 6);
+      if (triMat) materialIndex = new Uint16Array(triCount);
     }
-    var posIdx = 0;
-    var uvIdx2 = 0;
 
     var signedVolume = 0;
     var surfaceArea = 0;
-    var triangleCount = 0;
+    var po = 0;
+    var uo = 0;
+    var vertexTotal = vertexCount;
 
-    for (i = 0; i < faces.length; i++) {
-      var f = faces[i];
-      var vi = f.v;
-      var ti2 = f.t;
-      var nv = vi.length;
-      if (nv < 3) continue;
+    for (var t = 0; t < triCount; t++) {
+      var i0 = tris[t * 3] * 3;
+      var i1 = tris[t * 3 + 1] * 3;
+      var i2 = tris[t * 3 + 2] * 3;
 
-      // 逐角取 UV —— 该角没有 vt 就退 (0,0),不再让整面 UV 归零
-      var hasUv = uvArray !== null && ti2.length === nv;
-      var t0 = hasUv ? ti2[0] : -1;
-
-      for (j = 1; j < nv - 1; j++) {
-        var a0 = vi[0] * 3;
-        var a1 = vi[j] * 3;
-        var a2 = vi[j + 1] * 3;
-
-        var v0x = vertices[a0], v0y = vertices[a0 + 1], v0z = vertices[a0 + 2];
-        var v1x = vertices[a1], v1y = vertices[a1 + 1], v1z = vertices[a1 + 2];
-        var v2x = vertices[a2], v2y = vertices[a2 + 1], v2z = vertices[a2 + 2];
-
-        // Signed tetrahedron volume (origin, v0, v1, v2) = (v0 . (v1 x v2)) / 6
-        var cx = v1y * v2z - v1z * v2y;
-        var cy = v1z * v2x - v1x * v2z;
-        var cz = v1x * v2y - v1y * v2x;
-        signedVolume += (v0x * cx + v0y * cy + v0z * cz) / 6;
-
-        // Triangle area = |(v1-v0) x (v2-v0)| / 2
-        var e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
-        var e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
-        var ax = e1y * e2z - e1z * e2y;
-        var ay = e1z * e2x - e1x * e2z;
-        var az = e1x * e2y - e1y * e2x;
-        var len = Math.sqrt(ax * ax + ay * ay + az * az);
-        surfaceArea += len / 2;
-
-        triangleCount++;
-
-        if (materialIndex) {
-          // -1 = 还没声明 usemtl → 归到第一个材质
-          materialIndex[triangleCount - 1] = f.m >= 0 ? f.m : 0;
-        }
-
-        if (positions) {
-          positions[posIdx++] = v0x; positions[posIdx++] = v0y; positions[posIdx++] = v0z;
-          positions[posIdx++] = v1x; positions[posIdx++] = v1y; positions[posIdx++] = v1z;
-          positions[posIdx++] = v2x; positions[posIdx++] = v2y; positions[posIdx++] = v2z;
-
-          if (uvArray) {
-            // 逐角兜底:该角没有 vt → (0,0),其余角照旧
-            var tu0 = t0;
-            var tu1 = hasUv ? ti2[j] : -1;
-            var tu2 = hasUv ? ti2[j + 1] : -1;
-            uvArray[uvIdx2++] = tu0 >= 0 ? uvs[tu0 * 2] : 0;
-            uvArray[uvIdx2++] = tu0 >= 0 ? uvs[tu0 * 2 + 1] : 0;
-            uvArray[uvIdx2++] = tu1 >= 0 ? uvs[tu1 * 2] : 0;
-            uvArray[uvIdx2++] = tu1 >= 0 ? uvs[tu1 * 2 + 1] : 0;
-            uvArray[uvIdx2++] = tu2 >= 0 ? uvs[tu2 * 2] : 0;
-            uvArray[uvIdx2++] = tu2 >= 0 ? uvs[tu2 * 2 + 1] : 0;
-          }
-        }
+      // 下标越界 / 负数（负下标解析到负数的情况）→ 跳过这个三角形
+      if (
+        i0 < 0 || i1 < 0 || i2 < 0 ||
+        i0 >= vLen || i1 >= vLen || i2 >= vLen
+      ) {
+        continue;
       }
 
-      if ((i & 2047) === 0) {
+      var v0x = verts[i0], v0y = verts[i0 + 1], v0z = verts[i0 + 2];
+      var v1x = verts[i1], v1y = verts[i1 + 1], v1z = verts[i1 + 2];
+      var v2x = verts[i2], v2y = verts[i2 + 1], v2z = verts[i2 + 2];
+
+      // 有符号四面体体积 (v0 . (v1 x v2)) / 6
+      var cx = v1y * v2z - v1z * v2y;
+      var cy = v1z * v2x - v1x * v2z;
+      var cz = v1x * v2y - v1y * v2x;
+      signedVolume += (v0x * cx + v0y * cy + v0z * cz) / 6;
+
+      // 三角形面积
+      var e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
+      var e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
+      var ax = e1y * e2z - e1z * e2y;
+      var ay = e1z * e2x - e1x * e2z;
+      var az = e1x * e2y - e1y * e2x;
+      surfaceArea += Math.sqrt(ax * ax + ay * ay + az * az) / 2;
+
+      if (positions) {
+        positions[po++] = v0x;
+        positions[po++] = v0y;
+        positions[po++] = v0z;
+        positions[po++] = v1x;
+        positions[po++] = v1y;
+        positions[po++] = v1z;
+        positions[po++] = v2x;
+        positions[po++] = v2y;
+        positions[po++] = v2z;
+      }
+
+      if (uvArray) {
+        // Keep sparse/changed UV indices; exporter must not bake compacted values into shared vt.
+        var u0 = triUv[t * 3], u1 = triUv[t * 3 + 1], u2 = triUv[t * 3 + 2];
+        uvArray[uo++] = u0 >= 0 && u0 < uvCount ? texs[u0 * 2] : 0;
+        uvArray[uo++] = u0 >= 0 && u0 < uvCount ? texs[u0 * 2 + 1] : 0;
+        uvArray[uo++] = u1 >= 0 && u1 < uvCount ? texs[u1 * 2] : 0;
+        uvArray[uo++] = u1 >= 0 && u1 < uvCount ? texs[u1 * 2 + 1] : 0;
+        uvArray[uo++] = u2 >= 0 && u2 < uvCount ? texs[u2 * 2] : 0;
+        uvArray[uo++] = u2 >= 0 && u2 < uvCount ? texs[u2 * 2 + 1] : 0;
+      }
+
+      if (materialIndex) {
+        materialIndex[t] = triMat[t];
+      }
+
+      if ((t & 16383) === 0) {
         self.postMessage({
-          type: 'progress',
-          phase: 'geometry',
-          percent: 70 + Math.min(25, ((i / faces.length) * 25) | 0),
+          type: "progress",
+          phase: "geometry",
+          percent: 60 + Math.min(35, ((t / triCount) * 35) | 0)
         });
       }
     }
 
     var volumeMM3 = Math.abs(signedVolume);
-    var volumeCM3 = volumeMM3 / 1000;
-    var surfaceAreaMM2 = surfaceArea;
-    var surfaceAreaCM2 = surfaceArea / 100;
-
     var result = {
-      vertexCount: vertexCount,
-      faceCount: faces.length,
-      triangleCount: triangleCount,
+      vertexCount: vertexTotal,
+      faceCount: faceCount,
+      triangleCount: triCount,
       uvCount: uvCount,
       boundingBox: {
         min: [minX, minY, minZ],
         max: [maxX, maxY, maxZ],
-        size: [Math.abs(maxX - minX), Math.abs(maxY - minY), Math.abs(maxZ - minZ)],
+        size: [Math.abs(maxX - minX), Math.abs(maxY - minY), Math.abs(maxZ - minZ)]
       },
       volumeMM3: volumeMM3,
-      volumeCM3: volumeCM3,
-      surfaceAreaMM2: surfaceAreaMM2,
-      surfaceAreaCM2: surfaceAreaCM2,
-      mtllibNames: mtllibNames,
+      volumeCM3: volumeMM3 / 1000,
+      surfaceAreaMM2: surfaceArea,
+      surfaceAreaCM2: surfaceArea / 100,
+      mtllibNames: mtllibNames
     };
 
     if (sendGeometry && positions) {
       result.positions = positions;
-      if (uvArray && uvIdx2 > 0) {
-        // Trim UV buffer in case some faces had no UVs (already zero-filled above, but keep slice for safety)
-        result.uvs = uvArray.length === uvIdx2 ? uvArray : uvArray.slice(0, uvIdx2);
-      }
+      if (uvArray) result.uvs = uvArray;
       if (materialIndex) {
         result.materialNames = materialNames;
         result.materialIndex = materialIndex;
       }
+      if (triUv && texs) result.uvValues = texs.slice(0, tLen);
+      if (uvIndices) result.uvIndices = uvIndices;
     }
 
     var transfer = [];
     if (result.positions) transfer.push(result.positions.buffer);
     if (result.uvs) transfer.push(result.uvs.buffer);
     if (result.materialIndex) transfer.push(result.materialIndex.buffer);
+    if (result.uvValues) transfer.push(result.uvValues.buffer);
+    if (result.uvIndices) transfer.push(result.uvIndices.buffer);
 
-    self.postMessage({ type: 'result', result: result }, transfer);
+    self.postMessage({ type: "result", result: result }, transfer);
   } catch (err) {
-    self.postMessage({ type: 'error', message: (err && err.message) ? err.message : String(err) });
+    self.postMessage({
+      type: "error",
+      message: err && err.message ? err.message : String(err)
+    });
   }
 };
 `;

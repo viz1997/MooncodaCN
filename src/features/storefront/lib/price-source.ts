@@ -63,14 +63,25 @@ import { connection } from "next/server";
 import { cache } from "react";
 
 import { db } from "@/db";
-import { product, productAccessoryVariant } from "@/db/schema";
+import {
+  product,
+  productAccessoryVariant,
+  storefrontDesign,
+} from "@/db/schema";
 import { getCatalogDictionary } from "@/features/image-gen/lib/catalog-dictionary-store";
 import { describeDbError } from "@/features/shared/lib/db-error";
 
 import type { AccessoryGroup, StorefrontProduct } from "../types";
-import { buildCatalogSource, emptyCatalogSource } from "./catalog-apply";
+import {
+  buildCatalogSource,
+  buildDesignConfigs,
+  emptyCatalogSource,
+} from "./catalog-apply";
 import { buildPriceCatalog } from "./catalog-dictionary-apply";
-import type { CatalogSource } from "./catalog-source-types";
+import type {
+  CatalogSource,
+  StorefrontDesignConfig,
+} from "./catalog-source-types";
 import type { PriceSource } from "./price-source-types";
 
 export type {
@@ -85,12 +96,16 @@ export type { PriceSource } from "./price-source-types";
 /* -------------------------------------------------------------------------- */
 
 /** 读不到时的空价格源 —— 一切都退回代码常量 */
-function emptyPriceSource(readError: string | null): PriceSource {
+function emptyPriceSource(
+  readError: string | null,
+  designs?: ReadonlyMap<string, StorefrontDesignConfig>
+): PriceSource {
   return {
     basePriceCentsByTypeCode: new Map(),
     accessoryDeltaCentsByVariantId: new Map(),
     degraded: true,
     readError,
+    ...(designs ? { designs } : {}),
   };
 }
 
@@ -116,7 +131,57 @@ interface StorefrontSource {
  * DB 里那一行。**下架**是**型号级**的事(`product.status`),管的是
  * 「这一整组设计还在不在架上」,跟配件变体的价无关。
  */
+/**
+ * 读**设计级**覆盖(2026-12-08)—— **单独一次读,失败不拖累价 / 型号**
+ *
+ * ## 为什么单独一段 try/catch
+ *
+ * 设计级覆盖在 `storefront_design` 表里。**迁移脚本还没跑**时这张表不在 ——
+ * 如果把这条 SELECT 塞进 `readStorefrontSource()` 那个大 try 里,缺表会把
+ * **价 + 型号配置**一起打成 `degraded`(结算直接失败)。
+ *
+ * ⇒ 单独 catch:表不在 / 读失败 ⇒ **只丢设计级覆盖**,价和型号配置照常。
+ * 工作室跑完迁移,下一次请求就自动接上。
+ */
+async function readDesignOverrides(): Promise<
+  Map<string, StorefrontDesignConfig> | undefined
+> {
+  try {
+    const rows = await db
+      .select({
+        handle: storefrontDesign.handle,
+        title: storefrontDesign.title,
+        titleEn: storefrontDesign.titleEn,
+        subtitle: storefrontDesign.subtitle,
+        subtitleEn: storefrontDesign.subtitleEn,
+        description: storefrontDesign.description,
+        thumbnail: storefrontDesign.thumbnail,
+        coverUrl: storefrontDesign.coverUrl,
+        images: storefrontDesign.images,
+        badge: storefrontDesign.badge,
+        leadTimeDays: storefrontDesign.leadTimeDays,
+        isActive: storefrontDesign.isActive,
+        sortOrder: storefrontDesign.sortOrder,
+        maskId: storefrontDesign.maskId,
+        styleMasks: storefrontDesign.styleMasks,
+        styles: storefrontDesign.styles,
+      })
+      .from(storefrontDesign);
+    return buildDesignConfigs(rows);
+  } catch (error) {
+    const info = describeDbError(error);
+    console.error(
+      "[storefront] 读设计级配置失败,退回代码常量兜底(价 / 型号配置不受影响):",
+      info.message || error
+    );
+    return undefined;
+  }
+}
+
 const readStorefrontSource = cache(async (): Promise<StorefrontSource> => {
+  // 设计级覆盖先单独读 —— 失败只丢它自己,不拖累下面的价 / 型号配置
+  const designs = await readDesignOverrides();
+
   try {
     const [productRows, variantRows] = await Promise.all([
       db
@@ -177,9 +242,10 @@ const readStorefrontSource = cache(async (): Promise<StorefrontSource> => {
         accessoryDeltaCentsByVariantId,
         degraded: false,
         readError: null,
+        ...(designs ? { designs } : {}),
       },
-      // 目录配置 —— **稀疏的**:DB 里有的型号才有键
-      catalog: buildCatalogSource(productRows),
+      // 目录配置 —— **稀疏的**:DB 里有的型号 / 设计才有键
+      catalog: buildCatalogSource(productRows, false, null, designs),
     };
   } catch (error) {
     const info = describeDbError(error);
@@ -189,13 +255,13 @@ const readStorefrontSource = cache(async (): Promise<StorefrontSource> => {
     );
     const reason = info.message || String(error);
     return {
-      price: emptyPriceSource(reason),
-      // 目录也退回代码默认 —— **全部上架 + 原序**
+      price: emptyPriceSource(reason, designs),
+      // 目录也退回代码默认 —— **全部上架 + 原序**(设计级覆盖能保留就保留)
       //
       // ⚠️ 这是**刻意**的:读失败时宁可把东西都摆出来(后台一改就好),
       // 也不要给用户一个**空店**。收钱那一侧另有硬闸(`PriceSource.degraded`
       // ⇒ 结算直接失败),不会「按旧价收钱」。
-      catalog: emptyCatalogSource(reason),
+      catalog: emptyCatalogSource(reason, designs),
     };
   }
 });

@@ -466,6 +466,57 @@ describe.each(ADAPTER_CASES)("apimart $label adapter / queryTask", ({
     expect(r.status).toBe("failed");
     expect(r.error).toMatch(/500/);
   });
+
+  it("2026-12-16:查询带 AbortSignal 超时（上游挂起不会拖到 nginx 60s 回 HTML）", async () => {
+    const { calls } = mockFetchSequence([
+      {
+        ok: true,
+        body: {
+          code: 200,
+          data: { id: taskId, status: "processing", progress: 10 },
+        },
+      },
+    ]);
+    await adapter.queryTask!(taskId);
+    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("2026-12-16:上游 5xx / 超时 → retryable（轮询继续，不误杀记录）", async () => {
+    mockFetchSequence([
+      { ok: false, status: 503, body: { error: { message: "busy" } } },
+    ]);
+    const r = await adapter.queryTask!(taskId);
+    expect(r.status).toBe("failed");
+    expect(r.retryable).toBe(true);
+
+    // 超时（AbortSignal.timeout 抛 TimeoutError）
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const err = new Error("The operation was aborted due to timeout");
+        err.name = "TimeoutError";
+        throw err;
+      })
+    );
+    const r2 = await adapter.queryTask!(taskId);
+    expect(r2.status).toBe("failed");
+    expect(r2.retryable).toBe(true);
+  });
+
+  it("2026-12-16:上游明确说任务失败 → 不是 retryable", async () => {
+    mockFetchSequence([
+      {
+        ok: true,
+        body: {
+          code: 200,
+          data: { id: taskId, status: "failed", error: { message: "boom" } },
+        },
+      },
+    ]);
+    const r = await adapter.queryTask!(taskId);
+    expect(r.status).toBe("failed");
+    expect(r.retryable).toBeUndefined();
+  });
 });
 
 describe("IMAGE_MODELS 元数据双条目自洽", () => {

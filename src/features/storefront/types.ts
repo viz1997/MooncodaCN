@@ -101,6 +101,12 @@ export interface AiStyle {
   surchargeCents: number;
   /** 提示词(供 lingting 复用) */
   prompt: string;
+  /**
+   * 这个风格对应的**效果模板**（`product_effect.id` = maskId）—— 2026-12-08。
+   *
+   * 后台「商品」里按风格逐项配；空 = 用商品级的默认效果模板（`product.maskId`）。
+   */
+  maskId?: string | null;
   /** 输出尺寸 */
   outputSize: "1024x1024" | "1536x1024" | "1024x1536";
   /** UI swatch 颜色 hex */
@@ -134,6 +140,13 @@ export interface StorefrontProduct {
   /** 渲染后成图(用于 customize 默认 preview) */
   finishedPhoto: string;
   productTypeCode: ProductTypeCode;
+  /**
+   * 生图定制用的 maskId（= `product_effect.id`，2026-12-08）。
+   *
+   * 空 = 不指定 —— 定制生成仍用商品自带的 AI 风格 prompt（旧行为）。
+   * 后台「商品 → 商城设计」里给每件设计配。
+   */
+  maskId?: string | null;
   /** 所属系列(钥匙扣 / 手办 / 冰箱贴) */
   seriesId: string;
   seriesName: string;

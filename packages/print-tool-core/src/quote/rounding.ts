@@ -1,5 +1,10 @@
 /**
- * 计价取整 —— **一律向上取整到分**
+ * 计价取整 —— **费用向上取整到 0.1 元；费率仍到分**
+ *
+ * > 2026-12-08 工作室:「模型打印报价向上取到小数点一位，不要两位小数」。
+ * > ⇒ 克重费 / 后处理费 / 支撑加价 / 交期加价 / 运费 / 合计一律向上取整到
+ * > **0.1 元**（10 分，`ceilToQuoteUnit`）。**费率**（元/g 单价）不取整到
+ * > 0.1 —— 那是配置的单价，取整会把它改掉（¥0.45/g 会变成 ¥0.50/g）。
  *
  * ## 为什么向上取整(2026-11-08)
  *
@@ -69,4 +74,37 @@ export function ceilCents(cents: number): number {
 export function yuanToCentsCeil(yuan: number): number {
   if (!Number.isFinite(yuan)) return yuan;
   return ceilCents(yuan * 100);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  打印报价的取整单位：0.1 元（10 分，2026-12-08）                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 打印报价的取整步长 —— **10 分 = 0.1 元**
+ *
+ * 工作室 2026-12-08:「模型打印报价向上取到小数点一位，不要两位小数」。
+ */
+export const QUOTE_CENTS_STEP = 10;
+
+/**
+ * 向上取整到 **0.1 元**（10 分）
+ *
+ * 只给**费用项**用（克重费 / 后处理 / 支撑加价 / 交期加价 / 运费 / 合计）。
+ * **费率**（元/g）继续用 `ceilCents` / `yuanToCentsCeil` —— 把 ¥0.45/g 取整
+ * 到 ¥0.50/g 是改价，不是取整。
+ *
+ * 浮点陷阱跟 `ceilCents` 一样，减一个 epsilon 再取整（见文件头）。
+ */
+export function ceilToQuoteUnit(cents: number): number {
+  if (!Number.isFinite(cents)) return cents;
+  const result =
+    Math.ceil(cents / QUOTE_CENTS_STEP - EPSILON) * QUOTE_CENTS_STEP;
+  return result === 0 ? 0 : result;
+}
+
+/** 元 → 分，向上取整到 **0.1 元**（费用项用；费率不用） */
+export function yuanToQuoteCentsCeil(yuan: number): number {
+  if (!Number.isFinite(yuan)) return yuan;
+  return ceilToQuoteUnit(yuan * 100);
 }

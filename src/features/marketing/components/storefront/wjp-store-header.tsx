@@ -101,8 +101,10 @@ import {
   MapPin,
   Menu,
   Package,
+  PawPrint,
   Search,
   ShoppingBag,
+  Sparkles,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import * as React from "react";
@@ -429,6 +431,14 @@ export function WjpStoreHeader({
                         {isZh ? "商城订单" : "Store orders"}
                       </Link>
                       <Link
+                        href="/account/ai-previews"
+                        onClick={() => setMobileOpen(false)}
+                        className="flex items-center gap-2.5 px-4 py-3 text-sm font-medium hover:bg-muted transition-colors rounded-md"
+                      >
+                        <Sparkles className="size-4" />
+                        {isZh ? "AI 预览" : "AI previews"}
+                      </Link>
+                      <Link
                         href="/account/print-orders"
                         onClick={() => setMobileOpen(false)}
                         className="flex items-center gap-2.5 px-4 py-3 text-sm font-medium hover:bg-muted transition-colors rounded-md"
@@ -443,6 +453,14 @@ export function WjpStoreHeader({
                       >
                         <MapPin className="size-4" />
                         {isZh ? "收货地址" : "Addresses"}
+                      </Link>
+                      <Link
+                        href="/account/pets"
+                        onClick={() => setMobileOpen(false)}
+                        className="flex items-center gap-2.5 px-4 py-3 text-sm font-medium hover:bg-muted transition-colors rounded-md"
+                      >
+                        <PawPrint className="size-4" />
+                        {isZh ? "我的宠物" : "My pets"}
                       </Link>
                       <Link
                         href="/dashboard"
@@ -732,6 +750,18 @@ export function WjpStoreHeader({
                       className="cursor-pointer rounded-none hover:bg-muted/60 focus:bg-muted/60 focus:text-foreground"
                     >
                       <Link
+                        href="/account/ai-previews"
+                        className="flex items-center gap-3 p-3"
+                      >
+                        <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+                        {isZh ? "AI 预览" : "AI previews"}
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      asChild
+                      className="cursor-pointer rounded-none hover:bg-muted/60 focus:bg-muted/60 focus:text-foreground"
+                    >
+                      <Link
                         href="/account/print-orders"
                         className="flex items-center gap-3 p-3"
                       >
@@ -749,6 +779,18 @@ export function WjpStoreHeader({
                       >
                         <MapPin className="size-4 shrink-0 text-muted-foreground" />
                         {isZh ? "收货地址" : "Addresses"}
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      asChild
+                      className="cursor-pointer rounded-none hover:bg-muted/60 focus:bg-muted/60 focus:text-foreground"
+                    >
+                      <Link
+                        href="/account/pets"
+                        className="flex items-center gap-3 p-3"
+                      >
+                        <PawPrint className="size-4 shrink-0 text-muted-foreground" />
+                        {isZh ? "我的宠物" : "My pets"}
                       </Link>
                     </DropdownMenuItem>
                   </div>
@@ -778,14 +820,30 @@ export function WjpStoreHeader({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Button
-                asChild
-                variant="ghost"
-                size="sm"
-                className="hidden sm:inline-flex h-9 px-3 text-sm font-medium"
-              >
-                <Link href={signInHref}>{isZh ? "登录" : "Sign in"}</Link>
-              </Button>
+              /*
+               * 未登录：桌面端给「登录 + 注册」两个入口（2026-12-11）。
+               *
+               * 以前桌面端**只有「登录」** —— 注册只藏在移动端菜单里，
+               * 电脑上的访客找不到注册入口。两个入口都只在 sm+ 显示，
+               * 手机上仍然走左上角菜单里的那一份。
+               */
+              <div className="hidden sm:flex items-center gap-1">
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 px-3 text-sm font-medium"
+                >
+                  <Link href={signInHref}>{isZh ? "登录" : "Sign in"}</Link>
+                </Button>
+                <Button
+                  asChild
+                  size="sm"
+                  className="h-9 px-3 text-sm font-medium"
+                >
+                  <Link href="/sign-up">{isZh ? "注册" : "Sign up"}</Link>
+                </Button>
+              </div>
             )}
 
             {/* Cart */}

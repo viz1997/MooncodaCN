@@ -384,7 +384,8 @@ async function resolveConfigBase(): Promise<SavePrintPricingConfigInput> {
     // 运费三档(2026-11-17)—— 绝对金额,按单收
     shippingCodCents: settings.shippingFees.cod,
     shippingStandardCents: settings.shippingFees.standard,
-    shippingAirCents: settings.shippingFees.air,
+    // 圆通复用「空运」列（标签已改）
+    shippingAirCents: settings.shippingFees.yto,
     allowGuestPricing: settings.allowGuestPricing,
   };
 }

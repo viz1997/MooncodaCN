@@ -49,10 +49,49 @@ export type ObjParseResult = {
    * 才能拿到 UV / 材质分组 —— 一个模型解析两次,大模型直接慢一倍。
    */
   uvs?: Float32Array | undefined;
+  /**
+   * 顶点颜色(每个三角形 **9 个 float**,RGB 线性 0~1)—— PLY 等格式自带颜色时用
+   * (2026-12-11)
+   *
+   * PLY 的顶点色是 **sRGB 0~255**(有些导出是 0~1 的 float),这里在解析时
+   * 就转成 three.js 的线性工作空间,跟 `THREE.Color.setHex` 的口径一致 ——
+   * 不然颜色会发灰/发白。
+   *
+   * **跟 `positions` 一一对应**(同一个三角汤顺序)。减面之后颜色对不上,
+   * 所以减面那条路不产出这个字段。
+   */
+  vertexColors?: Float32Array | undefined;
   /** `usemtl` 声明的材质名(按首次出现顺序) */
   materialNames?: string[] | undefined;
   /** 每三角形一个材质下标(指向 materialNames) */
   materialIndex?: Uint16Array | undefined;
+  /** OBJ 的 `mtllib` 声明（与协作的材质选择器共用）。 */
+  mtllibNames?: string[] | undefined;
+  uvIndices?: Uint32Array | undefined;
+  uvValues?: Float32Array | undefined;
+  /**
+   * **支撑 / 预览用的网格被自动减面过**(2026-12-09)
+   *
+   * 大模型(> `SUPPORT_DECIMATE_MAX_TRIANGLES`)的焊接 + 支撑计算会把浏览器
+   * 标签页撑爆 ⇒ 克重工具只把 `positions` 换成减面后的网格：
+   *
+   * - **体积 / 表面积 / 包围盒 / 面数** 仍然是**原始模型**算出来的（标量
+   *   累加，内存友好）—— 耗材克重、基础价不受影响
+   * - **支撑克重**是基于减面网格的**估算**（界面会提示，并且上浮 5%）
+   *
+   * 磁吸孔等调用方**不传**减面选项 ⇒ 这个字段永远是 `undefined`，
+   * `positions` 就是原始几何。
+   */
+  supportApprox?:
+    | {
+        /** 原始三角形数 */
+        sourceTriangleCount: number;
+        /** 减面后用于支撑 / 预览的三角形数 */
+        usedTriangleCount: number;
+        /** 减面用的格子尺寸(mm) */
+        cellSizeMM: number;
+      }
+    | undefined;
 };
 
 const cross = (a: Vec3, b: Vec3): Vec3 => ({

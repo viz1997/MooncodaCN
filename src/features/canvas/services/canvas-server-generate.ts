@@ -246,7 +246,9 @@ async function ensureRemoteUrlForLingting(
  * 本函数用 setTimeout 直接轮询即可。
  */
 const LINGTING_POLL_INTERVAL_MS = 5_000;
-const LINGTING_POLL_MAX = 16; // ≈ 80s
+// 2026-12-09：上游换成 apimart（异步，实测 4~5 分钟出图）—— 80s 不够，
+// 放宽到 6 分钟（72 × 5s）。Inngest / 长函数预算兜得住。
+const LINGTING_POLL_MAX = 72; // ≈ 6 分钟
 
 async function pollLingtingUntilDone(
   taskId: string,

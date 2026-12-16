@@ -89,8 +89,8 @@ export function ShopGrid({
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               {isZh
-                ? "每件都可以换成你自己的照片 —— 选一款,上传照片,14 天后到手。"
-                : "Swap in your own photo on any of them — pick one, upload a photo, get it in 14 days."}
+                ? "每件都可以换成你自己的照片 —— 选一款,上传照片,就能做成你的。"
+                : "Swap in your own photo on any of them — pick one, upload a photo, and make it yours."}
             </p>
           </div>
 

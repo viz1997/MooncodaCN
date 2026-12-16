@@ -21,6 +21,7 @@ import type {
   AngleWorkerOut,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer-protocol";
 import type { MeshCheckSummary } from "@mooncoda/print-tool-core/mesh/summary";
+import { SUPPORT_APPROX_SAFETY } from "@mooncoda/print-tool-core/mesh/decimate";
 import {
   prepareSupportModel,
   type SupportModel,
@@ -118,6 +119,13 @@ export class AngleOptimizerClient {
   private localPositions: Float32Array | null = null;
   /** 主线程兜底那份模型的文件名(自检摘要里要显示) */
   private localFileName: string | undefined = undefined;
+  /**
+   * 支撑 / 预览用的是不是**减面后**的网格（2026-12-09）
+   *
+   * 大模型的焊接 / 支撑计算会 OOM ⇒ 减面后计算。减面会让支撑克重有
+   * ±3% 左右的噪声 ⇒ 这里统一上浮 5%（只往上，保证不会少收）。
+   */
+  private supportApprox = false;
 
   constructor(options: AngleOptimizerOptions = {}) {
     this.timeouts = { ...TIMEOUT_MS, ...options.timeoutMs };
@@ -244,18 +252,55 @@ export class AngleOptimizerClient {
   }
 
   /**
+   * 减面模型的支撑结果上浮 5%
+   *
+   * 只动「支撑」相关的两个数(克重 / 体积)，其它(高度、投影、悬垂面)不变。
+   * 上浮是**单向**的 —— 宁可按偏高的估算收费，也不按偏低的。
+   */
+  private scalePoseApprox(result: SupportPoseResult): SupportPoseResult {
+    if (!this.supportApprox) return result;
+    return {
+      ...result,
+      supportWeightG: result.supportWeightG * SUPPORT_APPROX_SAFETY,
+      supportVolumeMM3: result.supportVolumeMM3 * SUPPORT_APPROX_SAFETY,
+    };
+  }
+
+  /** 摆盘结果里的「支撑克重 / 比例 / 体积」也跟着上浮(最优/初始两个数一起) */
+  private scaleOptimalApprox(result: OptimalAngle): OptimalAngle {
+    if (!this.supportApprox) return result;
+    const k = SUPPORT_APPROX_SAFETY;
+    return {
+      ...result,
+      totalSupportWeight: result.totalSupportWeight * k,
+      selfSupportRatio: result.selfSupportRatio * k,
+      totalSupportRatio: result.totalSupportRatio * k,
+      ...(result.supportVolume !== undefined
+        ? { supportVolume: result.supportVolume * k }
+        : {}),
+      ...(result.originalWeight !== undefined
+        ? { originalWeight: result.originalWeight * k }
+        : {}),
+    };
+  }
+
+  /**
    * 把模型几何交给客户端(焊接在 Worker 里做)
    *
    * `positions` 是三角汤(每个三角形 9 个 float)。
    *
    * 返回**网格自检摘要** —— 焊接时顺手算出来的,主线程拿它显示「打印前
    * 检查」徽标,用户不用把同一个文件再拖进检查工具。
+   *
+   * `options.supportApprox` = 传进来的几何是**减面后**的 ⇒ 支撑结果上浮 5%。
    */
   async load(
     modelId: string,
     positions: Float32Array,
-    fileName?: string
+    fileName?: string,
+    options?: { supportApprox?: boolean | undefined }
   ): Promise<MeshCheckSummary> {
+    this.supportApprox = options?.supportApprox === true;
     if (this.disposed) throw new Error("摆盘客户端已释放");
     this.localPositions = positions;
     this.localFileName = fileName;
@@ -286,7 +331,7 @@ export class AngleOptimizerClient {
   ): Promise<SupportPoseResult> {
     if (this.worker && !this.workerBroken) {
       try {
-        return await this.send(
+        const result = await this.send(
           {
             type: "pose",
             modelId,
@@ -300,6 +345,7 @@ export class AngleOptimizerClient {
           undefined,
           this.timeouts.pose
         );
+        return this.scalePoseApprox(result as SupportPoseResult);
       } catch (err) {
         // Worker 半路挂了 → 退回主线程算,数字照样出得来
         console.warn("摆盘 Worker 姿态计算失败,退回主线程:", err);
@@ -313,13 +359,15 @@ export class AngleOptimizerClient {
       query.scales[1],
       query.scales[2]
     );
-    return computeSupportAtPose(
-      scaled,
-      query.rotX,
-      query.rotY,
-      query.rotZ,
-      query.params,
-      { withShell: query.withShell === true }
+    return this.scalePoseApprox(
+      computeSupportAtPose(
+        scaled,
+        query.rotX,
+        query.rotY,
+        query.rotZ,
+        query.params,
+        { withShell: query.withShell === true }
+      )
     );
   }
 
@@ -335,7 +383,7 @@ export class AngleOptimizerClient {
   ): Promise<OptimalAngle> {
     if (this.worker && !this.workerBroken) {
       try {
-        return await this.send(
+        const result = await this.send(
           {
             type: "search",
             modelId,
@@ -347,6 +395,7 @@ export class AngleOptimizerClient {
           onProgress,
           this.timeouts.search
         );
+        return this.scaleOptimalApprox(result as OptimalAngle);
       } catch (err) {
         console.warn("摆盘 Worker 搜索失败,退回主线程:", err);
         this.workerBroken = true;
@@ -359,14 +408,16 @@ export class AngleOptimizerClient {
       query.scales[1],
       query.scales[2]
     );
-    return findOptimalAngle(
-      scaled,
-      onProgress,
-      query.maxHeightMM,
-      query.modelWeightG,
-      undefined,
-      false,
-      query.params
+    return this.scaleOptimalApprox(
+      findOptimalAngle(
+        scaled,
+        onProgress,
+        query.maxHeightMM,
+        query.modelWeightG,
+        undefined,
+        false,
+        query.params
+      )
     );
   }
 

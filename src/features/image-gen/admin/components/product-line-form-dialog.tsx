@@ -222,7 +222,11 @@ export function ProductLineFormDialog({
             <Input placeholder="leather_badge / badge / keychain..." />
           </Form.Item>
           <Form.Item name="coverUrl" label="封面图">
-            <ImageUploadInput label="封面图" placeholder="https://..." />
+            <ImageUploadInput
+              label="封面图"
+              folder="product-images"
+              placeholder="https://..."
+            />
           </Form.Item>
         </div>
 

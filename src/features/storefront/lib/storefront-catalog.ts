@@ -41,7 +41,9 @@
 import type { StorefrontProduct } from "../types";
 import {
   applyCatalogConfig,
+  applyDesignConfig,
   isCatalogTypeActive,
+  isDesignActive,
   sortCatalogItems,
 } from "./catalog-apply";
 import { applyCatalogDictionaryToProduct } from "./catalog-dictionary-apply";
@@ -87,7 +89,9 @@ async function resolveCatalog(): Promise<ResolvedCatalog> {
  *
  * 1. `applyPriceSource` —— 基础价 + **平铺的**配件加价
  * 2. `applyCatalogDictionaryToProduct` —— **目录字典**(尺寸 / 配件结构 / 配件加价)
- * 3. `applyCatalogConfig` —— 后台的目录配置(上架 / 名字 / 排序 / 强调色)
+ * 3. `applyCatalogConfig` —— 后台的**型号级**目录配置(上架 / 名字 / 排序 / 强调色)
+ * 4. `applyDesignConfig` —— 后台的**设计级**资料(2026-12-08:标题 / 副标题 /
+ *    描述 / 图 / 封面 / 徽章 / 工期)—— 逐字段兜底,没配的用代码常量
  *
  * ### 为什么字典在第 2 步、而且**它赢**
  *
@@ -105,20 +109,25 @@ function decorate(
   item: StorefrontProduct,
   resolved: ResolvedCatalog
 ): StorefrontProduct {
-  return applyCatalogConfig(
-    applyCatalogDictionaryToProduct(
-      applyPriceSource(item, resolved.price),
-      resolved.price.catalog
+  return applyDesignConfig(
+    applyCatalogConfig(
+      applyCatalogDictionaryToProduct(
+        applyPriceSource(item, resolved.price),
+        resolved.price.catalog
+      ),
+      resolved.catalog
     ),
     resolved.catalog
   );
 }
 
-/** 在架上的那些(按后台的排序排好) */
+/** 在架上的那些(型号级 + 设计级都在架;按后台的排序排好) */
 function activeItems(catalog: CatalogSource): StorefrontProduct[] {
   return sortCatalogItems(
-    MOCK_PRODUCTS.filter((item) =>
-      isCatalogTypeActive(item.productTypeCode, catalog)
+    MOCK_PRODUCTS.filter(
+      (item) =>
+        isCatalogTypeActive(item.productTypeCode, catalog) &&
+        isDesignActive(item.handle, catalog)
     ),
     catalog
   );
@@ -157,6 +166,7 @@ export async function getStorefrontProduct(
 
   const resolved = await resolveCatalog();
   if (!isCatalogTypeActive(item.productTypeCode, resolved.catalog)) return null;
+  if (!isDesignActive(item.handle, resolved.catalog)) return null;
   return decorate(item, resolved);
 }
 

@@ -89,20 +89,23 @@ export function getQuantityTier(quantity: number): QuantityTier {
  * 打印服务**不在商城购物袋里**(工作室的说法:「不要放入购物车,放在这里
  * account/print-orders」),所以运费只有一种情况:目录商品。
  */
-export function calculateShippingCents(subtotalCents: number): number {
-  return subtotalCents >= PRICING_CONSTANTS.FREE_SHIPPING_THRESHOLD_CENTS
-    ? 0
-    : PRICING_CONSTANTS.DEFAULT_SHIPPING_CENTS;
+export function calculateShippingCents(_subtotalCents: number): number {
+  /**
+   * 2026-12-08 工作室:**商城购物包邮** —— 运费一律 0。
+   *
+   * 以前是「满 ¥99 免运费,不到收 ¥8」;现在商城不再收运费(打印工单那边
+   * 单独收运费,见 `print-tool-core` 的 `shipping-option.ts`)。
+   */
+  return 0;
 }
 
 /**
  * 距离免运费还差多少(用于 cart drawer 进度条)
+ *
+ * 商城已经包邮 ⇒ 永远是 0(进度条会直接显示「免运费」)。
  */
 export function calculateRemainingForFreeShipping(
-  subtotalCents: number
+  _subtotalCents: number
 ): number {
-  return Math.max(
-    0,
-    PRICING_CONSTANTS.FREE_SHIPPING_THRESHOLD_CENTS - subtotalCents
-  );
+  return 0;
 }

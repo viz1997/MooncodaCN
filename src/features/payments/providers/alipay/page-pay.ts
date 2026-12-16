@@ -121,15 +121,28 @@ export function resolveReturnUrl(
 /**
  * 拼支付宝的时间戳
  *
- * 格式 `YYYY-MM-DD HH:mm:ss`,**本地时间**(不是 UTC —— 支付宝按本地时间
- * 校验,差 8 小时会被拒)。
+ * 格式 `YYYY-MM-DD HH:mm:ss`，**北京时间**（Asia/Shanghai）。
+ *
+ * ⚠️ 容器默认跑 UTC —— `date.getHours()` 会给出 UTC 时间（比北京时间晚 8 小时），
+ * 支付宝网关按北京时间校验 timestamp，差 8 小时会被判过期。所以这里显式用
+ * `Intl.DateTimeFormat` 指定时区，不依赖进程的本地时区。
  */
 export function formatAlipayTimestamp(date: Date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return [
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
-  ].join(" ");
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "00";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick(
+    "hour"
+  )}:${pick("minute")}:${pick("second")}`;
 }
 
 /**

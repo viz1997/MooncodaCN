@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { usePathname } from "@/i18n/routing";
 import {
   COOKIE_CONSENT_CHANGE_EVENT,
   COOKIE_CONSENT_KEY,
@@ -35,6 +36,16 @@ const DEFAULT_PREFERENCES: CookiePreferences = {
  */
 export function CookieConsent() {
   const t = useTranslations("Cookie");
+  const pathname = usePathname();
+
+  /**
+   * 「孤岛页」不放站点级的 Cookie 横幅（2026-12-13）
+   *
+   * `/pet/<code>` 是碰一碰吊牌看到的页面 —— 捡到猫的人第一次来就是这一页,
+   * 底下弹一个站点 Cookie 横幅既突兀又跟宠物页的奶油手账风完全不搭。
+   * 这一页本来就只有必要 Cookie（没有 GA / 广告），不需要征求同意。
+   */
+  const isIslandPage = pathname === "/pet" || pathname.startsWith("/pet/");
 
   // 是否显示横幅
   const [isVisible, setIsVisible] = useState(false);
@@ -48,6 +59,7 @@ export function CookieConsent() {
    * 检查是否已有 Cookie 同意记录
    */
   useEffect(() => {
+    if (isIslandPage) return undefined;
     const consent = localStorage.getItem(COOKIE_CONSENT_KEY);
     if (!consent) {
       // 延迟显示，避免页面加载时闪烁
@@ -64,7 +76,7 @@ export function CookieConsent() {
       }
     }
     return undefined;
-  }, []);
+  }, [isIslandPage]);
 
   /**
    * 保存 Cookie 同意设置
@@ -127,7 +139,7 @@ export function CookieConsent() {
   );
 
   // 不显示时返回 null
-  if (!isVisible) return null;
+  if (!isVisible || isIslandPage) return null;
 
   return (
     <div

@@ -15,6 +15,7 @@ import {
   Link2,
   ListOrdered,
   type LucideIcon,
+  Nfc,
   Package,
   Palette,
   Plug,
@@ -244,6 +245,13 @@ export const adminNav: NavGroup[] = [
         href: "/admin/files",
         icon: FolderOpen,
       },
+      // 2026-12-13：NFC 宠物吊牌 —— 生成短码 / 导出写卡清单（CSV）/
+      // 生成认领链接 / 工作室代填。写进标签的地址与主站解耦。
+      {
+        title: "NFC 吊牌",
+        href: "/admin/pet-tags",
+        icon: Nfc,
+      },
       // 2026-11-08：优惠码后台 —— 订单级优惠码(满减 / 百分比 / 免运费 /
       // 新人首单),商城订单和打印工单都能用。折扣由服务端算,这一页只管
       // 「这张券长什么样、什么时候能用、谁能用」。
@@ -325,14 +333,15 @@ export const adminNav: NavGroup[] = [
       },
       {
         title: "商品管理",
-        href: "/admin/product-effects",
+        href: "/admin/storefront-designs",
         icon: Package,
         children: [
           {
-            // 2026-10-21：商品目录（名称/描述/封面/基础价 + SKU 变体绝对价）
-            // 从 product-catalog.ts 硬编码搬到 product / product_variant 表
+            // 2026-12-08：**统一入口** —— 商品管理 → 商品 直接就是商城在卖的
+            // 12 件设计（多图 / 文案 / 上架 / SKU 价格区块）。型号 / SKU 字典
+            // 从每件设计的 SKU 区块跳过去，不再单独摆一个「商城设计」入口。
             title: "商品",
-            href: "/admin/products",
+            href: "/admin/storefront-designs",
             icon: Boxes,
           },
           {

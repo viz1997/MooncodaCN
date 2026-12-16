@@ -75,10 +75,23 @@ import { printOrderErrorMessageKey } from "@/features/print-quote/lib/print-orde
 import type { PrintQuoteInput } from "@/features/print-quote/lib/quote-types";
 import { computeModelUploadCacheKey } from "@/features/print-quote/lib/upload-cache";
 import {
+  type PrintModelAssets,
   type UploadedModelFile,
   uploadModelFile,
 } from "@/features/print-quote/lib/upload-model";
-import { toRequestError } from "@/features/shared/lib/request-error";
+import {
+  PRINT_ASSET_CONTENT_TYPES,
+  PRINT_MODEL_CONTENT_TYPE,
+} from "@/features/print-quote/lib/upload-limits";
+import { createPrintModelAssets } from "@/features/print-quote/lib/upload-materials";
+import {
+  exportRotatedObj,
+  prepareModelPackage,
+} from "@/features/pricing/lib/obj-exporter";
+import {
+  RequestError,
+  toRequestError,
+} from "@/features/shared/lib/request-error";
 import { useRouter } from "@/i18n/routing";
 
 export function PrintServiceWeightTool({
@@ -186,10 +199,13 @@ export function PrintServiceWeightTool({
   /** 提交进度 / 上一次失败的话 */
   const [phase, setPhase] = useState<"idle" | "submitting">("idle");
   const [error, setError] = useState<string | null>(null);
+  /** 分片上传进度(0-100)—— null = 没在传 */
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
 
   const handleModelChange = useCallback(
     (payload: PricingModelPayload | null) => {
       setModel(payload);
+      uploadCacheRef.current = null;
     },
     []
   );
@@ -252,6 +268,109 @@ export function PrintServiceWeightTool({
     result: UploadedModelFile;
   } | null>(null);
 
+  /** 每次提交冻结模型、尺寸、MTL、原始贴图字节；上传失败重试复用同一批资产。 */
+  const createModelAssets = useCallback(async (
+    payload: PricingModelPayload
+  ): Promise<PrintModelAssets> => {
+    if (payload.model.sourceMesh) {
+      // PLY 保留原有二进制懒加载路径，不构造 OBJ 文本。
+      return { cacheKey: "", publish: async (progress) => {
+        const result = await uploadModelFile(payload, progress);
+        return { url: result.url, objectKey: result.objectKey, size: result.size, fileName: result.fileName, storage: result.storage };
+      } };
+    }
+    const objText = exportRotatedObj(
+      payload.model.objText,
+      { rotX: 0, rotY: 0, rotZ: 0 },
+      { scaleX: payload.scales[0], scaleY: payload.scales[1], scaleZ: payload.scales[2] }
+    );
+    const pkg = prepareModelPackage(
+      objText,
+      payload.model.mtlText,
+      payload.model.textureBlobs,
+      payload.model.objFileName,
+      payload.model.mtlFileName
+    );
+    return createPrintModelAssets(
+      Object.entries(pkg.entries).map(([name, blob]) => ({ name, blob })),
+      `${payload.model.name || "model"}.odm`,
+      {
+        uploadBlob: async (blob, name, progress) => {
+          const ext = name.split(".").pop()?.toLowerCase() ?? "";
+          const contentType = Object.hasOwn(PRINT_ASSET_CONTENT_TYPES, ext)
+            ? PRINT_ASSET_CONTENT_TYPES[ext]
+            : PRINT_MODEL_CONTENT_TYPE;
+          const response = await fetch("/api/print-orders/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fileName: name, size: blob.size, contentType }),
+          });
+          const body = await response.json().catch(() => null);
+          if (!response.ok) throw toRequestError(body, response.status);
+          if (body?.mode === "single" && body.uploadUrl) {
+            const put = await fetch(body.uploadUrl, { method: "PUT", headers: body.headers, body: blob });
+            if (!put.ok) throw new RequestError(`上传模型失败：HTTP ${put.status}`, put.status);
+            progress?.(blob.size, blob.size);
+            return { url: body.publicUrl, objectKey: body.objectKey, size: blob.size, fileName: name, storage: body.storage };
+          }
+          if (body?.mode === "multipart" && body.uploadId && Array.isArray(body.parts) && body.parts.length > 0 && (body.storage === "r2" || body.storage === "nas")) {
+            let done = 0;
+            let cursor = 0;
+            const uploadPart = async () => {
+              for (;;) {
+                const part = body.parts[cursor++];
+                if (!part) return;
+                if (!part.url || !Number.isInteger(part.partNumber) || !Number.isInteger(part.start) || !Number.isInteger(part.size)
+                  || part.partNumber < 1 || part.start < 0 || part.size < 1 || part.start + part.size > blob.size) {
+                  throw new RequestError("上传分片签名不完整", 500);
+                }
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                  const res = await fetch(part.url, {
+                    method: "PUT",
+                    headers: { "Content-Type": PRINT_MODEL_CONTENT_TYPE },
+                    body: blob.slice(part.start, part.start + part.size),
+                  });
+                  if (res.ok) break;
+                  if (attempt === 3 || (res.status >= 400 && res.status < 500 && ![408, 429].includes(res.status))) {
+                    throw new RequestError(`模型分片上传失败：HTTP ${res.status}`, res.status);
+                  }
+                }
+                done += part.size;
+                progress?.(done, blob.size);
+              }
+            };
+            await Promise.all(Array.from({ length: Math.min(3, body.parts.length) }, () => uploadPart()));
+            const complete = await fetch("/api/print-orders/upload-complete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ storage: body.storage, objectKey: body.objectKey, uploadId: body.uploadId }),
+            });
+            const result = await complete.json().catch(() => null);
+            if (!complete.ok) throw toRequestError(result, complete.status);
+            if (body.storage === "nas" || result?.status === "transferring") {
+              const deadline = Date.now() + 30 * 60 * 1000;
+              while (Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+                const statusResponse = await fetch(`/api/print-orders/upload-status?uploadId=${encodeURIComponent(body.uploadId)}`);
+                const statusBody = await statusResponse.json().catch(() => null);
+                if (!statusResponse.ok) throw toRequestError(statusBody, statusResponse.status);
+                if (statusBody?.status === "done" && statusBody.publicUrl) {
+                  progress?.(blob.size, blob.size);
+                  return { url: statusBody.publicUrl, objectKey: body.objectKey, size: statusBody.size ?? blob.size, fileName: name, storage: "nas" };
+                }
+                if (statusBody?.status === "failed") throw new RequestError(statusBody.error ?? "转存 NAS 失败", 502);
+              }
+              throw new RequestError("转存 NAS 超时", 504);
+            }
+            progress?.(blob.size, blob.size);
+            return { url: result?.publicUrl ?? body.publicUrl ?? "", objectKey: result?.objectKey ?? body.objectKey, size: result?.size ?? blob.size, fileName: name, storage: "r2" };
+          }
+          throw new RequestError("服务端没有返回上传计划", 500);
+        },
+      }
+    );
+  }, []);
+
   /**
    * 打包 + 直传 R2 —— **同一个模型不传第二遍**
    *
@@ -259,16 +378,20 @@ export function PrintServiceWeightTool({
    * 第二个 R2 对象。
    */
   const uploadModelFileCached = useCallback(
-    async (payload: PricingModelPayload): Promise<UploadedModelFile> => {
-      const key = computeModelUploadCacheKey(payload);
+    async (
+      payload: PricingModelPayload,
+      onProgress?: (uploadedBytes: number, totalBytes: number) => void
+    ): Promise<UploadedModelFile> => {
+      const assets = await createModelAssets(payload);
+      const key = computeModelUploadCacheKey(payload, assets);
       const cached = uploadCacheRef.current;
       if (cached && cached.key === key) return cached.result;
 
-      const result = await uploadModelFile(payload);
-      uploadCacheRef.current = { key, result };
+      const result = await uploadModelFile(payload, onProgress, assets);
+      uploadCacheRef.current = { key: computeModelUploadCacheKey(payload, assets), result };
       return result;
     },
-    []
+    [createModelAssets]
   );
 
   /**
@@ -308,7 +431,11 @@ export function PrintServiceWeightTool({
 
         // 模型文件在这里才离开浏览器 —— 量重量的过程一个字节都没传
         // (重试时**不重传** —— 同一个模型复用上一次的上传结果,不留孤儿文件)
-        const uploaded = await uploadModelFileCached(model);
+        setUploadPercent(0);
+        const uploaded = await uploadModelFileCached(model, (done, total) => {
+          setUploadPercent(total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null);
+        });
+        setUploadPercent(null);
 
         const response = await fetch("/api/print-orders", {
           method: "POST",
@@ -326,6 +453,8 @@ export function PrintServiceWeightTool({
             objectKey: uploaded.objectKey,
             modelUrl: uploaded.url,
             modelSizeBytes: uploaded.size,
+            // 文件落在哪(r2 / nas)—— 服务端按它校验归属与存在性
+            storage: uploaded.storage,
             contactName: values.contactName,
             contactPhone: values.contactPhone || null,
             note: values.note || null,
@@ -349,6 +478,7 @@ export function PrintServiceWeightTool({
         router.push(`/account/print-orders/${created.orderNo}`);
       } catch (err) {
         console.error("[PrintOrder] 提交打印订单失败", err);
+        setUploadPercent(null);
         setError(describeFailure(err, t));
         setPhase("idle");
       }
@@ -409,6 +539,7 @@ export function PrintServiceWeightTool({
         modelName={model?.model?.name ?? ""}
         phase={phase}
         error={error}
+        uploadPercent={uploadPercent}
         channel={channel}
         onChannelChange={setChannel}
         isLoggedIn={isLoggedIn}

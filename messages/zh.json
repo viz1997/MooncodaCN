@@ -131,25 +131,41 @@
         "title": "宠物徽章",
         "subtitle": "30-50mm 可佩戴的小心思",
         "description": "把毛孩子、角色、回忆随身携带。夹在外套、包包、帽子上，永远不离身。",
-        "examples": ["宠物纪念", "角色徽章", "小礼物挂件"]
+        "examples": [
+          "宠物纪念",
+          "角色徽章",
+          "小礼物挂件"
+        ]
       },
       "keychain": {
         "title": "钥匙扣 / 冰箱贴",
         "subtitle": "40-100mm 挂或贴的小物",
         "description": "挂在钥匙上、冰箱上、手机上。价格友好的入门款，也是 ToB 周边的高频选项。",
-        "examples": ["日常钥匙扣", "冰箱贴", "手机挂件"]
+        "examples": [
+          "日常钥匙扣",
+          "冰箱贴",
+          "手机挂件"
+        ]
       },
       "figure": {
         "title": "手办 / 立牌",
         "subtitle": "100-200mm 桌面收藏摆件",
         "description": "你的 OC、你的婚纱照、你的品牌 IP——全彩桌面摆件，附赠展示底座。",
-        "examples": ["OC / 角色手办", "婚礼立牌", "品牌 IP 形象"]
+        "examples": [
+          "OC / 角色手办",
+          "婚礼立牌",
+          "品牌 IP 形象"
+        ]
       },
       "gift": {
         "title": "礼品套装",
         "subtitle": "高级礼盒精包装",
         "description": "一件定制 + 精挑礼盒 + 定制卡片 + 丝带，可加刻字。婚礼、周年、里程碑生日的仪式感。",
-        "examples": ["婚礼伴手礼", "周年纪念", "里程碑生日"]
+        "examples": [
+          "婚礼伴手礼",
+          "周年纪念",
+          "里程碑生日"
+        ]
       }
     }
   },
@@ -947,6 +963,7 @@
       "agentManagement": "代理商管理",
       "productManagement": "商品管理",
       "products": "商品",
+      "storefrontDesigns": "商城设计",
       "productEffects": "效果模板",
       "showcases": "案例展示",
       "imageModels": "生图模型",
@@ -970,7 +987,8 @@
       "taobaoLinks": "淘宝链接",
       "shopSettings": "商城接入",
       "shipments": "发货管理",
-      "refunds": "退款管理"
+      "refunds": "退款管理",
+      "petTags": "NFC 吊牌"
     }
   },
   "AdminOrders": {
@@ -1089,10 +1107,11 @@
       "failed": "解析失败：",
       "loadingPreview": "正在加载 3D 预览…",
       "dropTitle": "拖入模型文件",
-      "dropHint": "支持 ZIP / RAR / OBJ / STL / PLY / GLB，可直接拖入",
+      "dropHint": "支持 ZIP / RAR / OBJ / STL / PLY / GLB —— OBJ 可连同 MTL 与贴图一起选中（多选 / 一起拖入）",
       "dropNow": "松手即可加载",
       "dropSoon": "文件将在本地解析，不会上传服务器",
       "pickFile": "选择文件",
+      "pickFolder": "选择整个文件夹（含材质和贴图）",
       "scaledBy": "缩放 ×{k}",
       "reupload": "换文件",
       "removeModel": "移除模型"
@@ -1112,6 +1131,8 @@
       "poseCurrent": "当前姿态 X {x}° Y {y}° Z {z}°",
       "supportNeedsModel": "需上传模型后计算",
       "weightFormula": "克重 = 体积 × 材料密度",
+      "supportApproxNotice": "模型面数较高（{source} 个三角形）—— 已自动减面到 {used} 个三角形用于支撑与预览；体积 / 表面积为原始模型的精确值，支撑克重为估算（已上浮 5%）。",
+      "decimatedBadge": "支撑估算（{used} 面）",
       "density": "材料密度",
       "totalVolume": "总体积",
       "realVolume": "实体体积",
@@ -1156,6 +1177,9 @@
       "gizmoHint": "拖画面里的彩色圆环转模型"
     },
     "preview": {
+      "lighting": "灯光",
+      "lightingOff": "无灯光",
+      "lightingTitle": "开:真实光照 + 环境反射(更接近实物);关:无灯光 —— 直接看贴图 / 顶点颜色,不受光照影响",
       "texture": "显示贴图",
       "textureTitle": "显示模型自带的贴图(MTL 里每个材质挂自己的 map_Kd);关掉就是纯色视图",
       "support": "包裹支撑",
@@ -1453,6 +1477,7 @@
       "blender": "本地 Blender 切",
       "blenderHint": "在你自己的电脑上切 —— 非流形、自相交那些模型也能切。模型只送到 127.0.0.1,不出这台电脑。",
       "blenderWhy": "为什么需要这个?浏览器那条路能切绝大多数模型;这条是给自相交那种浏览器引擎算不出来的模型兜底的。桥接有两种装法:装成真正的 Blender 插件(下载 zip,Preferences → Add-ons 里装上,一打开 Blender 就自动起),或者什么都不装(双击启动脚本,Blender 在后台跑、不开界面)。它只做一件事:在你电脑的回环地址上开一个端口,让网页把模型递进去、把切好的模型拿回来。",
+      "blenderStartFix": "如果 Blender 一启动就报 Failed to replace function free in module ucrtbase.dll(窗口一闪就退),在系统里设置环境变量 TBB_MALLOC_DISABLE_REPLACEMENT=1 再启动 —— 这是 Blender 官方的绕过方案(issue #96960),跟本工具无关。",
       "portLabel": "端口",
       "check": "检测 Blender",
       "checking": "检测中…",
@@ -1856,9 +1881,9 @@
       "receiverPays": "收件人付款",
       "row": "配送方式 · {method}",
       "option": {
-        "cod": "顺丰到付",
-        "standard": "顺丰标快",
-        "air": "顺丰空运"
+        "yto": "圆通快递",
+        "standard": "顺丰快递",
+        "cod": "到付"
       }
     },
     "invoice": {
@@ -2588,6 +2613,73 @@
       "alipay_sandbox_notify_url": "沙箱通知地址"
     }
   },
+  "AdminStorefrontDesigns": {
+    "title": "商品",
+    "subtitle": "商城卖的是 12 件设计(4 钥匙扣 + 4 手办 + 4 冰箱贴)。这一页按设计一件一件改标题 / 副标题 / 描述 / 图 / 封面 / 徽章 / 工期 / 上架 / 排序。留空 = 用代码默认。",
+    "notice": {
+      "title": "这一页管 12 件商城商品;「型号 / SKU」管定价",
+      "detail": "「型号 / SKU」管的是 6 个型号(R / A / P / RM / LB / M)的基础价 / 上架 / 型号名 / 排序。型号级的封面 / 描述盖到设计级上会把 4 件设计变成同一张图 / 同一段文案,所以那几个字段本来不跟着型号走。",
+      "detail2": "这一页补的就是那一层:每一件设计自己的标题 / 图 / 封面在这里改。留空 = 用代码默认(mock-catalog),每一栏的灰色提示就是当前默认值。"
+    },
+    "list": {
+      "title": "设计列表",
+      "summary": "12 件设计里已配 {count} 件(共 {total} 件)"
+    },
+    "table": {
+      "design": "设计",
+      "thumbnail": "主图",
+      "status": "状态",
+      "updatedAt": "最后修改",
+      "actions": "操作"
+    },
+    "status": {
+      "active": "在架",
+      "hidden": "已下架",
+      "overrideCount": "已改 {count} 项",
+      "default": "用代码默认"
+    },
+    "actions": {
+      "edit": "编辑",
+      "reset": "重置",
+      "resetConfirm": "重置这件设计的全部覆盖,回落到代码默认?"
+    },
+    "form": {
+      "title": "标题(中文)",
+      "titleEn": "标题(英文)",
+      "subtitle": "副标题(中文)",
+      "subtitleEn": "副标题(英文)",
+      "description": "描述",
+      "thumbnail": "主图 URL",
+      "coverUrl": "封面原图 URL",
+      "images": "gallery 图(一行一个 URL)",
+      "imagesHint": "当前代码默认有 {count} 张图。留空 = 用默认。",
+      "badge": "徽章",
+      "leadTimeDays": "工期(天)",
+      "sortOrder": "系列内排序",
+      "sortOrderHint": "数字越小越靠前;留空 = 排在配过的后面",
+      "hidden": "下架这件设计",
+      "hiddenHint": "打开后这件设计从商城消失(型号级上架之外多一层闸门)",
+      "useDefaultHint": "留空 = 用默认:{value}",
+      "none": "无",
+      "save": "保存",
+      "saving": "保存中…",
+      "cancel": "取消"
+    },
+    "messages": {
+      "loading": "加载中…",
+      "empty": "没有设计",
+      "loadFailed": "加载失败,请刷新重试",
+      "saveSuccess": "已保存,商城立刻生效",
+      "resetSuccess": "已重置,回落到代码默认",
+      "instantEffect": "保存后商城立刻生效,不用重新部署。"
+    },
+    "errors": {
+      "DESIGN_NOT_FOUND": "这件设计不在商城目录里(handle 对不上)",
+      "INVALID_FIELD": "有字段不合法(比如工期填了负数)",
+      "MIGRATION_MISSING": "数据库还没升级(storefront_design 表不在),请先跑迁移脚本",
+      "SAVE_FAILED": "保存失败,请稍后重试"
+    }
+  },
   "AdminTaobaoLinks": {
     "title": "淘宝链接",
     "subtitle": "买家在结算页选「淘宝下单」,会跳到这件设计对应的淘宝商品页,在淘宝付款(享受平台担保)。一个设计配一个链接 —— 买家点了不能落到别的设计上去。",
@@ -2897,6 +2989,30 @@
       "qrHint": "用微信扫一扫,付款完成后这一行会自动变成「已支付」",
       "openLink": "打开支付链接"
     }
+  },
+  "StorefrontAiPreview": {
+    "list": {
+      "title": "我的 AI 预览",
+      "description": "每次在定制工坊生成的预览都存这儿 —— 关掉窗口也能找回来。",
+      "browse": "去定制",
+      "emptyTitle": "还没有生成记录",
+      "emptyDescription": "在商品页上传照片、生成一次 AI 预览，它就会出现在这里。",
+      "emptyAction": "浏览作品",
+      "openProduct": "继续定制",
+      "download": "下载",
+      "downloading": "下载中...",
+      "view": "查看原图",
+      "refresh": "刷新"
+    },
+    "status": {
+      "processing": "生成中",
+      "completed": "已完成",
+      "failed": "生成失败"
+    },
+    "processingHint": "正在生成，通常需要几分钟。可以关掉页面，之后再回来这里看。",
+    "failedHint": "这一张没生成成功，可以回商品页重新生成。",
+    "loadFailed": "刷新生成记录失败 —— 看服务端日志",
+    "styleFallback": "自定义风格"
   },
   "AdminShipment": {
     "title": "发货管理",
@@ -3326,5 +3442,335 @@
       "MIGRATION_MISSING": "案例的表还不存在 —— 先跑 pnpm migrate:apply-showcase",
       "SAVE_FAILED": "保存失败 —— 看服务端日志"
     }
+  },
+  "NfcPet": {
+    "meta": {
+      "title": "宠物档案"
+    },
+    "missing": {
+      "title": "没有找到这份档案",
+      "description": "这个吊牌还没有绑定宠物，或者链接不完整。如果是刚买的，请联系工作室。"
+    },
+    "error": {
+      "title": "暂时打不开",
+      "description": "服务开小差了，请稍后再试。"
+    },
+    "unbound": {
+      "title": "吊牌还没绑定宠物",
+      "description": "工作室已经在准备这份档案了 —— 稍后再碰一下，或者直接联系我们。"
+    },
+    "disabled": {
+      "title": "这份档案已停用",
+      "description": "如果这是你的吊牌，请联系工作室重新启用。"
+    },
+    "about": "关于 TA",
+    "aboutNamed": "关于 {name}",
+    "photos": "照片",
+    "footer": "由 Mooncoda 制作 · 吊牌 {code}",
+    "tagNo": "编号 {code}",
+    "facts": {
+      "weight": "体重 {value}",
+      "neutered": "已绝育",
+      "notNeutered": "未绝育",
+      "vaccinated": "已打疫苗",
+      "notVaccinated": "未打疫苗"
+    },
+    "ageMonths": "{n} 个月",
+    "ageYears": "{n} 岁",
+    "species": {
+      "dog": "狗狗",
+      "cat": "猫咪",
+      "other": "小动物"
+    },
+    "gender": {
+      "male": "男孩子",
+      "female": "女孩子",
+      "unknown": "未填写"
+    },
+    "account": {
+      "title": "我的宠物",
+      "description": "这里是你绑定的宠物。点「编辑」进入独立的编辑页 —— 资料、疫苗记录、网盘链接和丢失联系方式都在那边改。",
+      "empty": "还没有绑定宠物。收到认领链接后就能在这里编辑。",
+      "unnamed": "未命名",
+      "code": "吊牌 {code}",
+      "viewPublic": "查看页面",
+      "edit": "编辑",
+      "cancel": "取消"
+    },
+    "form": {
+      "name": "名字",
+      "species": "种类",
+      "breed": "品种",
+      "gender": "性别",
+      "birthday": "生日",
+      "adoptedAt": "到家日",
+      "bio": "介绍",
+      "avatar": "头像",
+      "cover": "封面",
+      "upload": "上传",
+      "clear": "清除",
+      "photos": "照片墙",
+      "addPhoto": "加照片",
+      "noPhotos": "还没有照片",
+      "removePhoto": "删除",
+      "lostMode": "丢失模式",
+      "lostModeHint": "打开后，捡到的人能在页面上看到你的联系方式（只显示电话 / 微信，不显示地址）。",
+      "contactPhone": "联系电话",
+      "contactWechat": "微信号",
+      "lostNote": "给捡到的人留一句话",
+      "submit": "认领并保存",
+      "saving": "保存中…",
+      "save": "保存",
+      "traits": "性格标签",
+      "traitsPlaceholder": "粘人、怕生、爱吃",
+      "traitsHint": "逗号分隔，最多 6 个，每个不超过 8 个字",
+      "habits": "小习惯",
+      "habitsPlaceholder": "爱趴键盘、听到零食袋就飞奔",
+      "habitsHint": "逗号分隔，最多 6 个，每个不超过 8 个字 —— 会以贴纸的形式散落在页面上",
+      "records": "疫苗 / 健康记录",
+      "addRecord": "加一条",
+      "noRecords": "还没有记录 —— 疫苗、体检、驱虫都可以加在这里",
+      "links": "网盘资料",
+      "linksHint": "只支持常见网盘 / NAS 分享链接（百度 / 阿里 / 夸克 / 飞牛 NAS 等）—— 相册和视频留在你自己的网盘里；图片 / 视频直链会直接显示在页面上",
+      "addLink": "加链接",
+      "noLinks": "还没有网盘链接",
+      "linkTitle": "标题",
+      "linkTitlePlaceholder": "比如 豆豆的相册",
+      "linkUrl": "网盘链接",
+      "linkUrlPlaceholder": "https://pan.baidu.com/s/…",
+      "removeLink": "删除这条",
+      "recordKind": "类型",
+      "recordTitle": "名称",
+      "recordTitlePlaceholder": "比如 狂犬疫苗 / 年度体检",
+      "recordedAt": "日期",
+      "nextDueAt": "下次到期",
+      "recordNote": "备注",
+      "recordNotePlaceholder": "比如 医院 / 批次 / 下次提醒",
+      "removeRecord": "删除这条",
+      "weight": "体重",
+      "weightPlaceholder": "比如 28kg",
+      "neutered": "绝育",
+      "vaccinated": "疫苗",
+      "unknown": "未填写",
+      "yes": "已",
+      "no": "未"
+    },
+    "claim": {
+      "title": "认领这份档案",
+      "description": "填好之后，碰一下吊牌就能看到 TA 的页面。",
+      "invalid": "链接无效",
+      "invalidHint": "请向工作室要一条新的认领链接。",
+      "used": "已经认领过了",
+      "usedHint": "这份档案已经绑定到账号上了。",
+      "expired": "链接过期了",
+      "expiredHint": "认领链接 7 天内有效，请向工作室要一条新的。"
+    },
+    "errors": {
+      "INVALID_INPUT": "填写的信息不合法",
+      "NOT_FOUND": "找不到这份档案",
+      "FORBIDDEN": "没有权限",
+      "CLAIM_EXPIRED": "认领链接过期了",
+      "CLAIM_USED": "这份档案已经被认领",
+      "TOO_MANY_PHOTOS": "照片太多了（最多 24 张）",
+      "TOO_MANY_WHISPERS": "悄悄话先到这里（最多 500 条）",
+      "MIGRATION_MISSING": "数据库还没升级",
+      "SAVE_FAILED": "保存失败，请稍后重试",
+      "UPLOAD_FAILED": "图片上传失败（≤5MB，JPG/PNG/WEBP）"
+    },
+    "editThisPage": "编辑这个页面",
+    "adminFill": "后台填写",
+    "contact": {
+      "title": "捡到 TA 了？",
+      "call": "拨打",
+      "copy": "复制",
+      "copied": "已复制",
+      "wechatLabel": "微信"
+    },
+    "edit": {
+      "title": "编辑资料",
+      "description": "改完保存会直接回到宠物页 —— 吊牌 {code}。",
+      "back": "回到宠物页",
+      "notOwner": "这不是你的宠物",
+      "notOwnerHint": "只有这只宠物的主人才能编辑。如果是工作室代填的，请找工作室要认领链接。"
+    },
+    "theme": {
+      "label": "页面风格",
+      "hint": "选一套配色，保存后宠物页就是那个样子。",
+      "options": {
+        "cream": "暖奶油",
+        "ink": "墨绿极简",
+        "blossom": "樱花粉",
+        "forest": "森野绿",
+        "dusk": "夜幕深色"
+      }
+    },
+    "moments": {
+      "quoteWelcome": "欢迎回家，{name}",
+      "quoteDays": "{name} 已经陪你走过 {days} 天啦",
+      "quoteMoreLove": "又是爱 {name} 的一天",
+      "quoteHumanAge": "{name} {years} 岁了，相当于人类的 {humanYears} 岁，正是好年纪呢",
+      "quoteAnniversary": "距离 {name} 的{kind}还有 {days} 天",
+      "kindBirthday": "生日",
+      "kindAdoption": "相遇纪念日",
+      "daysUnit": "天",
+      "daysCaption": "{name} 和你一起走过的日子",
+      "plusOne": "今天 +1",
+      "anniversaryBirthday": "距离 {name} 的生日还有 {days} 天",
+      "anniversaryAdoption": "距离你们的相遇纪念日还有 {days} 天",
+      "anniversaryTodayBirthday": "今天是 {name} 的生日 🎉",
+      "anniversaryTodayAdoption": "今天是你和 {name} 相遇的纪念日 🎉",
+      "anniversaryHint": "准备给 TA 什么惊喜呢 🎂"
+    },
+    "mood": {
+      "title": "今天的心情",
+      "hint": "选一个今天的心情，明天会自动收起来。",
+      "options": {
+        "happy": "很开心",
+        "miss": "想多陪陪你",
+        "lazy": "懒洋洋",
+        "proud": "神气得很",
+        "sleepy": "困困的"
+      }
+    },
+    "habits": {
+      "title": "小习惯"
+    },
+    "records": {
+      "vaccineTitle": "疫苗记录",
+      "healthTitle": "健康记录",
+      "count": "{n} 条",
+      "nextDue": "下次 {date}",
+      "empty": "还没有疫苗 / 健康记录",
+      "addHint": "去补录一条",
+      "editHint": "增删记录"
+    },
+    "links": {
+      "title": "网盘资料",
+      "count": "{n} 个链接",
+      "open": "打开",
+      "untitled": "网盘链接",
+      "notice": "相册、视频等都放在主人自己的网盘里，这里只提供入口；图片 / 视频直链会直接显示在这页上。",
+      "empty": "还没有放网盘链接",
+      "addHint": "去加一个",
+      "editHint": "管理链接",
+      "invalid": "只支持常见网盘 / NAS 分享链接（百度 / 阿里 / 夸克 / 飞牛 NAS 等）"
+    },
+    "memory": {
+      "title": "成长相册",
+      "count": "{n} 个瞬间",
+      "empty": "{name} 的第一张照片是什么时候？",
+      "emptyHint": "上传一张，这里就开始长成一本相册。",
+      "addHint": "去加照片"
+    },
+    "whispers": {
+      "title": "悄悄话",
+      "placeholder": "今天想对 {name} 说点什么…",
+      "submit": "记下来",
+      "saving": "保存中…",
+      "empty": "还没有悄悄话。写第一句，慢慢攒成一本小册子。",
+      "private": "只有你自己看得到",
+      "monthReport": "本月 {whispers} 条 · {photos} 张照片",
+      "delete": "删除"
+    },
+    "owner": {
+      "title": "只属于你"
+    },
+    "nfc": {
+      "title": "碰一碰",
+      "headline": "碰一碰，说爱你",
+      "body": "手机碰一下吊牌，就回到这间小屋。贴在冰箱上、挂在钥匙上，每一次碰，都是想起 {name} 的一次小仪式。"
+    },
+    "share": {
+      "button": "分享 {name} 的可爱",
+      "guestText": "来看看 {name} 的小屋",
+      "copied": "链接已复制"
+    }
+  },
+  "AdminPetTags": {
+    "columns": {
+      "code": "短码",
+      "pet": "宠物",
+      "tag": "卡状态",
+      "uid": "标签 UID",
+      "actions": "操作"
+    },
+    "unnamed": "未填写",
+    "owned": "已认领",
+    "petStatus": {
+      "draft": "待填写",
+      "active": "使用中",
+      "disabled": "已停用"
+    },
+    "tagStatus": {
+      "blank": "未写",
+      "written": "已写",
+      "locked": "已锁",
+      "retired": "报废"
+    },
+    "actions": {
+      "copyUrl": "复制链接",
+      "claimLink": "认领链接",
+      "markWritten": "标记已写",
+      "markLocked": "标记已锁"
+    },
+    "baseUrlNotice": "写进标签的地址（与主站解耦）：{baseUrl} 。改环境变量只影响之后新写的卡。",
+    "generateLabel": "批量生成",
+    "generate": "生成吊牌",
+    "exportCsv": "导出 CSV",
+    "uidPlaceholder": "写卡后回填 UID",
+    "uidHint": "UID 只用于对账，不做鉴权",
+    "fill": {
+      "title": "工作室代填（客户不认领时用）",
+      "name": "名字",
+      "breed": "品种",
+      "phone": "联系电话",
+      "wechat": "微信号",
+      "lostMode": "丢失模式",
+      "bio": "介绍",
+      "lostNote": "丢失备注",
+      "save": "保存并启用",
+      "traits": "性格标签（逗号分隔）",
+      "records": "疫苗 / 健康记录",
+      "addRecord": "加一条",
+      "recordTitle": "记录名称",
+      "recordNote": "备注",
+      "links": "网盘链接",
+      "addLink": "加链接",
+      "linkTitle": "标题",
+      "linkUrl": "网盘链接"
+    },
+    "species": {
+      "dog": "狗狗",
+      "cat": "猫咪",
+      "other": "小动物"
+    },
+    "messages": {
+      "created": "已生成 {n} 张吊牌",
+      "claimCopied": "认领链接已复制",
+      "copied": "已复制",
+      "marked": "状态已更新",
+      "filled": "代填已保存"
+    },
+    "errors": {
+      "INVALID_INPUT": "入参不合法",
+      "NOT_FOUND": "找不到这张吊牌",
+      "MIGRATION_MISSING": "数据库还没升级（先跑 pnpm migrate:apply-nfc-pet）",
+      "SAVE_FAILED": "保存失败",
+      "CODE_COLLISION": "短码重复，请重试"
+    },
+    "writer": {
+      "open": "写卡（安卓 Chrome）",
+      "title": "用手机写一张 NFC 吊牌",
+      "description": "只支持安卓 Chrome（Web NFC）。把标签贴在手机背面，选一张未写的吊牌，点「写入」。写完把标签放好再测一次。锁卡要用专门的写卡器 —— 网页不能锁。",
+      "select": "选择吊牌",
+      "selectPlaceholder": "输入短码搜索",
+      "url": "将写入的地址",
+      "uidPlaceholder": "可选：写完后回填 UID",
+      "submit": "写入这张标签",
+      "written": "写入成功 —— 记得回列表标记「已锁」",
+      "failed": "写入失败，请把标签贴近手机再试",
+      "unsupported": "当前浏览器不支持 Web NFC —— 请用安卓 Chrome，或改用桌面读卡器"
+    },
+    "searchPlaceholder": "按短码 / 名字搜索"
   }
 }

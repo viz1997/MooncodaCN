@@ -8,6 +8,7 @@ export {
   getAllUsersAction,
   getUserDetailAction,
   updateUserAction,
+  updateUserAudienceAction,
   updateUserRoleAction,
 } from "./admin-users";
 export {

@@ -75,7 +75,7 @@ import type {
 } from "@mooncoda/print-tool-core/quote/shipping-option";
 import { AlertCircle, Loader2, Lock, Package, ShieldAlert } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AddressSection } from "@/features/address/components/address-section";
 import type { AddressView } from "@/features/address/types";
 import type {
@@ -160,6 +160,12 @@ export type PrintServiceOrderFormProps = {
   modelName: string;
   /** 提交进度 */
   phase: "idle" | "submitting";
+  /**
+   * 分片上传进度(0-100)—— null = 没在传
+   *
+   * 大模型上传要几分钟,按钮上带个百分比,用户知道还在动。
+   */
+  uploadPercent?: number | null | undefined;
   /** 上一次失败的文案 */
   error: string | null;
   /** 选中的收款通道 —— null = 让服务端挑第一个可用的 */
@@ -191,6 +197,13 @@ export type PrintServiceOrderFormProps = {
   onSubmit: (values: PrintServiceOrderValues) => void;
   /** 收起表单 */
   onCancel: () => void;
+  /**
+   * 「点下单之前」那一块 —— 报价弹窗把**预估报价**塞这里(2026-12-09)
+   *
+   * 位置在「打印须知」之后、提交 / 取消按钮**之前**:用户看完表单和总额,
+   * 再点提交。访客(还没登录、没有表单)那条路由弹窗自己摆在登录框下面。
+   */
+  beforeActions?: ReactNode;
   /**
    * 外壳的 className —— 2026-11-09
    *
@@ -225,6 +238,7 @@ export function PrintServiceOrderForm({
   user,
   modelName,
   phase,
+  uploadPercent,
   error,
   channel,
   onChannelChange,
@@ -234,6 +248,7 @@ export function PrintServiceOrderForm({
   onApplyCoupon,
   onSubmit,
   onCancel,
+  beforeActions,
   className = "mt-6 rounded-xl border border-border bg-card p-5 shadow-sm",
   showTotal = true,
 }: PrintServiceOrderFormProps) {
@@ -638,6 +653,9 @@ export function PrintServiceOrderForm({
         </p>
       </div>
 
+      {/* 「点下单之前」那一块 —— 报价弹窗把预估报价塞在这里(2026-12-09) */}
+      {beforeActions ? <div className="mt-4">{beforeActions}</div> : null}
+
       <div className="mt-5 flex flex-wrap items-center gap-3">
         <button
           type="submit"
@@ -648,6 +666,7 @@ export function PrintServiceOrderForm({
             <>
               <Loader2 className="size-4 animate-spin" />
               {t("order.submitting")}
+              {uploadPercent != null ? ` ${uploadPercent}%` : ""}
             </>
           ) : (
             <>

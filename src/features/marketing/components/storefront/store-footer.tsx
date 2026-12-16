@@ -1,5 +1,7 @@
 "use client";
 
+import { siteConfig } from "@/config";
+import { IcpFiling } from "@/features/shared/components/icp-filing";
 import { Link } from "@/i18n/routing";
 
 import { ServiceContactDialog } from "./service-contact-dialog";
@@ -159,9 +161,12 @@ export function StoreFooter({ serviceQrUrl }: { serviceQrUrl?: string }) {
         {/* Bottom bar */}
         <div className="mt-12 pt-6 border-t flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            © {new Date().getFullYear()} Mooncoda 梦可达
+            © {new Date().getFullYear()} {siteConfig.companyName}
           </p>
-          <p className="text-xs text-muted-foreground">每一件都用心做</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+            <IcpFiling className="transition-colors hover:text-foreground" />
+            <p>每一件都用心做</p>
+          </div>
         </div>
       </div>
     </footer>

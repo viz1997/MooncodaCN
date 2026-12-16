@@ -164,7 +164,11 @@ export interface PublicGenerateRequest {
     | "gpt_image_2"
     | "nano_banana2"
     | "apimart_gpt_image"
-    | "apimart_gpt_image_sunburst";
+    | "apimart_gpt_image_sunburst"
+    | "apimart_gpt_image_25_ext"
+    | "apimart_gpt_image_26_ext"
+    | "apimart_nano_banana_3"
+    | "apimart_nano_banana_3_ext";
   /** 模板 prompt 中的变量取值(模板定义的 form 字段);可选 */
   params?: Record<string, string>;
   /**

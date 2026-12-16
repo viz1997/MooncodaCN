@@ -1,13 +1,18 @@
 // Cloudflare R2 / S3 直传工具（公共生图参考图上传）
 // 与 Mooncoda 现有 /api/upload/presigned 独立，使用 R2_* 环境变量，免登录场景适用
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
   CopyObjectCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  ListPartsCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -40,6 +45,23 @@ export function getR2Client(): S3Client {
         accessKeyId: accessKeyId!,
         secretAccessKey: secretAccessKey!,
       },
+      /*
+       * ⚠️ 关掉 SDK 默认的 CRC32「请求校验和」注入（2026-12-09 线上故障）
+       *
+       * @aws-sdk/client-s3 ≥ 3.729 默认 `requestChecksumCalculation:
+       * "WHEN_SUPPORTED"` —— 调 `getSignedUrl()` 签 **PutObject** 时它会先算
+       * 一次 CRC32，但**预签名这一刻没有 body**，于是算出来的是空串的校验和
+       * （`x-amz-checksum-crc32=AAAAAA==`）并**签进 URL**。
+       *
+       * 客户端随后 PUT 真正的文件时，R2 拿这个签好的校验和去核对 body ⇒
+       * 对不上 ⇒ 直接断连接：浏览器只看到
+       * `PUT ... net::ERR_CONNECTION_CLOSED` / `TypeError: Failed to fetch`。
+       *
+       * 预签名 PUT 的完整性由 `Content-Length`（也签进 URL）+ HTTPS 兜底，
+       * 不需要这个 checksum。改成 `WHEN_REQUIRED` 之后 URL 里就干净了。
+       */
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
     });
   }
   return cachedClient;
@@ -93,6 +115,137 @@ export async function presignUpload(opts: {
     objectKey: opts.objectKey,
     headers: { "Content-Type": opts.contentType },
   };
+}
+
+/* ------------------------------------------------------------------------- */
+/* 分片上传(multipart)—— 大模型(> 80MB)走这条路(2026-12-09)                  */
+/*                                                                           */
+/* Cloudflare 对**单次请求**的上传有 100MB 限制;大模型一次 PUT 会                */
+/* `net::ERR_CONNECTION_CLOSED`。分片之后每片 8MB,断了只重传一片。              */
+/* ------------------------------------------------------------------------- */
+
+/** 建一个分片上传任务 */
+export async function createMultipartUpload(opts: {
+  objectKey: string;
+  contentType: string;
+}): Promise<{ uploadId: string }> {
+  const res = await getR2Client().send(
+    new CreateMultipartUploadCommand({
+      Bucket: bucket,
+      Key: opts.objectKey,
+      ContentType: opts.contentType,
+    })
+  );
+  if (!res.UploadId) {
+    throw new Error("R2 没有返回 uploadId");
+  }
+  return { uploadId: res.UploadId };
+}
+
+/** 给某个分片签一个 PUT URL(`ContentLength` 签进去 —— 这一片必须正好这么大) */
+export async function presignUploadPart(opts: {
+  objectKey: string;
+  uploadId: string;
+  partNumber: number;
+  contentLength: number;
+  expiresIn?: number;
+}): Promise<string> {
+  return getSignedUrl(
+    getR2Client(),
+    new UploadPartCommand({
+      Bucket: bucket,
+      Key: opts.objectKey,
+      UploadId: opts.uploadId,
+      PartNumber: opts.partNumber,
+      ContentLength: opts.contentLength,
+    }),
+    { expiresIn: opts.expiresIn ?? 3_600 }
+  );
+}
+
+/**
+ * 列出已经传上去的分片
+ *
+ * **不让客户端把 ETag 交上来** —— 跨域响应里读 `ETag` 需要桶的
+ * `Access-Control-Expose-Headers` 配了它,没配的话浏览器里读出来是 null。
+ * 服务端自己 `ListParts` 拿到的才是真的(而且客户端也就没法伪造)。
+ */
+export async function listUploadedParts(opts: {
+  objectKey: string;
+  uploadId: string;
+}): Promise<{ partNumber: number; etag: string; size: number }[]> {
+  const client = getR2Client();
+  const parts: { partNumber: number; etag: string; size: number }[] = [];
+  let marker: string | undefined;
+  do {
+    const res = await client.send(
+      new ListPartsCommand({
+        Bucket: bucket,
+        Key: opts.objectKey,
+        UploadId: opts.uploadId,
+        MaxParts: 1000,
+        ...(marker ? { PartNumberMarker: marker } : {}),
+      })
+    );
+    for (const part of res.Parts ?? []) {
+      if (part.PartNumber && part.ETag) {
+        parts.push({
+          partNumber: part.PartNumber,
+          etag: part.ETag,
+          size: part.Size ?? 0,
+        });
+      }
+    }
+    marker = res.IsTruncated ? res.NextPartNumberMarker : undefined;
+  } while (marker);
+  return parts;
+}
+
+/** 完成分片上传(拼成一个对象) */
+export async function completeMultipartUpload(opts: {
+  objectKey: string;
+  uploadId: string;
+  parts: { partNumber: number; etag: string }[];
+}): Promise<void> {
+  await getR2Client().send(
+    new CompleteMultipartUploadCommand({
+      Bucket: bucket,
+      Key: opts.objectKey,
+      UploadId: opts.uploadId,
+      MultipartUpload: {
+        Parts: opts.parts
+          .slice()
+          .sort((a, b) => a.partNumber - b.partNumber)
+          .map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+      },
+    })
+  );
+}
+
+/** 放弃分片上传(清掉已传上去的分片,别留垃圾) */
+export async function abortMultipartUpload(opts: {
+  objectKey: string;
+  uploadId: string;
+}): Promise<void> {
+  await getR2Client().send(
+    new AbortMultipartUploadCommand({
+      Bucket: bucket,
+      Key: opts.objectKey,
+      UploadId: opts.uploadId,
+    })
+  );
+}
+
+/** 读对象大小(完成分片之后回填 `modelSizeBytes`) */
+export async function getObjectSize(objectKey: string): Promise<number | null> {
+  try {
+    const res = await getR2Client().send(
+      new HeadObjectCommand({ Bucket: bucket, Key: objectKey })
+    );
+    return res.ContentLength ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

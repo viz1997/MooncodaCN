@@ -22,7 +22,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   ceilCents,
+  ceilToQuoteUnit,
   yuanToCentsCeil,
+  yuanToQuoteCentsCeil,
 } from "@mooncoda/print-tool-core/quote/rounding";
 
 describe("ceilCents", () => {
@@ -82,5 +84,48 @@ describe("yuanToCentsCeil", () => {
 
   it("0 是 +0", () => {
     expect(Object.is(yuanToCentsCeil(0), 0)).toBe(true);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/*  费用取整到 0.1 元（2026-12-08）                                             */
+/* -------------------------------------------------------------------------- */
+
+describe("ceilToQuoteUnit —— **费用**向上取整到 0.1 元", () => {
+  it("有一丝零头就到上一档 0.1 元", () => {
+    expect(ceilToQuoteUnit(1234)).toBe(1240);
+    expect(ceilToQuoteUnit(1231)).toBe(1240);
+    expect(ceilToQuoteUnit(0.01)).toBe(10);
+  });
+
+  it("已经是 0.1 元整数倍 ⇒ 原样返回", () => {
+    expect(ceilToQuoteUnit(0)).toBe(0);
+    expect(ceilToQuoteUnit(1230)).toBe(1230);
+    expect(ceilToQuoteUnit(1000)).toBe(1000);
+  });
+
+  it("浮点误差不能变成钱", () => {
+    expect(ceilToQuoteUnit(110.00000000000001)).toBe(110);
+    expect(ceilToQuoteUnit(370.00000000000006)).toBe(370);
+  });
+
+  it("0 / -0 归一化成 +0", () => {
+    expect(Object.is(ceilToQuoteUnit(0), 0)).toBe(true);
+    expect(Object.is(ceilToQuoteUnit(-0.001), 0)).toBe(true);
+  });
+
+  it("非数原样返回(不静默变成 0)", () => {
+    expect(Number.isNaN(ceilToQuoteUnit(Number.NaN))).toBe(true);
+  });
+});
+
+describe("yuanToQuoteCentsCeil —— 元 → 分,向上取整到 0.1 元", () => {
+  it("¥3.3333 → 340 分(¥3.4)", () => {
+    expect(yuanToQuoteCentsCeil(3.3333)).toBe(340);
+  });
+
+  it("整 0.1 元不被抬高", () => {
+    expect(yuanToQuoteCentsCeil(3.3)).toBe(330);
+    expect(yuanToQuoteCentsCeil(10)).toBe(1000);
   });
 });

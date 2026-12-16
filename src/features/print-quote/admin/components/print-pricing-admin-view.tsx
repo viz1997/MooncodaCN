@@ -182,7 +182,7 @@ function toFormValues(settings: PrintPricingSettings): ConfigFormValues {
     // 运费三档(2026-11-17)—— 绝对金额,按单收
     shippingCodYuan: centsToYuan(settings.shippingFees.cod),
     shippingStandardYuan: centsToYuan(settings.shippingFees.standard),
-    shippingAirYuan: centsToYuan(settings.shippingFees.air),
+    shippingAirYuan: centsToYuan(settings.shippingFees.yto),
     allowGuestPricing: settings.allowGuestPricing,
   };
 }
@@ -732,16 +732,16 @@ export function PrintPricingAdminView() {
             value={`${round4(settings.deliveryRates.urgent * 100)}%`}
           />
           <Readonly
-            label="运费 · 顺丰到付"
+            label="运费 · 到付"
             value={yuan(settings.shippingFees.cod)}
           />
           <Readonly
-            label="运费 · 顺丰标快"
+            label="运费 · 顺丰快递"
             value={yuan(settings.shippingFees.standard)}
           />
           <Readonly
-            label="运费 · 顺丰空运"
-            value={yuan(settings.shippingFees.air)}
+            label="运费 · 圆通快递"
+            value={yuan(settings.shippingFees.yto)}
           />
           <Readonly
             label="支撑加价"
@@ -951,15 +951,15 @@ export function PrintPricingAdminView() {
           </Divider>
 
           <p className="mb-3 text-[11px] text-muted-foreground">
-            工作室 2026-11-17 定的三档:
-            <b>顺丰到付 ¥0 / 顺丰标快 ¥18 / 顺丰空运 ¥22</b>。
+            工作室 2026-12-08 定的三档:
+            <b>圆通 ¥4(默认)/ 顺丰 ¥18 / 到付 ¥0</b>。
             <b>按单收取,不乘件数</b> —— 印 3 件也是收这一份运费。
           </p>
 
           <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2 lg:grid-cols-3">
             <Form.Item
               name="shippingCodYuan"
-              label="顺丰到付(元)"
+              label="到付(元)"
               extra="收件人付运费 —— 我们这边收 ¥0"
               rules={[{ required: true, message: "必填" }]}
             >
@@ -968,8 +968,8 @@ export function PrintPricingAdminView() {
 
             <Form.Item
               name="shippingStandardYuan"
-              label="顺丰标快(元)"
-              extra="默认那一档"
+              label="顺丰快递(元)"
+              extra="顺丰标快"
               rules={[{ required: true, message: "必填" }]}
             >
               <InputNumber min={0} max={10_000} step={1} className="w-full" />
@@ -977,8 +977,8 @@ export function PrintPricingAdminView() {
 
             <Form.Item
               name="shippingAirYuan"
-              label="顺丰空运(元)"
-              extra="最快的那一档"
+              label="圆通快递(元)"
+              extra="默认那一档"
               rules={[{ required: true, message: "必填" }]}
             >
               <InputNumber min={0} max={10_000} step={1} className="w-full" />

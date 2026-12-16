@@ -25,6 +25,7 @@
  */
 
 import type { AccessoryGroup, AccessoryVariant, Size } from "../types";
+import type { StorefrontDesignConfig } from "./catalog-source-types";
 
 /** 产品码(R / A / P / RM / LB / M)→ 基础价(分) */
 export type BasePriceMap = ReadonlyMap<string, number>;
@@ -104,6 +105,15 @@ export interface PriceSource {
    * 当场编译不过(见本文件上方的约定)。
    */
   readonly catalog?: PriceCatalog | null;
+  /**
+   * 设计级配置（handle → 设计配置）—— 2026-12-09。
+   *
+   * 结算要认**自由填写的风格**（不在全局字典里）⇒ 价格函数必须能看到
+   * 这件设计的 `styles`（名字 + 加价 + 效果模板）。
+   *
+   * **可选**：手写 `PriceSource` 字面量的地方（单测）可以不带。
+   */
+  readonly designs?: ReadonlyMap<string, StorefrontDesignConfig> | null;
   /**
    * DB **读失败**了 —— 这份价可能不完整 / 不准。
    *

@@ -155,8 +155,22 @@ export type ModelViewportProps = {
   meshPositions: Float32Array | null;
   /** 贴图与材质分组(没有贴图的模型传 null) */
   textures: MeshTextureInfo | null;
+  /**
+   * 顶点颜色(每三角形 9 个 float,线性 0~1)—— PLY 等自带颜色的模型(2026-12-11)
+   *
+   * 跟 `meshPositions` 逐顶点对应。没有贴图 / Kd 时用它当基色;检查视角里
+   * **问题面的诊断色仍然优先**(问题着色压过模型颜色)。
+   */
+  meshColors?: Float32Array | null | undefined;
   /** 是否显示贴图(用户可在图例栏切换) */
   showTexture: boolean;
+  /**
+   * 灯光模式（2026-12-11）
+   *
+   * - `lit`（默认）：PBR 光照 + 环境反射（RoomEnvironment），接近实物观感
+   * - `unlit`：**无灯光**，直接显示贴图 / 顶点色 / Kd 本色（看真实颜色用）
+   */
+  lighting?: "lit" | "unlit" | undefined;
   /** 问题图层的开关 —— 没有分析结果时忽略 */
   visibility?: ViewportVisibility | undefined;
   /** 是否显示包裹支撑外壳(WJP 水溶性支撑示意) */
@@ -304,7 +318,9 @@ export default function ModelViewport({
   result,
   meshPositions,
   textures,
+  meshColors,
   showTexture,
+  lighting = "lit",
   visibility = NO_ISSUES,
   showSupport,
   supportShell,
@@ -321,6 +337,19 @@ export default function ModelViewport({
   const [previewCtx, setPreviewCtx] = useState<PreviewContext | null>(null);
   const ctxRef = useRef<PreviewContext | null>(null);
   const meshRef = useRef<THREE.Mesh | null>(null);
+  /** 模型自带的顶点颜色（PLY）—— 重新着色时要用（geometry 的 color 会被覆盖） */
+  const modelColorsRef = useRef<Float32Array | null>(null);
+  /**
+   * 灯光切换时重建材质的入口（2026-12-11）
+   *
+   * 切「灯光 / 无灯光」**只换材质**,不重建几何 —— 重建几何会顺手 `fitCamera()`,
+   * 用户转好的视角会被弹回默认位置。
+   */
+  const materialRebuildRef = useRef<
+    ((unlit: boolean) => THREE.Material | THREE.Material[]) | null
+  >(null);
+  /** 当前已经应用到网格上的灯光模式（避免挂载时白换一次材质） */
+  const appliedLightingRef = useRef(lighting);
   /** 模型组:承载模型 + 支撑,整体平移使平台落在世界 z=0 */
   const groupRef = useRef<THREE.Group | null>(null);
   /** 姿态组:模型与问题边线在它里面 —— 改角度只改它的旋转 */
@@ -578,27 +607,81 @@ export default function ModelViewport({
 
     // 材质构建只有一份实现 —— 与克重工具共用
     // (见 src/features/shared/components/obj-preview/materials.ts)
-    const { slots, slotHasMap, slotHasKd, single } = buildPreviewMaterials({
-      mtlText: textures?.mtlText,
-      textureUrls: textures?.textureUrls,
-      materialNames: slotNames,
-      hasUv,
-      vertexColors: true,
-      showTexture: showTextureRef.current,
-    });
+    //
+    // `unlit` 决定走 PBR 还是 `MeshBasicMaterial`。重建入口存进 ref:
+    // 切「灯光 / 无灯光」时**只换材质、不重建几何**(相机不会跳)。
+    const makePreviewMaterials = (unlit: boolean) =>
+      buildPreviewMaterials({
+        mtlText: textures?.mtlText,
+        textureUrls: textures?.textureUrls,
+        materialNames: slotNames,
+        hasUv,
+        vertexColors: true,
+        unlit,
+        showTexture: showTextureRef.current,
+      });
+
+    /** 兜底材质(完全没有材质信息时)—— 只在真的用不上的情况下建 */
+    const makeFallbackMaterial = (unlit: boolean): THREE.Material =>
+      unlit
+        ? new THREE.MeshBasicMaterial({
+            vertexColors: true,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+          })
+        : new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            flatShading: true,
+            side: THREE.DoubleSide,
+            roughness: 0.75,
+            metalness: 0.05,
+            envMapIntensity: 0.6,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+          });
+
+    const buildMeshMaterials = (
+      unlit: boolean
+    ): THREE.Material | THREE.Material[] => {
+      const built = makePreviewMaterials(unlit);
+      slotHasMapRef.current = built.slotHasMap;
+      if (built.slots.length > 0) return built.slots;
+      return built.single ?? makeFallbackMaterial(unlit);
+    };
+    materialRebuildRef.current = buildMeshMaterials;
+
+    // 建一次拿到「有没有贴图 / 有没有 Kd」—— 跟灯光模式无关
+    const initialPreview = makePreviewMaterials(lighting === "unlit");
+    const { slots, slotHasMap, slotHasKd } = initialPreview;
     slotHasMapRef.current = slotHasMap;
+
+    // 模型自带的顶点颜色(PLY)—— 当基色用。
+    // 贴图 / Kd 在前;检查视角里**问题面的诊断色仍然优先**,颜色只填干净面。
+    const modelColors =
+      meshColors && meshColors.length >= triCount * 9 ? meshColors : null;
+    modelColorsRef.current = modelColors;
 
     for (let f = 0; f < triCount; f++) {
       const slot = materialIndex ? (materialIndex[f] ?? 0) : 0;
       const textured = showTextureRef.current && slotHasMap[slot] === true;
+      /** 这一面按顶点上「模型自带的颜色」 */
+      let perVertex = false;
       if (result && flags && faceComponent) {
         faceColor(flags[f] ?? 0, faceComponent[f] ?? 0, vis, color);
         if (color.getHex() === BASE_COLOR.getHex()) {
           // 干净面:
+          //  - 有模型顶点颜色（PLY / GLB 的 COLOR_0）→ 顶点色。贴图与 Kd 在
+          //    着色器里**乘**上去（three 的 `vertexColors` 就是这么算的），
+          //    跟 glTF 的「texture × COLOR_0 × baseColorFactor」语义一致。
           //  - 有贴图 → 白色(别把贴图压暗 40%)
           //  - 无贴图但有 Kd → 白色(让 Kd 原色显示);有问题时压暗
-          //  - 两者都没有 → 灰色(跟原来一致)
-          if (textured) {
+          //  - 都没有 → 灰色(跟原来一致)
+          if (modelColors) {
+            perVertex = true;
+          } else if (textured) {
             color.copy(TEXTURED_COLOR);
           } else if (slotHasKd[slot]) {
             color.copy(dimBase ? BASE_DIM : TEXTURED_COLOR);
@@ -606,18 +689,30 @@ export default function ModelViewport({
             color.copy(BASE_DIM);
           }
         }
+      } else if (modelColors) {
+        // 没有分析结果(克重视角)—— 有模型颜色就用它(贴图 / Kd 会乘上去)
+        perVertex = true;
+      } else if (textured || slotHasKd[slot]) {
+        // 干净面:有贴图或 Kd → 白色
+        color.copy(TEXTURED_COLOR);
       } else {
-        // 没有分析结果(克重视角)—— 干净面:有贴图或 Kd → 白色,都没有 → 灰色
-        if (textured || slotHasKd[slot]) {
-          color.copy(TEXTURED_COLOR);
-        } else {
-          color.copy(BASE_COLOR);
-        }
+        color.copy(BASE_COLOR);
       }
-      for (let v = 0; v < 3; v++) {
-        colors[f * 9 + v * 3] = color.r;
-        colors[f * 9 + v * 3 + 1] = color.g;
-        colors[f * 9 + v * 3 + 2] = color.b;
+
+      if (perVertex && modelColors) {
+        const dim = dimBase ? 0.45 : 1;
+        for (let v = 0; v < 3; v++) {
+          const b = f * 9 + v * 3;
+          colors[b] = (modelColors[b] ?? 0) * dim;
+          colors[b + 1] = (modelColors[b + 1] ?? 0) * dim;
+          colors[b + 2] = (modelColors[b + 2] ?? 0) * dim;
+        }
+      } else {
+        for (let v = 0; v < 3; v++) {
+          colors[f * 9 + v * 3] = color.r;
+          colors[f * 9 + v * 3 + 1] = color.g;
+          colors[f * 9 + v * 3 + 2] = color.b;
+        }
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -647,27 +742,7 @@ export default function ModelViewport({
         geo.addGroup(0, triCount * 3, 0);
       }
     }
-    /**
-     * 材质 —— **只在真的用得上的时候才建**
-     *
-     * `slots`(按 OBJ 的 `usemtl` 分组)或 `single`(单材质)有值时,下面那个
-     * 兜底材质用不上 —— 以前是**无条件** new 的,于是每改一次尺寸就漏一个
-     * 材质(`disposeMesh` 只 dispose 挂在 mesh 上的那一个)。
-     */
-    const mesh = new THREE.Mesh(
-      geo,
-      (slots.length > 0 ? slots : single) ??
-        new THREE.MeshStandardMaterial({
-          vertexColors: true,
-          flatShading: true,
-          side: THREE.DoubleSide,
-          roughness: 0.75,
-          metalness: 0.05,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-        })
-    );
+    const mesh = new THREE.Mesh(geo, buildMeshMaterials(lighting === "unlit"));
     poseGroup.add(mesh);
     meshRef.current = mesh;
 
@@ -743,7 +818,7 @@ export default function ModelViewport({
     // 视角适配
     fitCamera();
     onReadyRef.current?.();
-  }, [previewCtx, result, meshPositions, textures, fitCamera]);
+  }, [previewCtx, result, meshPositions, meshColors, textures, fitCamera]);
 
   // ---------- 旋转控制器(gizmo) ----------
   //
@@ -1037,6 +1112,22 @@ export default function ModelViewport({
     }
   }, [showTexture]);
 
+  // ---------- 灯光 / 无灯光:只换材质,不重建几何 ----------
+  //
+  // 重建几何会顺手 `fitCamera()` —— 用户转好的视角会被弹回默认位置。
+  // 这里只把 `mesh.material` 换成新的一套(几何 / 姿态 / 相机都不动)。
+  useEffect(() => {
+    if (appliedLightingRef.current === lighting) return;
+    appliedLightingRef.current = lighting;
+    const mesh = meshRef.current;
+    const rebuild = materialRebuildRef.current;
+    if (!mesh || !rebuild) return;
+    const next = rebuild(lighting === "unlit");
+    const prev = mesh.material;
+    mesh.material = next;
+    for (const m of Array.isArray(prev) ? prev : [prev]) m.dispose();
+  }, [lighting]);
+
   // ---------- 可见性 / 贴图开关变化 → 重新着色 ----------
   useEffect(() => {
     const mesh = meshRef.current;
@@ -1053,12 +1144,29 @@ export default function ModelViewport({
     const slotHasMap = slotHasMapRef.current;
     const materialIndex = textures?.materialIndex ?? null;
     const color = new THREE.Color();
-    for (let f = 0; f < r.stats.triangleCount; f++) {
+    const triCount = r.stats.triangleCount;
+    const modelColors = modelColorsRef.current;
+    const hasModelColors = !!modelColors && modelColors.length >= triCount * 9;
+    for (let f = 0; f < triCount; f++) {
       const slot = materialIndex ? (materialIndex[f] ?? 0) : 0;
       const textured = showTexture && slotHasMap[slot] === true;
       faceColor(flags[f] ?? 0, comps[f] ?? 0, visibility, color);
       if (color.getHex() === BASE_COLOR.getHex()) {
-        // 干净面:有贴图 → 白色(别压暗贴图);否则沿用原来的灰色 / 压暗
+        // 干净面:顶点色优先（贴图 / Kd 在着色器里乘）;否则有贴图 → 白色;
+        // 再否则沿用灰色 / 压暗
+        if (hasModelColors && modelColors) {
+          const dim = dimBase ? 0.45 : 1;
+          for (let v = 0; v < 3; v++) {
+            const b = f * 9 + v * 3;
+            colorAttr.setXYZ(
+              f * 3 + v,
+              (modelColors[b] ?? 0) * dim,
+              (modelColors[b + 1] ?? 0) * dim,
+              (modelColors[b + 2] ?? 0) * dim
+            );
+          }
+          continue;
+        }
         if (textured) {
           color.copy(TEXTURED_COLOR);
         } else if (dimBase) {

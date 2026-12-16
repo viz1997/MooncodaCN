@@ -147,6 +147,12 @@ const nextConfig = {
     "@codemirror/lang-javascript",
     "@codemirror/lang-json",
   ],
+  // 2026-12-09：本机构建机（i9-14900HX + Node 20/22）跑 Next 内置类型检查会
+  // 偶发 V8 fatal（"unreachable code"，turboshaft / memory optimizer）。
+  // 构建脚本里已经单独跑过 `tsc --noEmit` 当门禁 ⇒ 允许用环境变量跳过这一遍。
+  ...(process.env.SKIP_NEXT_TYPECHECK === "1"
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   // antd 全量 import 时按需打包（drawer/button/select 等）
   experimental: {
     optimizePackageImports: ["antd", "@ant-design/icons", "lucide-react"],

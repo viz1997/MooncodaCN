@@ -67,6 +67,8 @@ const WEIGHT_TOOL =
  */
 const QUOTE_DIALOG =
   "src/features/print-quote/components/print-service-quote-dialog.tsx";
+const ORDER_FORM =
+  "src/features/print-quote/components/print-service-order-form.tsx";
 const DETAIL_VIEW =
   "src/features/print-quote/components/print-order-detail-view.tsx";
 const ORDER_STORE = "src/features/print-quote/lib/order-store.ts";
@@ -216,6 +218,22 @@ describe("打印服务直接建工单 —— 弹窗是入口,不是报价条", (
     expect(code).toContain("<PrintServiceQuotePreview");
     expect(code).toContain("<PrintServiceOrderForm");
     expect(code).toContain('t("entry.quoteDialogTitle")');
+  });
+
+  it("预估报价在**下单按钮之前**(不是弹窗最底下)", () => {
+    const dialog = stripComments(read(QUOTE_DIALOG));
+    const form = stripComments(read(ORDER_FORM));
+
+    // 弹窗把报价塞进表单的 `beforeActions`
+    expect(dialog).toContain("const quotePreview = (");
+    expect(dialog).toContain("beforeActions={quotePreview}");
+
+    // 表单在提交按钮**之前**渲染它
+    const slot = form.indexOf("{beforeActions ?");
+    const submit = form.indexOf('type="submit"');
+    expect(slot).toBeGreaterThan(-1);
+    expect(submit).toBeGreaterThan(-1);
+    expect(slot).toBeLessThan(submit);
   });
 
   it("没登录给的是「就地登录」,不是「加入购物袋」", () => {

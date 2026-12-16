@@ -4,6 +4,8 @@ import { Tabs } from "antd";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { Link } from "@/i18n/routing";
+
 import { AuthLogo } from "./auth-logo";
 import { PhoneSignInForm } from "./phone-sign-in-form";
 
@@ -48,6 +50,24 @@ export function SignInTabs({ emailForm }: { emailForm: React.ReactNode }) {
         ]}
         centered
       />
+
+      {/*
+       * 邮箱注册入口（2026-12-11）
+       *
+       * 这两个 i18n key（`Auth.signIn.noAccount` / `signUpLink`）一直存在，
+       * 但**从来没渲染过** —— 桌面头部也只有「登录」，于是访客在电脑上
+       * 根本找不到注册入口，看起来像「注册被关了」。这里补上，
+       * 两个 tab 都能看到。
+       */}
+      <p className="text-center text-sm text-muted-foreground">
+        {t("noAccount")}{" "}
+        <Link
+          href="/sign-up"
+          className="font-medium text-foreground underline hover:text-foreground/80 transition-colors"
+        >
+          {t("signUpLink")}
+        </Link>
+      </p>
     </div>
   );
 }

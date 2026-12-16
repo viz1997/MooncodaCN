@@ -34,7 +34,7 @@
  * 各写一份迟早漂移(前端显示 37%、后端收 35%)。
  */
 
-import { ceilCents } from "./rounding";
+import { ceilToQuoteUnit } from "./rounding";
 
 /* -------------------------------------------------------------------------- */
 /*  档位                                                                      */
@@ -126,5 +126,6 @@ export function computeDeliveryFeeCents(
   if (!Number.isFinite(subtotalCents) || subtotalCents <= 0) return 0;
   const rate = rates[tierId] ?? 0;
   if (!Number.isFinite(rate) || rate <= 0) return 0;
-  return ceilCents(subtotalCents * rate);
+  // 交期加价是**费用**（用户付的钱）⇒ 向上取整到 0.1 元（2026-12-08）
+  return ceilToQuoteUnit(subtotalCents * rate);
 }

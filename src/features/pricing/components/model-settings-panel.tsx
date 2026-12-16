@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Scale,
   ShieldCheck,
+  Sun,
+  SunDim,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
@@ -308,6 +310,13 @@ export type ModelSettingsPanelProps = {
    */
   showTexture: boolean;
   onToggleTexture: () => void;
+  /**
+   * 灯光模式（2026-12-11）
+   *
+   * `lit` = 真实光照 + 环境反射；`unlit` = 无灯光（直接看颜色 / 贴图）。
+   */
+  lighting: "lit" | "unlit";
+  onToggleLighting: () => void;
 
   /** 拖文件进展示区 —— 交给上层那个上传管线 */
   onFiles?: ((files: File[]) => void) | undefined;
@@ -357,6 +366,8 @@ export function ModelSettingsPanel({
   supportBaseMarginMm,
   showTexture,
   onToggleTexture,
+  lighting,
+  onToggleLighting,
   onFiles,
   onClearModel,
   onViewerReady,
@@ -805,8 +816,11 @@ export function ModelSettingsPanel({
                      别的视角喂 null —— 问题着色那一层压根不画。 */
                     result={tab === "check" ? check.result : null}
                     meshPositions={scaledPositions}
+                    /* PLY 自带的顶点颜色 —— 跟 positions 逐顶点对应（缩放不影响颜色） */
+                    meshColors={model?.parseResult.vertexColors ?? null}
                     textures={textures}
                     showTexture={showTexture}
+                    lighting={lighting}
                     visibility={check.visibility}
                     showSupport={showSupport}
                     /* 支撑几何永远是摆盘 Worker 算的那块 —— 算克重的是它,
@@ -894,6 +908,27 @@ export function ModelSettingsPanel({
                     */}
                   {loadStatus === "ready" && (
                     <div className="pointer-events-auto absolute bottom-3 left-1/2 z-10 flex max-w-[95%] -translate-x-1/2 flex-nowrap items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 shadow-xl backdrop-blur">
+                      {/* 灯光 / 无灯光（2026-12-11）—— 真实光照 + 环境反射 ↔ 纯颜色 */}
+                      <button
+                        type="button"
+                        aria-pressed={lighting === "lit"}
+                        title={t("preview.lightingTitle")}
+                        onClick={onToggleLighting}
+                        className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${
+                          lighting === "lit"
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {lighting === "lit" ? (
+                          <Sun className="size-3.5" />
+                        ) : (
+                          <SunDim className="size-3.5" />
+                        )}
+                        {lighting === "lit"
+                          ? t("preview.lighting")
+                          : t("preview.lightingOff")}
+                      </button>
                       {hasTexture && (
                         <button
                           type="button"

@@ -124,7 +124,7 @@ const FULL_QUOTE: PrintQuote = {
   /** 运费(分)—— 按单收 */
   shippingFeeCents: 0,
   /** 三档运费 */
-  shippingFees: { cod: 0, standard: 1800, air: 2200 },
+  shippingFees: { yto: 400, standard: 1800, cod: 0 },
   totalPriceCents: 5120,
 };
 

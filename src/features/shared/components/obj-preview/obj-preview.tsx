@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   addPreviewLights,
   addPrintBedGrid,
@@ -114,6 +115,14 @@ export function ObjPreview({
       Math.min(window.devicePixelRatio, style.maxPixelRatio)
     );
     renderer.localClippingEnabled = true; // 支撑可视化需要
+    /*
+     * 色调映射（2026-12-11）—— 让金属/塑料的亮部过渡更自然。
+     *
+     * `NeutralToneMapping`（three r162+）比 ACES 更**保色**：ACES 会把高饱和
+     * 的颜色压灰、偏电影感，而这是报价预览，颜色得尽量接近实物。
+     */
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.0;
     // 画布的「显示尺寸」交给 CSS(100% 铺满容器)——
     // three.js 默认会把画布写成固定 px 宽高,容器变宽后画布不会跟着铺满。
     // 绘制缓冲区(分辨率)由下面的 syncSize() 同步,两者分开管。
@@ -142,6 +151,22 @@ export function ObjPreview({
     addPreviewLights(scene, style);
     if (style.grid) addPrintBedGrid(scene);
 
+    /*
+     * 环境反射（IBL）—— 2026-12-11
+     *
+     * 用 three 自带的 `RoomEnvironment`（程序化生成的「摄影棚」）走一遍
+     * PMREM，得到一个软反射环境。**不需要外部 HDR 文件** —— 一个 2MB 的
+     * .hdr 会把「模型不上传、全部本地算」这条规矩打折扣。
+     *
+     * 有了它，树脂件的边缘会有柔和的反射高光，比只有平行光更像实物。
+     */
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envTarget.texture;
+    pmrem.dispose();
+    envScene.dispose();
+
     // ---------- 控制器 ----------
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -169,6 +194,8 @@ export function ObjPreview({
       if (frameId !== null) cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
       controls.dispose();
+      scene.environment = null;
+      envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);

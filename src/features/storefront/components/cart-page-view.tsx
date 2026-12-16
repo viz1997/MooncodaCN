@@ -104,7 +104,7 @@ export function CartPageView({ initialCart }: { initialCart: Cart | null }) {
         </div>
         <h1 className="font-serif text-3xl mb-3">购物袋是空的</h1>
         <p className="text-sm text-muted-foreground mb-8 max-w-xs mx-auto text-pretty">
-          还没有要结算的作品 —— 去挑一个吧。¥99 免运费。
+          还没有要结算的作品 —— 去挑一个吧。商城包邮。
         </p>
         <Button asChild className="rounded-full px-7">
           <Link href="/">浏览作品</Link>

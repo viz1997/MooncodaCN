@@ -361,6 +361,7 @@ export function ProductEffectForm({
           value={previewUrl}
           onChange={setPreviewUrl}
           label="预览图"
+          folder="product-images"
           placeholder="也可以直接粘贴图片 URL"
         />
       </Form.Item>
