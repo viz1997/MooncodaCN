@@ -5,7 +5,7 @@ import { buildModelZipBlob, prepareModelPackage } from "@/features/pricing/lib/o
 import { parseMtl } from "@/features/pricing/lib/obj-materials";
 import { WORKER_SOURCE } from "@/features/pricing/lib/obj-worker-client";
 import { extractModelFiles, extractZip } from "@/features/pricing/lib/zip-extractor";
-import { isAllowedPrintAssetContentType } from "@/features/print-quote/lib/upload-limits";
+import { isAllowedPrintAssetContentType, isAllowedPrintModelExtension, PRINT_MODEL_ALLOWED_EXTENSIONS } from "@/features/print-quote/lib/upload-limits";
 import { createPrintModelAssets, type PrintAsset } from "@/features/print-quote/lib/upload-materials";
 
 class InProcessWorker {
@@ -101,6 +101,48 @@ describe("散选 OBJ 资源：关联与编码", () => {
     expect(isAllowedPrintAssetContentType("mtl", "application/octet-stream")).toBe(false);
     expect(isAllowedPrintAssetContentType("png", "image/png")).toBe(true);
     expect(isAllowedPrintAssetContentType("zip")).toBe(true);
+  });
+});
+
+describe("压缩包提交：deferObjText 不再清空 OBJ 文本（nan.obj 回归）", () => {
+  it("ZIP 在 deferObjText 下仍保留完整 OBJ 文本，打包上传不是 0 字节", async () => {
+    const zip = new JSZip();
+    zip.file("nan.obj", OBJ);
+    zip.file("model.mtl", MTL);
+    zip.file("assets/木纹.png", PNG);
+    const archive = await zip.generateAsync({ type: "blob" });
+    const result = await extractZip(new File([archive], "nan.zip"), undefined, { deferObjText: true });
+    expect(result.error).toBeUndefined();
+    expect(result.model?.objText.trim().length).toBeGreaterThan(0);
+    expect(result.model?.objText).toContain("v 0 0 0");
+
+    const pkg = prepareModelPackage(
+      result.model!.objText,
+      result.model!.mtlText,
+      result.model!.textureBlobs,
+      result.model!.objFileName,
+      result.model!.mtlFileName ?? "model.mtl",
+    );
+    expect(pkg.entries["nan.obj"]?.size).toBeGreaterThan(0);
+    const assets = await createPrintModelAssets(
+      Object.entries(pkg.entries).map(([name, blob]) => ({ name, blob })),
+      "model.odm",
+      {
+        uploadBlob: async (blob, name) => ({
+          url: `https://cdn.example/${name}`,
+          objectKey: `print-orders/u/${name}`,
+          size: blob.size,
+          fileName: name,
+          storage: "r2" as const,
+        }),
+      },
+    );
+    await expect(assets.publish()).resolves.toMatchObject({ fileName: "model.odm" });
+  });
+
+  it("上传白名单包含 obj，且格式清单没有重复项", () => {
+    expect(isAllowedPrintModelExtension("obj")).toBe(true);
+    expect(new Set(PRINT_MODEL_ALLOWED_EXTENSIONS).size).toBe(PRINT_MODEL_ALLOWED_EXTENSIONS.length);
   });
 });
 

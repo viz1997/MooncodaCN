@@ -1301,14 +1301,7 @@ type AssembledObjModel = {
    * 到底是**哪一个**来源的文件是空的。
    */
   emptyLabel: string;
-  deferObjText?: boolean | undefined;
 };
-
-/**
- * 延迟 OBJ（不重写整段面文本）：只带几何、UV 索引与分组，
- * 导出 / 上传时再生成对应的 OBJ，避免长 OBJ 被复制多份。
- */
-
 
 /**
  * OBJ 文本 + MTL + 贴图 → `ModelFile`
@@ -1348,7 +1341,8 @@ async function assembleObjModel(
 
   const workerResult = await parseObjInWorker(objText, {
     sendGeometry: true,
-    ...(assembled.deferObjText ? { timeoutMs: 300_000 } : {}),
+    /* 大模型(300MB 上限)解析可能超过 30 秒 —— 别用默认的 30s 把它判死 */
+    timeoutMs: 300_000,
     onProgress: (wp) => {
       const pct = 30 + Math.round((wp.percent / 95) * 65);
       onProgress?.({ phase: "parse", percent: pct });
@@ -1408,7 +1402,7 @@ async function assembleObjModel(
     objFileName,
     mtlFileName,
     textureFileNames: usedTextureNames,
-    objText: assembled.deferObjText ? "" : objText,
+    objText,
     mtlText,
     parseResult,
     previewUrl,
@@ -1643,7 +1637,7 @@ export async function extractModelFiles(
 export async function extractZip(
   file: File,
   onProgress?: (p: ExtractProgress) => void,
-  options: ExtractOptions = {}
+  _options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
   try {
     onProgress?.({ phase: "unzip", percent: 5 });
@@ -1764,7 +1758,6 @@ export async function extractZip(
         allFiles,
         totalObjBytes,
         emptyLabel: "压缩包里的",
-        deferObjText: options.deferObjText,
       },
       onProgress
     );
@@ -1784,7 +1777,7 @@ export async function extractZip(
 export async function extractRar(
   file: File,
   onProgress?: (p: ExtractProgress) => void,
-  options: ExtractOptions = {}
+  _options: ExtractOptions = {}
 ): Promise<ZipExtractResult> {
   try {
     onProgress?.({ phase: "unzip", percent: 5 });
@@ -1923,7 +1916,6 @@ export async function extractRar(
         allFiles,
         totalObjBytes,
         emptyLabel: "压缩包里的",
-        deferObjText: options.deferObjText,
       },
       onProgress
     );

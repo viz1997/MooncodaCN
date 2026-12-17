@@ -216,6 +216,9 @@ describe("接线", () => {
     expect(ZIP).toContain("sourceMesh");
     expect(ZIP).toMatch(/objText:\s*""/);
     expect(ZIP).toContain("fingerprint");
+    /* 2026-12-17：deferObjText 只给 PLY 懒加载 —— ZIP / RAR 不能再把它转发进 assembleObjModel
+       （转发会让 objText 变空串、下单时打出 0 字节的 nan.obj） */
+    expect(ZIP).not.toMatch(/deferObjText:\s*options\.deferObjText/);
   });
 
   it("克重工具 / 批量开关懒加载；磁吸孔不开", () => {
