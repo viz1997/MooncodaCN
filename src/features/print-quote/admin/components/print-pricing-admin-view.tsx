@@ -740,7 +740,7 @@ export function PrintPricingAdminView() {
             value={yuan(settings.shippingFees.standard)}
           />
           <Readonly
-            label="运费 · 圆通快递"
+            label="运费 · 普通快递"
             value={yuan(settings.shippingFees.yto)}
           />
           <Readonly
@@ -952,7 +952,7 @@ export function PrintPricingAdminView() {
 
           <p className="mb-3 text-[11px] text-muted-foreground">
             工作室 2026-12-08 定的三档:
-            <b>圆通 ¥4(默认)/ 顺丰 ¥18 / 到付 ¥0</b>。
+            <b>普通快递 ¥4(默认)/ 顺丰 ¥18 / 到付 ¥0</b>。
             <b>按单收取,不乘件数</b> —— 印 3 件也是收这一份运费。
           </p>
 
@@ -977,7 +977,7 @@ export function PrintPricingAdminView() {
 
             <Form.Item
               name="shippingAirYuan"
-              label="圆通快递(元)"
+              label="普通快递(元)"
               extra="默认那一档"
               rules={[{ required: true, message: "必填" }]}
             >

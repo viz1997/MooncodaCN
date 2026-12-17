@@ -597,9 +597,9 @@ describe("i18n —— 件数 / 配送方式 / 后处理 / 普票", () => {
       expect(typeof zh.PrintQuote.shipping.option[option]).toBe("string");
       expect(typeof en.PrintQuote.shipping.option[option]).toBe("string");
     }
-    // 工作室给的三档:顺丰 / 圆通 / 到付(2026-12-08 更新)
+    // 工作室给的三档:顺丰 / 普通快递 / 到付
     expect(zh.PrintQuote.shipping.option.standard).toContain("顺丰");
-    expect(zh.PrintQuote.shipping.option.yto).toContain("圆通");
+    expect(zh.PrintQuote.shipping.option.yto).toContain("普通快递");
     expect(zh.PrintQuote.shipping.option.cod).toContain("到付");
   });
 

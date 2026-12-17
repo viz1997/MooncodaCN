@@ -202,7 +202,7 @@ describe("原项目的页面 —— 不再展示", () => {
       // 页面里写的事实不能跑偏：商城包邮 + 打印运费三档
       const zh = read("src/content/legal/zh/shipping.mdx");
       expect(zh).toContain("包邮");
-      expect(zh).toContain("圆通");
+      expect(zh).toContain("普通快递");
       expect(zh).toContain("¥4");
       expect(zh).toContain("顺丰");
       expect(zh).toContain("¥18");

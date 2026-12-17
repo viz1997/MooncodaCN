@@ -99,7 +99,7 @@ const DELIVERY_TIER_LABEL: Record<DeliveryTierId, string> = {
  * 「怎么寄」。后台两行分开摆,别合并成一个「档位」。
  */
 const SHIPPING_OPTION_LABEL: Record<string, string> = {
-  yto: "圆通快递",
+  yto: "普通快递",
   standard: "顺丰快递",
   cod: "到付",
   // 老订单（2026-12-08 之前的「顺丰空运」）

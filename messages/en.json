@@ -1880,7 +1880,7 @@
       "receiverPays": "Receiver pays",
       "row": "Shipping · {method}",
       "option": {
-        "yto": "YTO Express",
+        "yto": "Regular Shipping",
         "standard": "SF Express",
         "cod": "Cash on delivery"
       }

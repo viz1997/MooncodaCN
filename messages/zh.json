@@ -1881,7 +1881,7 @@
       "receiverPays": "收件人付款",
       "row": "配送方式 · {method}",
       "option": {
-        "yto": "圆通快递",
+        "yto": "普通快递",
         "standard": "顺丰快递",
         "cod": "到付"
       }
