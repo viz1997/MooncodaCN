@@ -32,11 +32,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   deleteProductAdminAction,
   duplicateProductAdminAction,
+  listProductEffectsAdminAction,
   listProductsAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductFormDialog } from "@/features/image-gen/admin/components/product-form-dialog";
 import type { AdminProduct } from "@/features/image-gen/lib/db-products";
-import { productStyleSummary } from "@/features/image-gen/lib/product-style";
+import { productStyleTags } from "@/features/image-gen/lib/product-style";
 import {
   EmptyState,
   formatCurrency,
@@ -70,6 +71,12 @@ export function ProductsAdminView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<AdminProduct | null>(null);
   const [deleting, setDeleting] = useState<AdminProduct | null>(null);
+  /**
+   * 效果模板 id → 模板名（卡片上要显示名字，不是 maskId）
+   *
+   * 2026-12-21：只显示 `MASK_LB_RESIN_PENDANT` 运营看不懂是哪个模板。
+   */
+  const [effectNames, setEffectNames] = useState<Record<string, string>>({});
 
   const reload = async () => {
     setLoading(true);
@@ -86,6 +93,28 @@ export function ProductsAdminView() {
   useEffect(() => {
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 效果模板名（只读，失败就退回显示 maskId）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await listProductEffectsAdminAction();
+        if (!cancelled && res?.data?.effects) {
+          const map: Record<string, string> = {};
+          for (const e of res.data.effects) {
+            map[e.maskId] = e.name;
+          }
+          setEffectNames(map);
+        }
+      } catch {
+        if (!cancelled) setEffectNames({});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const { execute: deleteProduct, isPending: isDeleting } = useAction(
@@ -376,25 +405,28 @@ export function ProductsAdminView() {
                   </span>
                 </div>
 
-                {/* 2026-12-21：款式 / 画风 / 主题 / 构图类型 */}
-                {productStyleSummary(p) ? (
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="rounded bg-violet-500/10 px-1.5 py-0.5 text-violet-700 dark:text-violet-300">
-                      {productStyleSummary(p)}
+                {/* 2026-12-21：款式 / 画风 / 主题 / 类型 + 关联效果模板 */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {productStyleTags(p).map((tag) => (
+                    <span
+                      key={tag.key}
+                      className={cn(
+                        "rounded px-1.5 py-0.5 border",
+                        tag.isDefault
+                          ? "border-dashed border-muted-foreground/40 text-muted-foreground"
+                          : "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                      )}
+                    >
+                      {tag.label} {tag.value}
                     </span>
-                    {p.effectTemplateId ? (
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                        {p.effectTemplateId}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : p.effectTemplateId ? (
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                      {p.effectTemplateId}
+                  ))}
+                  {p.effectTemplateId ? (
+                    <span className="rounded px-1.5 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                      效果模板{" "}
+                      {effectNames[p.effectTemplateId] ?? p.effectTemplateId}
                     </span>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
 
                 <div className="flex items-center gap-1.5 pt-1">
                   <Link

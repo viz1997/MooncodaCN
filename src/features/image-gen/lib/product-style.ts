@@ -161,3 +161,82 @@ export function productStyleSummary(product: {
   if (composition && composition !== "单人") parts.push(composition);
   return parts.join(" · ");
 }
+
+/** 列表卡片上的一个风格标签 */
+export interface ProductStyleTag {
+  /** 字段名（styleKind / artStyle / theme / composition） */
+  key: "styleKind" | "artStyle" | "theme" | "composition";
+  /** 维度名（款式 / 画风 / 主题 / 类型） */
+  label: string;
+  /** 维度值的中文（全身手办 / 写实 / 生日 / 双人 …） */
+  value: string;
+  /**
+   * 是不是默认值（主题=普通 / 类型=单人）
+   *
+   * 默认值照样显示 —— 但用弱一点的颜色，别跟运营特意配的值混在一起。
+   */
+  isDefault: boolean;
+}
+
+/**
+ * 商品的四个风格维度 → 列表卡片上的标签
+ *
+ * ## 为什么跟 `productStyleSummary` 并存
+ *
+ * - `productStyleSummary`：**一行摘要**（给窄的地方用）
+ * - `productStyleTags`：**逐个维度带名字的标签**（给宽的地方用）
+ *
+ * 两者都不显示「未设置」—— 没配就是没配，写出来只是噪音。
+ * 但主题/类型的默认值要显示（普通 / 单人），否则运营会以为这俩没得选。
+ */
+
+/** 主题默认值的**中文**标签（用于判断「是不是默认值」） */
+const DEFAULT_PRODUCT_THEME_LABEL = "普通";
+/** 类型默认值的**中文**标签 */
+const DEFAULT_PRODUCT_COMPOSITION_LABEL = "单人";
+
+export function productStyleTags(product: {
+  styleKind?: string | null;
+  artStyle?: string | null;
+  theme?: string | null;
+  composition?: string | null;
+}): ProductStyleTag[] {
+  const tags: ProductStyleTag[] = [];
+
+  const kind = productStyleKindLabel(product.styleKind);
+  if (kind) {
+    tags.push({
+      key: "styleKind",
+      label: "款式",
+      value: kind,
+      isDefault: false,
+    });
+  }
+
+  const art = productArtStyleLabel(product.artStyle);
+  if (art) {
+    tags.push({ key: "artStyle", label: "画风", value: art, isDefault: false });
+  }
+
+  const theme = productThemeLabel(product.theme);
+  if (theme) {
+    tags.push({
+      key: "theme",
+      label: "主题",
+      value: theme,
+      isDefault: theme === DEFAULT_PRODUCT_THEME_LABEL,
+    });
+  }
+
+  const composition = productCompositionLabel(product.composition);
+  if (composition) {
+    tags.push({
+      key: "composition",
+      label: "类型",
+      value: composition,
+      isDefault: composition === DEFAULT_PRODUCT_COMPOSITION_LABEL,
+    });
+  }
+
+  return tags;
+}
