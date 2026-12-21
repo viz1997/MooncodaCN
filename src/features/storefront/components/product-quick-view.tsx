@@ -235,7 +235,12 @@ export function ProductQuickView() {
                         <span className="font-medium">
                           {product.aiStyles.length} 种 AI 风格
                         </span>{" "}
-                        — Original / Q-Version / 日漫 / 水彩 / 线稿
+                        —{" "}
+                        {product.aiStyles
+                          .slice(0, 3)
+                          .map((style) => style.name)
+                          .join(" / ")}
+                        {product.aiStyles.length > 3 ? " 等" : ""}
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
@@ -370,8 +375,8 @@ export function ProductQuickView() {
                     value="shipping"
                     className="text-sm leading-relaxed text-muted-foreground mt-4 text-pretty"
                   >
-                    工作室手工精修,{product.leadTimeDays} 天内发货。¥99
-                    包邮。 定制商品不支持退货,但工艺问题免费重做。
+                    工作室手工精修,{product.leadTimeDays} 天内发货。¥99 包邮。
+                    定制商品不支持退货,但工艺问题免费重做。
                   </TabsContent>
                 </Tabs>
               </div>
