@@ -2640,6 +2640,7 @@
     },
     "actions": {
       "edit": "编辑",
+      "copyTo": "复制到…",
       "reset": "重置",
       "resetConfirm": "重置这件设计的全部覆盖,回落到代码默认?"
     },
@@ -2670,6 +2671,7 @@
       "empty": "没有设计",
       "loadFailed": "加载失败,请刷新重试",
       "saveSuccess": "已保存,商城立刻生效",
+      "copySuccess": "已复制到目标设计",
       "resetSuccess": "已重置,回落到代码默认",
       "instantEffect": "保存后商城立刻生效,不用重新部署。"
     },
@@ -3419,6 +3421,7 @@
     "actions": {
       "create": "新增案例",
       "edit": "编辑",
+      "duplicate": "复制",
       "enable": "上架",
       "disable": "下架",
       "save": "保存",
@@ -3427,6 +3430,7 @@
     "messages": {
       "loading": "正在读案例…",
       "saveSuccess": "已保存",
+      "duplicateSuccess": "已复制为一条新案例（默认下架）",
       "toggleSuccess": "已改上下架",
       "uploadSuccess": "图传上去了",
       "uploadFailed": "上传失败 —— 看服务端日志",

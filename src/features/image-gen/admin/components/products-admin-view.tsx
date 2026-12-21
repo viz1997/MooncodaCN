@@ -17,6 +17,7 @@ import { App, Badge, Button, Modal } from "antd";
 import {
   AlertTriangle,
   Boxes,
+  Copy,
   Edit,
   Eye,
   Package,
@@ -30,6 +31,7 @@ import { useAction } from "next-safe-action/hooks";
 import { useEffect, useMemo, useState } from "react";
 import {
   deleteProductAdminAction,
+  duplicateProductAdminAction,
   listProductsAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductFormDialog } from "@/features/image-gen/admin/components/product-form-dialog";
@@ -84,6 +86,23 @@ export function ProductsAdminView() {
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const { execute: duplicateProduct, isPending: isDuplicating } = useAction(
+    duplicateProductAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        message.success(
+          data?.product
+            ? `已复制为 ${data.product.code}（SKU 可在详情页补齐）`
+            : "已复制商品"
+        );
+        reload();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
+      },
+    }
+  );
 
   const { execute: deleteProduct, isPending: isDeleting } = useAction(
     deleteProductAdminAction,
@@ -363,6 +382,14 @@ export function ProductsAdminView() {
                     <Boxes className="h-3.5 w-3.5" />
                     SKU 管理
                   </Link>
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => duplicateProduct({ code: p.code })}
+                    loading={isDuplicating}
+                    aria-label="复制商品"
+                    icon={<Copy className="h-3.5 w-3.5" />}
+                  />
                   <Button
                     size="small"
                     type="text"

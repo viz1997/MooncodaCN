@@ -43,6 +43,7 @@ import {
   type AdminDesignWriteResult,
   buildAdminDesignRows,
   type DesignDefaultRef,
+  toAdminOverrideValues,
 } from "./design-types";
 
 const withAdminDesignAction = (name: string) =>
@@ -241,22 +242,24 @@ function stylesOrNull(
 /*  读                                                                         */
 /* -------------------------------------------------------------------------- */
 
-export const adminListStorefrontDesignsAction =
-  withAdminDesignAction("list").action(
-    async (): Promise<AdminDesignListResult> => {
-      try {
-        const rows = await listStorefrontDesignOverrides();
-        return { ok: true, rows: buildAdminDesignRows(buildDesignDefaults(), rows) };
-      } catch (error) {
-        const info = describeDbError(error);
-        console.error("[storefront] 读设计级配置失败:", info.message || error);
-        if (info.missingRelation) {
-          return { ok: false, code: "MIGRATION_MISSING" };
-        }
-        return { ok: false, code: "SAVE_FAILED" };
-      }
+export const adminListStorefrontDesignsAction = withAdminDesignAction(
+  "list"
+).action(async (): Promise<AdminDesignListResult> => {
+  try {
+    const rows = await listStorefrontDesignOverrides();
+    return {
+      ok: true,
+      rows: buildAdminDesignRows(buildDesignDefaults(), rows),
+    };
+  } catch (error) {
+    const info = describeDbError(error);
+    console.error("[storefront] 读设计级配置失败:", info.message || error);
+    if (info.missingRelation) {
+      return { ok: false, code: "MIGRATION_MISSING" };
     }
-  );
+    return { ok: false, code: "SAVE_FAILED" };
+  }
+});
 
 /* -------------------------------------------------------------------------- */
 /*  写                                                                         */
@@ -314,6 +317,48 @@ export const adminResetStorefrontDesignAction = withAdminDesignAction("reset")
     } catch (error) {
       const info = describeDbError(error);
       console.error("[storefront] 重置设计级配置失败:", info.message || error);
+      if (info.missingRelation) {
+        return { ok: false, code: "MIGRATION_MISSING" };
+      }
+      return { ok: false, code: "SAVE_FAILED" };
+    }
+
+    revalidatePath(REVALIDATE_PATH, "page");
+    revalidateStorefrontPaths();
+    return { ok: true };
+  });
+
+/**
+ * 把一件设计的覆盖资料复制到另一件设计(2026-12-21)
+ *
+ * 商城的 12 件设计是代码常量里的固定 handle —— 不能凭空新建一件,所以
+ * 「复制」= 把源设计的覆盖配置整份写到目标设计上(覆盖目标的覆盖行)。
+ * 源设计没有覆盖行 ⇒ 没有东西可复制,返回 DESIGN_NOT_FOUND。
+ */
+export const adminCopyStorefrontDesignAction = withAdminDesignAction("copy")
+  .schema(
+    z.object({
+      fromHandle: handleSchema,
+      toHandle: handleSchema,
+    })
+  )
+  .action(async ({ parsedInput }): Promise<AdminDesignWriteResult> => {
+    if (parsedInput.fromHandle === parsedInput.toHandle) {
+      return { ok: false, code: "INVALID_FIELD" };
+    }
+    try {
+      const overrides = await listStorefrontDesignOverrides();
+      const source = overrides.find((o) => o.handle === parsedInput.fromHandle);
+      if (!source) return { ok: false, code: "DESIGN_NOT_FOUND" };
+
+      // 用同一个归一化函数(空串 ⇒ null)把源行整理成 upsert 要的形状
+      await upsertStorefrontDesign({
+        handle: parsedInput.toHandle,
+        ...toAdminOverrideValues(source),
+      });
+    } catch (error) {
+      const info = describeDbError(error);
+      console.error("[storefront] 复制设计级配置失败:", info.message || error);
       if (info.missingRelation) {
         return { ok: false, code: "MIGRATION_MISSING" };
       }

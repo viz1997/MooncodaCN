@@ -25,8 +25,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-
 import { describeDbError } from "@/features/shared/lib/db-error";
+import { duplicateName } from "@/features/shared/lib/duplicate";
 import { normalizeImageRef } from "@/features/showcase/lib/case-apply";
 import { resolveShowcaseImageSrc } from "@/features/showcase/lib/case-image";
 import {
@@ -195,6 +195,68 @@ export const adminSaveShowcaseCaseAction = withAdminShowcaseAction("save")
     } catch (error) {
       const info = describeDbError(error);
       console.error("[showcase] 保存案例失败:", info.message);
+      if (info.missingRelation) {
+        return { ok: false, code: "MIGRATION_MISSING" };
+      }
+      return { ok: false, code: "SAVE_FAILED" };
+    }
+
+    revalidatePath(REVALIDATE_ADMIN_PATH, "page");
+    for (const path of REVALIDATE_STOREFRONT_PATHS) {
+      revalidatePath(path, "page");
+    }
+
+    return { ok: true };
+  });
+
+/* -------------------------------------------------------------------------- */
+/*  写:复制                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 复制一条案例(2026-12-21)
+ *
+ * 新 id 由 saveShowcaseCase(id:null) 内部生成 nanoid,标题加 (副本)。
+ * 点赞数从 0 开始;**默认下架** —— 副本先不露面,工作室改完再上架,
+ * 避免复制一下前台就多出一条完全一样的案例。
+ */
+export const adminDuplicateShowcaseCaseAction = withAdminShowcaseAction(
+  "duplicate"
+)
+  .schema(z.object({ id: z.string().min(1).max(64) }))
+  .action(async ({ parsedInput }): Promise<AdminShowcaseWriteResult> => {
+    let source: Awaited<ReturnType<typeof getShowcaseCaseById>>;
+    try {
+      source = await getShowcaseCaseById(parsedInput.id);
+    } catch (error) {
+      const info = describeDbError(error);
+      console.error("[showcase] 读案例失败:", info.message);
+      if (info.missingRelation) {
+        return { ok: false, code: "MIGRATION_MISSING" };
+      }
+      return { ok: false, code: "SAVE_FAILED" };
+    }
+    if (!source) return { ok: false, code: "CASE_NOT_FOUND" };
+
+    try {
+      await saveShowcaseCase({
+        id: null,
+        title: duplicateName(source.title, 120),
+        titleEn: source.titleEn,
+        description: source.description,
+        descriptionEn: source.descriptionEn,
+        coverUrl: source.coverUrl,
+        beforeImageUrl: source.beforeImageUrl,
+        authorName: source.authorName,
+        productTypeCode: source.productTypeCode,
+        productHandle: source.productHandle,
+        likes: 0,
+        sortOrder: source.sortOrder,
+        isActive: false,
+      });
+    } catch (error) {
+      const info = describeDbError(error);
+      console.error("[showcase] 复制案例失败:", info.message);
       if (info.missingRelation) {
         return { ok: false, code: "MIGRATION_MISSING" };
       }

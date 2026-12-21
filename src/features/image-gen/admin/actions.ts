@@ -33,6 +33,7 @@ import { getCatalogDictionaryFresh } from "@/features/image-gen/lib/catalog-dict
 import {
   createEffectInDb,
   deleteEffectInDb,
+  findEffectInDb,
   getEffectsFromDb,
   updateEffectInDb,
 } from "@/features/image-gen/lib/db-effects";
@@ -75,6 +76,7 @@ import type {
 } from "@/features/image-gen/lib/product-effect-types";
 import { PROMPT_SCENE_LABELS } from "@/features/image-gen/lib/product-effect-types";
 import { describeDbError } from "@/features/shared/lib/db-error";
+import { duplicateName } from "@/features/shared/lib/duplicate";
 import { adminAction } from "@/lib/safe-action";
 
 const withImageGenAdminAction = (name: string) =>
@@ -254,6 +256,39 @@ export const createProductEffectAdminAction = withImageGenAdminAction(
     };
 
     const created = await createEffectInDb(effect);
+    revalidatePath("/admin/product-effects");
+    return { effect: created };
+  });
+
+/**
+ * 复制产品效果模板(2026-12-21)
+ *
+ * 生成新的 mask_… id、名字加 (副本);用量统计与版本历史清零,
+ * 其余配置(promptTemplateId / allowed* / productLineIds 等)原样复制。
+ */
+export const duplicateProductEffectAdminAction = withImageGenAdminAction(
+  "duplicateProductEffect"
+)
+  .schema(z.object({ maskId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const source = await findEffectInDb(parsedInput.maskId);
+    if (!source) throw new Error("效果模板不存在");
+
+    const now = new Date().toISOString();
+    const copy: ProductEffect = {
+      ...source,
+      maskId: `mask_${Date.now()}_${nanoid(6)}`,
+      name: duplicateName(source.name),
+      prompt: "", // prompt 仍以 promptTemplate.prompt 为准
+      versions: [],
+      usageCount: 0,
+      successRate: 0,
+      avgDuration: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const created = await createEffectInDb(copy);
     revalidatePath("/admin/product-effects");
     return { effect: created };
   });
@@ -652,6 +687,32 @@ export const createProductLineAdminAction = withImageGenAdminAction(
   });
 
 /**
+ * 复制产品线(2026-12-21) —— 新 pl_ id + 名字加 (副本),规格/定价原样复制
+ */
+export const duplicateProductLineAdminAction = withImageGenAdminAction(
+  "duplicateProductLine"
+)
+  .schema(z.object({ productLineId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const source = await findLineInDb(parsedInput.productLineId);
+    if (!source) throw new Error("产品线不存在");
+
+    const now = new Date().toISOString();
+    const copy: ProductLine = {
+      ...source,
+      productLineId: `pl_${Date.now()}_${nanoid(6)}`,
+      name: duplicateName(source.name),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const created = await createLineInDb(copy);
+    revalidatePath("/admin/product-lines");
+    revalidatePath("/image-gen");
+    return { line: created };
+  });
+
+/**
  * 更新产品线
  */
 export const updateProductLineAdminAction = withImageGenAdminAction(
@@ -954,6 +1015,48 @@ export const createProductAdminAction = withImageGenAdminAction("createProduct")
 
     const created = await createProductInDb(parsedInput);
     if (!created) throw new Error("创建失败");
+
+    revalidatePath("/admin/products");
+    revalidateStorefrontProductPaths();
+    return { product: created };
+  });
+
+/**
+ * 复制商品(2026-12-21)
+ *
+ * 新 code 自动生成(`<原code>C1`,被占用就 C2、C3…),名字加 (副本);
+ * 资料字段原样复制。**SKU 不跟着复制** —— 配件变体码 `variantCode` 是全局唯一
+ * 的,照搬会撞唯一索引。复制完在详情页点「补齐缺失 SKU」即可按字典生成。
+ */
+export const duplicateProductAdminAction = withImageGenAdminAction(
+  "duplicateProduct"
+)
+  .schema(z.object({ code: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const source = await findProductInDb(parsedInput.code);
+    if (!source) throw new Error("商品不存在");
+
+    // 找一个没被占用的新 code(正则要求大写字母/数字开头)
+    let nextCode = `${source.code}C1`;
+    for (let i = 2; await findProductInDb(nextCode); i += 1) {
+      nextCode = `${source.code}C${i}`;
+      if (i > 999) throw new Error("找不到可用的新商品码");
+    }
+
+    const created = await createProductInDb({
+      code: nextCode,
+      name: duplicateName(source.name),
+      nameEn: source.nameEn,
+      category: source.category,
+      description: source.description,
+      coverUrl: source.coverUrl,
+      basePriceCents: source.basePriceCents,
+      leadTimeDays: source.leadTimeDays,
+      accent: source.accent,
+      status: source.status,
+      sortOrder: source.sortOrder,
+    });
+    if (!created) throw new Error("复制失败");
 
     revalidatePath("/admin/products");
     revalidateStorefrontProductPaths();

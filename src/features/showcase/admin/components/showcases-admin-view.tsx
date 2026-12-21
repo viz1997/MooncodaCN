@@ -42,6 +42,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+  Copy,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -56,6 +57,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { PRODUCT_TYPES } from "@/features/gpt-image/lib/product-catalog";
 import {
+  adminDuplicateShowcaseCaseAction,
   adminListShowcaseCasesAction,
   adminSaveShowcaseCaseAction,
   adminSetShowcaseCaseActiveAction,
@@ -187,6 +189,23 @@ export function ShowcasesAdminView() {
           return;
         }
         message.success(t("messages.toggleSuccess"));
+        void load();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? t("errors.SAVE_FAILED"));
+      },
+    }
+  );
+
+  const { execute: duplicateCase, isPending: isDuplicating } = useAction(
+    adminDuplicateShowcaseCaseAction,
+    {
+      onSuccess: ({ data }) => {
+        if (data?.ok === false) {
+          message.error(t(`errors.${data.code}`));
+          return;
+        }
+        message.success(t("messages.duplicateSuccess"));
         void load();
       },
       onError: ({ error }) => {
@@ -431,11 +450,20 @@ export function ShowcasesAdminView() {
       {
         title: t("table.actions"),
         key: "actions",
-        width: 150,
+        width: 210,
         render: (_, row) => (
           <div className="flex items-center gap-1">
             <Button size="small" type="text" onClick={() => startEdit(row)}>
               {t("actions.edit")}
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              loading={isDuplicating}
+              icon={<Copy className="h-3.5 w-3.5" />}
+              onClick={() => duplicateCase({ id: row.id })}
+            >
+              {t("actions.duplicate")}
             </Button>
             <Button
               size="small"
@@ -457,7 +485,7 @@ export function ShowcasesAdminView() {
         ),
       },
     ],
-    [isToggling, setActive, startEdit, t]
+    [duplicateCase, isDuplicating, isToggling, setActive, startEdit, t]
   );
 
   /* ------------------------------------------------------------ 渲染 ------ */

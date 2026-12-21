@@ -12,6 +12,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { duplicateName } from "@/features/shared/lib/duplicate";
 import { getResolvedShopAdminSettings } from "@/features/shop-effect-records/lib/settings-store";
 import { adminAction } from "@/lib/safe-action";
 
@@ -121,6 +122,48 @@ export const adminSaveShopMaskAction = withShopMaskAction("save")
         price: parsedInput.price ?? 0,
         effectSpec: parsedInput.effectSpec,
         status: parsedInput.status,
+      });
+      revalidatePath("/[locale]/admin/shop-masks", "page");
+      return { ok: true, data };
+    } catch (error) {
+      return toFailure(error);
+    }
+  });
+
+/**
+ * 复制商城风格模板(2026-12-21)
+ *
+ * Go 后端没有「按 id 取单条」的接口,先拉列表找到源记录,再以
+ * **不带 id** 的入参调 add —— 新 id 由后端分配。名字加 (副本)。
+ */
+export const adminDuplicateShopMaskAction = withShopMaskAction("duplicate")
+  .schema(z.object({ id: z.string().min(1) }))
+  .action(async ({ parsedInput }): Promise<ShopMaskWriteActionResult> => {
+    const resolved = await requireConfig();
+    if (!resolved.ok) {
+      return { ok: false, code: "NOT_CONFIGURED", message: resolved.message };
+    }
+    try {
+      const list = await listShopMasks(resolved.config);
+      const source = list.find((m) => m.id === parsedInput.id);
+      if (!source) {
+        return {
+          ok: false,
+          code: "BAD_RESPONSE",
+          message: "模板不存在，请刷新后重试",
+        };
+      }
+      const data = await saveShopMask(resolved.config, {
+        // 不带 id ⇒ 走 /v1/mask/service/add,后端分配新 id
+        name: duplicateName(source.name, 200),
+        prompt: source.prompt,
+        description: source.description,
+        config: source.config,
+        thumbnailUrl: source.thumbnailUrl,
+        category: source.category,
+        price: source.price,
+        effectSpec: source.effectSpec,
+        status: source.status,
       });
       revalidatePath("/[locale]/admin/shop-masks", "page");
       return { ok: true, data };

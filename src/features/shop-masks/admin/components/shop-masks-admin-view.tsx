@@ -24,11 +24,12 @@ import {
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ExternalLink, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import {
   adminDeleteShopMaskAction,
+  adminDuplicateShopMaskAction,
   adminListShopMasksAction,
   adminSaveShopMaskAction,
 } from "@/features/shop-masks/admin/actions";
@@ -77,6 +78,7 @@ export function ShopMasksAdminView() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<MaskFormState | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -110,6 +112,24 @@ export function ShopMasksAdminView() {
       thumbnailUrl: mask.thumbnailUrl,
       configText: stringifyMaskConfig(mask.config),
     });
+
+  /** 一键复制 —— 新 id 由 Go 后端分配,复制完刷新列表 */
+  const handleDuplicate = async (id: string) => {
+    if (duplicatingId) return;
+    setDuplicatingId(id);
+    try {
+      const result = await adminDuplicateShopMaskAction({ id });
+      const output = result?.data;
+      if (output?.ok) {
+        message.success("已复制风格模板");
+        await load();
+      } else {
+        message.error(output?.message ?? "复制失败");
+      }
+    } finally {
+      setDuplicatingId(null);
+    }
+  };
 
   const handleSave = async () => {
     if (!form) return;
@@ -225,9 +245,17 @@ export function ShopMasksAdminView() {
     {
       title: "操作",
       key: "actions",
-      width: 150,
+      width: 190,
       render: (_, record) => (
         <div className="flex items-center gap-2">
+          <Button
+            size="small"
+            type="text"
+            onClick={() => handleDuplicate(record.id)}
+            loading={duplicatingId === record.id}
+            aria-label="复制风格模板"
+            icon={<Copy className="h-3.5 w-3.5" />}
+          />
           <Button size="small" onClick={() => openEdit(record)}>
             编辑
           </Button>

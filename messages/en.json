@@ -2639,6 +2639,7 @@
     },
     "actions": {
       "edit": "Edit",
+      "copyTo": "Copy to…",
       "reset": "Reset",
       "resetConfirm": "Reset all overrides for this design back to the code default?"
     },
@@ -2669,6 +2670,7 @@
       "empty": "No designs",
       "loadFailed": "Failed to load — please refresh and retry",
       "saveSuccess": "Saved — the store updates immediately",
+      "copySuccess": "Copied to the target design",
       "resetSuccess": "Reset — back to the code default",
       "instantEffect": "Saves take effect on the store immediately, no redeploy needed."
     },
@@ -3418,6 +3420,7 @@
     "actions": {
       "create": "New case",
       "edit": "Edit",
+      "duplicate": "Duplicate",
       "enable": "Publish",
       "disable": "Unpublish",
       "save": "Save",
@@ -3426,6 +3429,7 @@
     "messages": {
       "loading": "Loading cases…",
       "saveSuccess": "Saved",
+      "duplicateSuccess": "Duplicated as a new case (unpublished by default)",
       "toggleSuccess": "Publish state updated",
       "uploadSuccess": "Image uploaded",
       "uploadFailed": "Upload failed — check the server log",

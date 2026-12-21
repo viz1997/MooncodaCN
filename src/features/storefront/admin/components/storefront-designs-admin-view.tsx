@@ -29,6 +29,7 @@
 import {
   App,
   Button,
+  Dropdown,
   Form,
   Input,
   InputNumber,
@@ -39,7 +40,14 @@ import {
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Check, LayoutGrid, Pencil, RotateCcw, Search } from "lucide-react";
+import {
+  Check,
+  Copy,
+  LayoutGrid,
+  Pencil,
+  RotateCcw,
+  Search,
+} from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useAction } from "next-safe-action/hooks";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -49,6 +57,7 @@ import { ImageUploadInput } from "@/features/image-gen/admin/components/image-up
 import { DesignImagesInput } from "@/features/storefront/admin/components/design-images-input";
 import { DesignSkuSection } from "@/features/storefront/admin/components/design-sku-section";
 import {
+  adminCopyStorefrontDesignAction,
   adminListStorefrontDesignsAction,
   adminResetStorefrontDesignAction,
   adminSaveStorefrontDesignAction,
@@ -119,9 +128,9 @@ export function StorefrontDesignsAdminView() {
 
   /** 搜索 / 状态筛选（对齐商品后台的成熟范式） */
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState<
-    "all" | "active" | "hidden"
-  >("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | "active" | "hidden">(
+    "all"
+  );
 
   /** 效果模板下拉（生图定制用）—— 读一次，所有行共用 */
   const [maskOptions, setMaskOptions] = useState<MaskOption[]>([]);
@@ -190,6 +199,23 @@ export function StorefrontDesignsAdminView() {
         }
         message.success(t("messages.resetSuccess"));
         setExpandedKey(null);
+        void load();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? t("errors.SAVE_FAILED"));
+      },
+    }
+  );
+
+  const { execute: copyDesign, isPending: isCopying } = useAction(
+    adminCopyStorefrontDesignAction,
+    {
+      onSuccess: ({ data }) => {
+        if (data?.ok === false) {
+          message.error(t(DESIGN_ERROR_TEXT_KEYS[data.code]));
+          return;
+        }
+        message.success(t("messages.copySuccess"));
         void load();
       },
       onError: ({ error }) => {
@@ -317,7 +343,7 @@ export function StorefrontDesignsAdminView() {
       {
         title: t("table.actions"),
         key: "actions",
-        width: 180,
+        width: 260,
         render: (_, row) => (
           <div className="flex items-center gap-1">
             <Button
@@ -332,6 +358,30 @@ export function StorefrontDesignsAdminView() {
             >
               {t("actions.edit")}
             </Button>
+            {row.hasOverride ? (
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: (rows ?? [])
+                    .filter((r) => r.handle !== row.handle)
+                    .map((r) => ({
+                      key: r.handle,
+                      label: `${r.title} (${r.handle})`,
+                    })),
+                  onClick: ({ key }) =>
+                    copyDesign({ fromHandle: row.handle, toHandle: key }),
+                }}
+              >
+                <Button
+                  size="small"
+                  type="text"
+                  loading={isCopying}
+                  icon={<Copy className="h-3.5 w-3.5" />}
+                >
+                  {t("actions.copyTo")}
+                </Button>
+              </Dropdown>
+            ) : null}
             {row.hasOverride ? (
               <Popconfirm
                 title={t("actions.resetConfirm")}
@@ -354,7 +404,7 @@ export function StorefrontDesignsAdminView() {
         ),
       },
     ],
-    [isResetting, locale, reset, t]
+    [copyDesign, isCopying, isResetting, locale, reset, rows, t]
   );
 
   /* ------------------------------------------------------------ 渲染 ------ */
@@ -605,247 +655,252 @@ function DesignRowForm(props: {
   return (
     <div className="space-y-5">
       <Form<DesignFormValues>
-      form={form}
-      layout="vertical"
-      requiredMark={false}
-      initialValues={{
-        title: row.override.title ?? "",
-        titleEn: row.override.titleEn ?? "",
-        subtitle: row.override.subtitle ?? "",
-        subtitleEn: row.override.subtitleEn ?? "",
-        description: row.override.description ?? "",
-        thumbnail: row.override.thumbnail ?? "",
-        coverUrl: row.override.coverUrl ?? "",
-        images: row.override.images ?? [],
-        badge: row.override.badge ?? "",
-        leadTimeDays: row.override.leadTimeDays ?? null,
-        sortOrder: row.override.sortOrder ?? null,
-        maskId: row.override.maskId ?? null,
-        styles: (row.override.styles ?? []).map((style) => ({
-          id: style.id,
-          name: style.name ?? "",
-          nameEn: style.nameEn ?? "",
-          surchargeYuan:
-            typeof style.surchargeCents === "number"
-              ? style.surchargeCents / 100
-              : 0,
-          maskId: style.maskId ?? undefined,
-        })),
-        hidden: row.override.isActive === false,
-      }}
-      className="max-w-3xl"
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Form.Item
-          name="title"
-          label={t("form.title")}
-          extra={t("form.useDefaultHint", { value: d.title })}
-        >
-          <Input placeholder={d.title} />
-        </Form.Item>
-        <Form.Item
-          name="titleEn"
-          label={t("form.titleEn")}
-          extra={t("form.useDefaultHint", { value: d.titleEn })}
-        >
-          <Input placeholder={d.titleEn} />
-        </Form.Item>
-        <Form.Item
-          name="subtitle"
-          label={t("form.subtitle")}
-          extra={t("form.useDefaultHint", { value: d.subtitle })}
-        >
-          <Input placeholder={d.subtitle} />
-        </Form.Item>
-        <Form.Item
-          name="subtitleEn"
-          label={t("form.subtitleEn")}
-          extra={t("form.useDefaultHint", { value: d.subtitleEn })}
-        >
-          <Input placeholder={d.subtitleEn} />
-        </Form.Item>
-      </div>
-
-      <Form.Item
-        name="description"
-        label={t("form.description")}
-        extra={t("form.useDefaultHint", { value: d.description })}
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        initialValues={{
+          title: row.override.title ?? "",
+          titleEn: row.override.titleEn ?? "",
+          subtitle: row.override.subtitle ?? "",
+          subtitleEn: row.override.subtitleEn ?? "",
+          description: row.override.description ?? "",
+          thumbnail: row.override.thumbnail ?? "",
+          coverUrl: row.override.coverUrl ?? "",
+          images: row.override.images ?? [],
+          badge: row.override.badge ?? "",
+          leadTimeDays: row.override.leadTimeDays ?? null,
+          sortOrder: row.override.sortOrder ?? null,
+          maskId: row.override.maskId ?? null,
+          styles: (row.override.styles ?? []).map((style) => ({
+            id: style.id,
+            name: style.name ?? "",
+            nameEn: style.nameEn ?? "",
+            surchargeYuan:
+              typeof style.surchargeCents === "number"
+                ? style.surchargeCents / 100
+                : 0,
+            maskId: style.maskId ?? undefined,
+          })),
+          hidden: row.override.isActive === false,
+        }}
+        className="max-w-3xl"
       >
-        <Input.TextArea rows={3} maxLength={2000} />
-      </Form.Item>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Form.Item
+            name="title"
+            label={t("form.title")}
+            extra={t("form.useDefaultHint", { value: d.title })}
+          >
+            <Input placeholder={d.title} />
+          </Form.Item>
+          <Form.Item
+            name="titleEn"
+            label={t("form.titleEn")}
+            extra={t("form.useDefaultHint", { value: d.titleEn })}
+          >
+            <Input placeholder={d.titleEn} />
+          </Form.Item>
+          <Form.Item
+            name="subtitle"
+            label={t("form.subtitle")}
+            extra={t("form.useDefaultHint", { value: d.subtitle })}
+          >
+            <Input placeholder={d.subtitle} />
+          </Form.Item>
+          <Form.Item
+            name="subtitleEn"
+            label={t("form.subtitleEn")}
+            extra={t("form.useDefaultHint", { value: d.subtitleEn })}
+          >
+            <Input placeholder={d.subtitleEn} />
+          </Form.Item>
+        </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
         <Form.Item
-          name="thumbnail"
-          label={t("form.thumbnail")}
-          extra={t("form.useDefaultHint", {
-            value: shorten(d.thumbnail),
-          })}
+          name="description"
+          label={t("form.description")}
+          extra={t("form.useDefaultHint", { value: d.description })}
         >
-          <ImageUploadInput folder="product-images" label="缩略图" />
+          <Input.TextArea rows={3} maxLength={2000} />
         </Form.Item>
-        <Form.Item
-          name="coverUrl"
-          label={t("form.coverUrl")}
-          extra={t("form.useDefaultHint", { value: shorten(d.coverUrl) })}
-        >
-          <ImageUploadInput folder="product-images" label="封面图" />
-        </Form.Item>
-      </div>
 
-      <Form.Item
-        name="images"
-        label={t("form.images")}
-        extra={t("form.imagesHint", { count: d.images.length })}
-      >
-        <DesignImagesInput />
-      </Form.Item>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Form.Item
+            name="thumbnail"
+            label={t("form.thumbnail")}
+            extra={t("form.useDefaultHint", {
+              value: shorten(d.thumbnail),
+            })}
+          >
+            <ImageUploadInput folder="product-images" label="缩略图" />
+          </Form.Item>
+          <Form.Item
+            name="coverUrl"
+            label={t("form.coverUrl")}
+            extra={t("form.useDefaultHint", { value: shorten(d.coverUrl) })}
+          >
+            <ImageUploadInput folder="product-images" label="封面图" />
+          </Form.Item>
+        </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
         <Form.Item
-          name="badge"
-          label={t("form.badge")}
-          extra={t("form.useDefaultHint", {
-            value: d.badge || t("form.none"),
-          })}
+          name="images"
+          label={t("form.images")}
+          extra={t("form.imagesHint", { count: d.images.length })}
         >
-          <Input placeholder={d.badge} />
+          <DesignImagesInput />
         </Form.Item>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Form.Item
+            name="badge"
+            label={t("form.badge")}
+            extra={t("form.useDefaultHint", {
+              value: d.badge || t("form.none"),
+            })}
+          >
+            <Input placeholder={d.badge} />
+          </Form.Item>
+          <Form.Item
+            name="leadTimeDays"
+            label={t("form.leadTimeDays")}
+            extra={t("form.useDefaultHint", {
+              value: String(d.leadTimeDays),
+            })}
+          >
+            <InputNumber
+              min={0}
+              max={365}
+              className="w-full"
+              placeholder={String(d.leadTimeDays)}
+            />
+          </Form.Item>
+          <Form.Item
+            name="sortOrder"
+            label={t("form.sortOrder")}
+            extra={t("form.sortOrderHint")}
+          >
+            <InputNumber min={0} max={100000} className="w-full" />
+          </Form.Item>
+        </div>
+
+        {/* 生图定制用的默认效果模板（maskId） */}
         <Form.Item
-          name="leadTimeDays"
-          label={t("form.leadTimeDays")}
-          extra={t("form.useDefaultHint", {
-            value: String(d.leadTimeDays),
-          })}
+          name="maskId"
+          label="默认效果模板（生图定制）"
+          extra="下面没单独配风格的，走这个默认模板。留空 = 用商品自带的 AI 风格。"
         >
-          <InputNumber
-            min={0}
-            max={365}
-            className="w-full"
-            placeholder={String(d.leadTimeDays)}
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            options={maskOptions}
+            placeholder="不指定（用默认 AI 风格）"
           />
         </Form.Item>
-        <Form.Item name="sortOrder" label={t("form.sortOrder")} extra={t("form.sortOrderHint")}>
-          <InputNumber min={0} max={100000} className="w-full" />
-        </Form.Item>
-      </div>
 
-      {/* 生图定制用的默认效果模板（maskId） */}
-      <Form.Item
-        name="maskId"
-        label="默认效果模板（生图定制）"
-        extra="下面没单独配风格的，走这个默认模板。留空 = 用商品自带的 AI 风格。"
-      >
-        <Select
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          options={maskOptions}
-          placeholder="不指定（用默认 AI 风格）"
-        />
-      </Form.Item>
-
-      {/* 这件商品自己的风格列表 —— 自由填写，每个风格对应一个效果模板 */}
-      <div className="rounded-md border p-2.5">
-        <p className="mb-1.5 text-xs font-medium">风格（这件商品自己的）</p>
-        <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">
-          风格名自己填（例如「写实」「Q版」「金属浮雕」）；「加价」按元填（0 =
-          不加价，结算按它算钱）；「效果模板」决定这个风格用哪套提示词
-          （不填就用上面的「默认效果模板」，建议每个风格都配）。不配 = 商城用全局默认的风格列表。
-        </p>
-        <Form.List name="styles">
-          {(fields, { add, remove }) => (
-            <div className="space-y-2">
-              {fields.map((field, index) => (
-                <div
-                  key={field.key}
-                  className="grid grid-cols-1 gap-2 rounded border bg-muted/20 p-2 sm:grid-cols-[1.2fr_0.8fr_1.2fr_auto]"
-                >
-                  <Form.Item
-                    name={[field.name, "name"]}
-                    label={index === 0 ? "风格名" : undefined}
-                    rules={[{ required: true, message: "填一个风格名" }]}
-                    className="!mb-0"
-                  >
-                    <Input placeholder="例如：写实 / Q版 / 金属浮雕" />
-                  </Form.Item>
-                  <Form.Item
-                    name={[field.name, "surchargeYuan"]}
-                    label={index === 0 ? "加价（元）" : undefined}
-                    className="!mb-0"
-                  >
-                    <InputNumber
-                      min={0}
-                      max={100000}
-                      step={1}
-                      className="w-full"
-                      placeholder="0"
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    name={[field.name, "maskId"]}
-                    label={index === 0 ? "效果模板" : undefined}
-                    className="!mb-0"
-                  >
-                    <Select
-                      allowClear
-                      showSearch
-                      optionFilterProp="label"
-                      options={maskOptions}
-                      placeholder="用默认效果模板"
-                    />
-                  </Form.Item>
-                  <Form.Item name={[field.name, "id"]} hidden>
-                    <Input />
-                  </Form.Item>
-                  <Button
-                    type="text"
-                    danger
-                    onClick={() => remove(field.name)}
-                    className={index === 0 ? "sm:mt-6" : ""}
-                  >
-                    删除
-                  </Button>
-                </div>
-              ))}
-              <Button
-                type="dashed"
-                block
-                onClick={() =>
-                  add({
-                    id: nextStyleId(),
-                    name: "",
-                    surchargeYuan: 0,
-                    maskId: undefined,
-                  })
-                }
-              >
-                + 添加风格
-              </Button>
-            </div>
-          )}
-        </Form.List>
-      </div>
-
-      {/* 下架开关 */}
-      <div className="mb-3 flex items-center justify-between gap-4 rounded-md bg-muted/40 px-3 py-2">
-        <div>
-          <p className="text-xs font-medium">{t("form.hidden")}</p>
-          <p className="text-[11px] text-muted-foreground">
-            {t("form.hiddenHint")}
+        {/* 这件商品自己的风格列表 —— 自由填写，每个风格对应一个效果模板 */}
+        <div className="rounded-md border p-2.5">
+          <p className="mb-1.5 text-xs font-medium">风格（这件商品自己的）</p>
+          <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">
+            风格名自己填（例如「写实」「Q版」「金属浮雕」）；「加价」按元填（0 =
+            不加价，结算按它算钱）；「效果模板」决定这个风格用哪套提示词
+            （不填就用上面的「默认效果模板」，建议每个风格都配）。不配 =
+            商城用全局默认的风格列表。
           </p>
+          <Form.List name="styles">
+            {(fields, { add, remove }) => (
+              <div className="space-y-2">
+                {fields.map((field, index) => (
+                  <div
+                    key={field.key}
+                    className="grid grid-cols-1 gap-2 rounded border bg-muted/20 p-2 sm:grid-cols-[1.2fr_0.8fr_1.2fr_auto]"
+                  >
+                    <Form.Item
+                      name={[field.name, "name"]}
+                      label={index === 0 ? "风格名" : undefined}
+                      rules={[{ required: true, message: "填一个风格名" }]}
+                      className="!mb-0"
+                    >
+                      <Input placeholder="例如：写实 / Q版 / 金属浮雕" />
+                    </Form.Item>
+                    <Form.Item
+                      name={[field.name, "surchargeYuan"]}
+                      label={index === 0 ? "加价（元）" : undefined}
+                      className="!mb-0"
+                    >
+                      <InputNumber
+                        min={0}
+                        max={100000}
+                        step={1}
+                        className="w-full"
+                        placeholder="0"
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name={[field.name, "maskId"]}
+                      label={index === 0 ? "效果模板" : undefined}
+                      className="!mb-0"
+                    >
+                      <Select
+                        allowClear
+                        showSearch
+                        optionFilterProp="label"
+                        options={maskOptions}
+                        placeholder="用默认效果模板"
+                      />
+                    </Form.Item>
+                    <Form.Item name={[field.name, "id"]} hidden>
+                      <Input />
+                    </Form.Item>
+                    <Button
+                      type="text"
+                      danger
+                      onClick={() => remove(field.name)}
+                      className={index === 0 ? "sm:mt-6" : ""}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="dashed"
+                  block
+                  onClick={() =>
+                    add({
+                      id: nextStyleId(),
+                      name: "",
+                      surchargeYuan: 0,
+                      maskId: undefined,
+                    })
+                  }
+                >
+                  + 添加风格
+                </Button>
+              </div>
+            )}
+          </Form.List>
         </div>
-        <Form.Item name="hidden" noStyle valuePropName="checked">
-          <Switch />
-        </Form.Item>
-      </div>
 
-      <div className="mt-3 flex items-center gap-2">
-        <Button type="primary" loading={isPending} onClick={submit}>
-          {isPending ? t("form.saving") : t("form.save")}
-        </Button>
-        <Button onClick={onCancel}>{t("form.cancel")}</Button>
-      </div>
+        {/* 下架开关 */}
+        <div className="mb-3 flex items-center justify-between gap-4 rounded-md bg-muted/40 px-3 py-2">
+          <div>
+            <p className="text-xs font-medium">{t("form.hidden")}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {t("form.hiddenHint")}
+            </p>
+          </div>
+          <Form.Item name="hidden" noStyle valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </div>
+
+        <div className="mt-3 flex items-center gap-2">
+          <Button type="primary" loading={isPending} onClick={submit}>
+            {isPending ? t("form.saving") : t("form.save")}
+          </Button>
+          <Button onClick={onCancel}>{t("form.cancel")}</Button>
+        </div>
       </Form>
 
       {/* 这张设计所属型号的 SKU 价格（型号级，复用商品后台的 action） */}

@@ -14,6 +14,7 @@ import { adminAction } from "@/lib/safe-action";
 import {
   createTemplate as createTemplateSvc,
   deleteTemplate as deleteTemplateSvc,
+  duplicateTemplateInDb,
   toggleTemplateActive as toggleTemplateActiveSvc,
   updateTemplate as updateTemplateSvc,
 } from "../lib/admin-services";
@@ -30,6 +31,17 @@ export const createTemplateAction = withTemplateAction("create")
       ...parsedInput,
       coverUrl: parsedInput.coverUrl ?? null,
     });
+    revalidatePath("/admin/prompt-templates");
+    revalidateTag("admin-templates", "max");
+    revalidateTag("templates", "max");
+    return { template };
+  });
+
+/** 复制模板 —— 名字加 (副本),新 id,其余配置原样 */
+export const duplicateTemplateAction = withTemplateAction("duplicate")
+  .schema(z.object({ id: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const template = await duplicateTemplateInDb(parsedInput.id);
     revalidatePath("/admin/prompt-templates");
     revalidateTag("admin-templates", "max");
     revalidateTag("templates", "max");

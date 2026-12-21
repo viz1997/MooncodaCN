@@ -25,6 +25,7 @@ import {
   Box,
   CheckCircle2,
   Clock,
+  Copy,
   Cpu,
   DollarSign,
   ExternalLink,
@@ -299,6 +300,22 @@ function ProviderDetailDialog({
         </span>
       }
       footer={[
+        <Button
+          key="copy"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(
+                JSON.stringify(provider, null, 2)
+              );
+              message.success("已复制引擎配置 JSON");
+            } catch {
+              message.error("复制失败，请手动复制");
+            }
+          }}
+          icon={<Copy className="h-4 w-4" />}
+        >
+          复制配置
+        </Button>,
         <Button
           key="config"
           onClick={() =>

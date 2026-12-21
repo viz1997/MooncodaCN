@@ -22,6 +22,7 @@
 import { App, Badge, Button, Modal, Segmented, Select } from "antd";
 import {
   CheckCircle2,
+  Copy,
   Edit,
   Eye,
   Layers,
@@ -36,6 +37,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import {
   deleteProductEffectAdminAction,
+  duplicateProductEffectAdminAction,
   listProductLinesAdminAction,
   updateProductEffectAdminAction,
 } from "@/features/image-gen/admin/actions";
@@ -110,6 +112,21 @@ export function ProductEffectsAdminView({
       },
       onError: ({ error }) => {
         message.error(error.serverError ?? "删除失败");
+      },
+    }
+  );
+
+  const { execute: duplicateEffect, isPending: isDuplicating } = useAction(
+    duplicateProductEffectAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        if (data?.effect) {
+          setEffects((prev) => [data.effect, ...prev]);
+        }
+        message.success("已复制效果模板");
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
       },
     }
   );
@@ -474,6 +491,14 @@ export function ProductEffectsAdminView({
                   >
                     预览
                   </Button>
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => duplicateEffect({ maskId: effect.maskId })}
+                    loading={isDuplicating}
+                    aria-label="复制效果模板"
+                    icon={<Copy className="h-3.5 w-3.5" />}
+                  />
                   <Button
                     size="small"
                     type="text"

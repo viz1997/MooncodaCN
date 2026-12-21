@@ -10,10 +10,19 @@
  */
 
 import { App, Badge, Button, Modal, Pagination, Switch } from "antd";
-import { Eye, EyeOff, FileImage, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Copy,
+  Eye,
+  EyeOff,
+  FileImage,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   deleteTemplateAction,
+  duplicateTemplateAction,
   toggleTemplateActiveAction,
 } from "@/features/gpt-image/actions/templates";
 import {
@@ -38,6 +47,7 @@ export function TemplatesAdminView() {
   );
   const [showPrompt, setShowPrompt] = useState<Record<string, boolean>>({});
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const fetchTemplates = useCallback(
@@ -98,6 +108,21 @@ export function TemplatesAdminView() {
       message.error(e instanceof Error ? e.message : "操作失败");
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleDuplicate = async (tpl: PromptTemplateView) => {
+    if (duplicatingId) return;
+    setDuplicatingId(tpl.id);
+    try {
+      await duplicateTemplateAction({ id: tpl.id });
+      message.success("已复制模板");
+      setPage(1);
+      await fetchTemplates(1, pageSize);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "复制失败");
+    } finally {
+      setDuplicatingId(null);
     }
   };
 
@@ -257,6 +282,14 @@ export function TemplatesAdminView() {
                       </span>
                     </div>
                     <div className="flex gap-1">
+                      <Button
+                        type="text"
+                        size="small"
+                        onClick={() => handleDuplicate(tpl)}
+                        loading={duplicatingId === tpl.id}
+                        aria-label="复制模板"
+                        icon={<Copy className="h-3.5 w-3.5" />}
+                      />
                       <Button
                         type="default"
                         size="small"

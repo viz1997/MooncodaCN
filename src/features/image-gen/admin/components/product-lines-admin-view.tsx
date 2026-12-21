@@ -15,6 +15,7 @@
 
 import { App, Badge, Button, Empty, Modal, Tabs } from "antd";
 import {
+  Copy,
   DollarSign,
   Edit,
   Eye,
@@ -29,6 +30,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import {
   deleteProductLineAdminAction,
+  duplicateProductLineAdminAction,
   listProductLinesAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductLineFormDialog } from "@/features/image-gen/admin/components/product-line-form-dialog";
@@ -366,6 +368,19 @@ export function ProductLinesAdminView() {
     }
   );
 
+  const { execute: duplicateLine, isPending: isDuplicating } = useAction(
+    duplicateProductLineAdminAction,
+    {
+      onSuccess: () => {
+        message.success("已复制产品线");
+        reload();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
+      },
+    }
+  );
+
   const categories = useMemo(
     () => Array.from(new Set(lines.map((l) => l.category))),
     [lines]
@@ -596,6 +611,16 @@ export function ProductLinesAdminView() {
                     >
                       查看
                     </Button>
+                    <Button
+                      size="small"
+                      type="text"
+                      onClick={() =>
+                        duplicateLine({ productLineId: p.productLineId })
+                      }
+                      loading={isDuplicating}
+                      aria-label="复制产品线"
+                      icon={<Copy className="h-3.5 w-3.5" />}
+                    />
                     <Button
                       size="small"
                       type="text"

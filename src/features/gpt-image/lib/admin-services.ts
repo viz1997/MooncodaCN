@@ -16,6 +16,7 @@ import {
   defaultSizeForType,
   validateProductSpecWithDictionary,
 } from "@/features/image-gen/lib/catalog-dictionary-validate";
+import { duplicateName } from "@/features/shared/lib/duplicate";
 import { generateOrderToken } from "./generation-service";
 import {
   countCandidateGroups,
@@ -261,6 +262,49 @@ export async function createTemplate(input: {
     .returning();
 
   if (!created) throw new Error("创建模板失败");
+  return created;
+}
+
+/**
+ * 复制提示词模板(2026-12-21)
+ *
+ * 名字加 ` (副本)`,生成新 id,其余字段原样复制。
+ * ⚠️ 走原生 insert 而不是 createTemplate —— createTemplate 不写
+ * allowedSizes / allowedAccessories / styles 三列,漏掉会让副本的
+ * 尺寸/配件/风格配置悄悄丢掉。
+ */
+export async function duplicateTemplateInDb(id: string) {
+  const [source] = await db
+    .select()
+    .from(promptTemplate)
+    .where(eq(promptTemplate.id, id))
+    .limit(1);
+  if (!source) throw new Error("模板不存在");
+
+  const [created] = await db
+    .insert(promptTemplate)
+    .values({
+      id: nanoid(),
+      name: duplicateName(source.name, 100),
+      description: source.description,
+      prompt: source.prompt,
+      variables: source.variables,
+      model: source.model,
+      price: source.price,
+      size: source.size,
+      candidateCount: source.candidateCount,
+      coverUrl: source.coverUrl,
+      referenceImageUrl: source.referenceImageUrl,
+      isActive: source.isActive,
+      outputMode: source.outputMode,
+      productTypeCode: source.productTypeCode,
+      allowedSizes: source.allowedSizes,
+      allowedAccessories: source.allowedAccessories,
+      styles: source.styles,
+    })
+    .returning();
+
+  if (!created) throw new Error("复制模板失败");
   return created;
 }
 
