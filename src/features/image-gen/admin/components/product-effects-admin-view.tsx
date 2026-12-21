@@ -51,6 +51,7 @@ import {
   type ProductLine,
 } from "@/features/image-gen/lib/product-effect-types";
 import { MOCK_PRODUCT_LINES } from "@/features/image-gen/lib/product-lines-mock";
+import { productStyleTags } from "@/features/image-gen/lib/product-style";
 import { cn } from "@/lib/utils";
 
 interface ProductEffectsAdminViewProps {
@@ -408,6 +409,25 @@ export function ProductEffectsAdminView({
                         +{effect.variables.length - 4}
                       </span>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {/* 四维风格（2026-12-21）：与商品同名字段一致的标签 */}
+                {productStyleTags(effect).length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                    {productStyleTags(effect).map((tag) => (
+                      <span
+                        key={tag.key}
+                        className={cn(
+                          "rounded border px-1 py-0.5",
+                          tag.isDefault
+                            ? "border-dashed border-muted-foreground/40 text-muted-foreground"
+                            : "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                        )}
+                      >
+                        {tag.label} {tag.value}
+                      </span>
+                    ))}
                   </div>
                 ) : null}
 

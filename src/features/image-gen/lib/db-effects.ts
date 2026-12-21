@@ -46,6 +46,11 @@ function mapRowToProductEffect(row: ProductEffectRow): ProductEffect {
     allowedColors: parseJsonStringArray(row.allowedColors),
     // 2026-09-10：引用 prompt_template.id（生成时优先取 prompt_template.prompt）
     promptTemplateId: row.promptTemplateId ?? null,
+    // 2026-12-21：效果模板的四维风格（与 product 同名字段同取值）
+    styleKind: row.styleKind,
+    artStyle: row.artStyle,
+    theme: row.theme,
+    composition: row.composition,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -106,6 +111,11 @@ function mapProductEffectToRow(
     allowedColors: serializeJsonStringArray(effect.allowedColors),
     // 2026-09-10：prompt_template_id 引用（应用层校验，不加 DB FK）
     promptTemplateId: effect.promptTemplateId ?? null,
+    // 2026-12-21：四维风格（空串 / undefined → 默认值）
+    styleKind: effect.styleKind ?? "",
+    artStyle: effect.artStyle ?? "",
+    theme: effect.theme || "normal",
+    composition: effect.composition || "single",
   };
 }
 
@@ -287,6 +297,14 @@ export async function updateEffectInDb(
   // 2026-09-10：prompt_template_id 引用更新
   if (updates.promptTemplateId !== undefined)
     updateData.promptTemplateId = updates.promptTemplateId ?? null;
+  // 2026-12-21：四维风格更新
+  if (updates.styleKind !== undefined)
+    updateData.styleKind = updates.styleKind ?? "";
+  if (updates.artStyle !== undefined)
+    updateData.artStyle = updates.artStyle ?? "";
+  if (updates.theme !== undefined) updateData.theme = updates.theme || "normal";
+  if (updates.composition !== undefined)
+    updateData.composition = updates.composition || "single";
 
   await db
     .update(productEffect)

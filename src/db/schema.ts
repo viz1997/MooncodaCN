@@ -931,6 +931,18 @@ export const productEffect = pgTable("product_effect", {
    * - ["brown","black"] → 只允许棕/黑
    */
   allowedColors: text("allowed_colors"),
+  /**
+   * 2026-12-21：效果模板对应的商品风格四维（与 product 表同名字段取值一致）。
+   * 空串 / 默认值 = 未设置，老效果模板迁移后行为不变。
+   * - styleKind: 全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣
+   * - artStyle: 写实 / Q版
+   * - theme: 默认 normal（普通）
+   * - composition: 默认 single（单人）
+   */
+  styleKind: text("style_kind").notNull().default(""),
+  artStyle: text("art_style").notNull().default(""),
+  theme: text("theme").notNull().default("normal"),
+  composition: text("composition").notNull().default("single"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

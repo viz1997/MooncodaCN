@@ -209,6 +209,11 @@ const productEffectFormSchema = z.object({
    * 2026-09-14：移除本地 prompt 兜底（promptTemplateId 必填 → 一定有值）。
    */
   promptTemplateId: z.string().min(1),
+  // 2026-12-21：效果模板的四维风格（取值见 product-style.ts，与 product 表同名字段一致）
+  styleKind: z.string().default(""),
+  artStyle: z.string().default(""),
+  theme: z.string().default("normal"),
+  composition: z.string().default("single"),
   // 2026-09-14：删除 versions[] 字段 —— 生成时不读 productEffect.versions[]（仅 promptTemplate.prompt 生效），
   // form UI 已移除「新增版本」入口，schema 同步收口，避免 admin 通过其它途径塞脏数据。
 });
@@ -259,6 +264,11 @@ export const createProductEffectAdminAction = withImageGenAdminAction(
       allowedColors: parsedInput.allowedColors ?? undefined,
       // 2026-09-10：引用 prompt_template.id（生成时优先取 promptTemplate.prompt）
       promptTemplateId: parsedInput.promptTemplateId ?? null,
+      // 2026-12-21：四维风格
+      styleKind: parsedInput.styleKind,
+      artStyle: parsedInput.artStyle,
+      theme: parsedInput.theme,
+      composition: parsedInput.composition,
     };
 
     const created = await createEffectInDb(effect);
@@ -321,6 +331,14 @@ export const updateProductEffectAdminAction = withImageGenAdminAction(
     // 2026-09-12：改为必填（已在校验拦截）；update 仅支持修改引用模板
     if (updates.promptTemplateId !== undefined)
       updatePayload.promptTemplateId = updates.promptTemplateId ?? null;
+    // 2026-12-21：四维风格更新
+    if (updates.styleKind !== undefined)
+      updatePayload.styleKind = updates.styleKind;
+    if (updates.artStyle !== undefined)
+      updatePayload.artStyle = updates.artStyle;
+    if (updates.theme !== undefined) updatePayload.theme = updates.theme;
+    if (updates.composition !== undefined)
+      updatePayload.composition = updates.composition;
     // 2026-09-14：删除 updates.versions 处理（schema 已无 versions 字段）。
 
     const updated = await updateEffectInDb(maskId, updatePayload);

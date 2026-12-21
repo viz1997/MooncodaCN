@@ -488,6 +488,11 @@ interface EffectPlan {
   allowed_accessories: null;
   allowed_capabilities: null;
   allowed_colors: null;
+  /** 2026-12-21：四维风格（与对应商品一致） */
+  style_kind: string;
+  art_style: string;
+  theme: string;
+  composition: string;
 }
 
 interface ProductPlan {
@@ -624,6 +629,10 @@ function buildPlans(templateRows: BaseTemplateRow[]) {
             allowed_accessories: null,
             allowed_capabilities: null,
             allowed_colors: null,
+            style_kind: kind.key,
+            art_style: art.key,
+            theme: theme.key,
+            composition: comp.key,
           });
 
           products.push({
@@ -742,9 +751,9 @@ async function insertEffect(c: Client, e: EffectPlan) {
         config, scene, versions, price, status, usage_count, success_rate,
         avg_duration, author, product_line_ids, product_type_code,
         prompt_template_id, allowed_sizes, allowed_accessories,
-        allowed_capabilities, allowed_colors)
+        allowed_capabilities, allowed_colors, style_kind, art_style, theme, composition)
      VALUES ($1,$2,$3,$4,$5,$6,$7::json,$8,$9::json,$10::prompt_scene,$11::json,$12,$13::product_effect_status,
-             $14,$15,$16,$17,$18::json,$19,$20,$21,$22,$23,$24)
+             $14,$15,$16,$17,$18::json,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
      ON CONFLICT (id) DO NOTHING`,
     [
       e.id,
@@ -771,6 +780,10 @@ async function insertEffect(c: Client, e: EffectPlan) {
       e.allowed_accessories,
       e.allowed_capabilities,
       e.allowed_colors,
+      e.style_kind,
+      e.art_style,
+      e.theme,
+      e.composition,
     ]
   );
 }
@@ -833,7 +846,8 @@ async function verify(c: Client, plans: ReturnType<typeof buildPlans>) {
     `SELECT id, name, category, description, prompt, model, config, scene, status,
             price, product_type_code, prompt_template_id, preview_url,
             allowed_sizes, allowed_accessories, allowed_capabilities, allowed_colors,
-            product_line_ids, variables, versions
+            product_line_ids, variables, versions,
+            style_kind, art_style, theme, composition
        FROM product_effect WHERE id = ANY($1);`,
     [effIds]
   );
@@ -876,6 +890,17 @@ async function verify(c: Client, plans: ReturnType<typeof buildPlans>) {
       errors.push(`效果 variables 非空 ${e.id}`);
     if (JSON.stringify(row.versions) !== "[]")
       errors.push(`效果 versions 非空 ${e.id}`);
+    for (const key of [
+      "style_kind",
+      "art_style",
+      "theme",
+      "composition",
+    ] as const) {
+      if (row[key] !== e[key])
+        errors.push(
+          `效果 ${e.id}.${key} 不一致: ${String(row[key])} != ${String(e[key])}`
+        );
+    }
   }
 
   // 商品
@@ -984,10 +1009,25 @@ async function main() {
       for (const t of newTemplates) await insertTemplate(c, t);
       for (const e of effects) await insertEffect(c, e);
       for (const p of products) await insertProduct(c, p);
+      // 幂等回填：已存在的效果模板从关联商品补齐四维风格（含老效果模板）
+      await c.query(
+        `UPDATE product_effect e
+            SET style_kind = p.style_kind,
+                art_style = p.art_style,
+                theme = p.theme,
+                composition = p.composition,
+                updated_at = now()
+           FROM product p
+          WHERE p.effect_template_id = e.id
+            AND (e.style_kind IS DISTINCT FROM p.style_kind
+              OR e.art_style IS DISTINCT FROM p.art_style
+              OR e.theme IS DISTINCT FROM p.theme
+              OR e.composition IS DISTINCT FROM p.composition)`
+      );
       const errors = await verify(c, plans);
       if (errors.length > 0) {
         console.error("校验失败（将回滚）：");
-        for (const err of errors.slice(0, 30)) console.error("  - " + err);
+        for (const err of errors.slice(0, 30)) console.error(`  - ${err}`);
         throw new Error(`校验失败 ${errors.length} 项`);
       }
       await c.query("COMMIT");

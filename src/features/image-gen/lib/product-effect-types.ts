@@ -116,6 +116,14 @@ export interface ProductEffect {
    * 不加 DB FK（与 productLineIds 一致，应用层校验合法性）
    */
   promptTemplateId?: string | null | undefined;
+  /**
+   * 2026-12-21：效果模板对应的商品风格四维（取值同 product 表）。
+   * 空串 / undefined = 未设置。后台效果模板卡片与编辑表单展示。
+   */
+  styleKind?: string | null | undefined;
+  artStyle?: string | null | undefined;
+  theme?: string | null | undefined;
+  composition?: string | null | undefined;
 }
 
 // ============================================

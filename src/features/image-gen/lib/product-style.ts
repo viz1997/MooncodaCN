@@ -145,10 +145,10 @@ export function productCompositionLabel(
  * 一个都没配 → 返回空串，调用方据此不渲染这一行。
  */
 export function productStyleSummary(product: {
-  styleKind?: string | null;
-  artStyle?: string | null;
-  theme?: string | null;
-  composition?: string | null;
+  styleKind?: string | null | undefined;
+  artStyle?: string | null | undefined;
+  theme?: string | null | undefined;
+  composition?: string | null | undefined;
 }): string {
   const parts: string[] = [];
   const kind = productStyleKindLabel(product.styleKind);
@@ -196,10 +196,10 @@ const DEFAULT_PRODUCT_THEME_LABEL = "普通";
 const DEFAULT_PRODUCT_COMPOSITION_LABEL = "单人";
 
 export function productStyleTags(product: {
-  styleKind?: string | null;
-  artStyle?: string | null;
-  theme?: string | null;
-  composition?: string | null;
+  styleKind?: string | null | undefined;
+  artStyle?: string | null | undefined;
+  theme?: string | null | undefined;
+  composition?: string | null | undefined;
 }): ProductStyleTag[] {
   const tags: ProductStyleTag[] = [];
 
