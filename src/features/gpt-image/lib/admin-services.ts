@@ -4,7 +4,7 @@
  * 供 Server Actions 与 Route Handler 共用。避免在两者之间重复业务逻辑。
  */
 
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, count, desc, eq, type SQL, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 import { db } from "@/db";
@@ -31,22 +31,23 @@ import { type PlatformCode, validatePlatform } from "./product-catalog";
 // 模板服务
 // ============================================
 
-export async function listTemplatesWithCounts() {
-  const templates = await db.query.promptTemplate.findMany({
-    orderBy: [desc(promptTemplate.createdAt)],
-  });
-
-  const counts = await db
+/** 订单数查询 —— 两处模板列表共用 */
+function templateOrderCounts() {
+  return db
     .select({
       templateId: promptOrder.templateId,
       n: sql<number>`count(*)::int`,
     })
     .from(promptOrder)
     .groupBy(promptOrder.templateId);
+}
 
-  const countMap = new Map(counts.map((c) => [c.templateId, c.n]));
-
-  return templates.map((t) => ({
+/** 模板行 → 后台视图 —— 两处列表共用一份字段映射,免得改一处忘一处 */
+function toTemplateView(
+  t: typeof promptTemplate.$inferSelect,
+  countMap: Map<string, number>
+) {
+  return {
     id: t.id,
     name: t.name,
     description: t.description,
@@ -67,7 +68,50 @@ export async function listTemplatesWithCounts() {
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
     orderCount: countMap.get(t.id) ?? 0,
-  }));
+  };
+}
+
+/** 全量模板 + 订单数(下单页的模板下拉等旧调用点仍用这个) */
+export async function listTemplatesWithCounts() {
+  const [templates, counts] = await Promise.all([
+    db.query.promptTemplate.findMany({
+      orderBy: [desc(promptTemplate.createdAt)],
+    }),
+    templateOrderCounts(),
+  ]);
+
+  const countMap = new Map(counts.map((c) => [c.templateId, c.n]));
+  return templates.map((t) => toTemplateView(t, countMap));
+}
+
+/**
+ * 管理端模板列表分页(2026-12-21)
+ *
+ * 每条模板的 prompt 有几 KB,一次把全表吐给浏览器又慢又占内存 ⇒ 只查当页。
+ * 总数单独 count,前端用它算页数。
+ */
+export async function listTemplatesPage({
+  page,
+  pageSize,
+}: {
+  page: number;
+  pageSize: number;
+}) {
+  const [templates, totalRows, counts] = await Promise.all([
+    db.query.promptTemplate.findMany({
+      orderBy: [desc(promptTemplate.createdAt)],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    }),
+    db.select({ n: count() }).from(promptTemplate),
+    templateOrderCounts(),
+  ]);
+
+  const countMap = new Map(counts.map((c) => [c.templateId, c.n]));
+  return {
+    rows: templates.map((t) => toTemplateView(t, countMap)),
+    total: totalRows[0]?.n ?? 0,
+  };
 }
 
 /**

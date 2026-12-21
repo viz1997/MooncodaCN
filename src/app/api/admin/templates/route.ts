@@ -9,18 +9,25 @@ import { headers } from "next/headers";
 import { type NextRequest, NextResponse } from "next/server";
 import {
   createTemplate as createTemplateSvc,
-  listTemplatesWithCounts,
+  listTemplatesPage,
 } from "@/features/gpt-image/lib/admin-services";
+import { normalizeTemplatePage } from "@/features/gpt-image/lib/template-pagination";
 import { promptTemplateSchema } from "@/features/gpt-image/lib/validation";
 import { withApiLogging } from "@/lib/api-logger";
 import { auth } from "@/lib/auth";
 
 const TEMPLATES_TAG = "admin-templates";
 
-/** 带 60s 缓存的模板列表（避免每次都打 Supabase） */
-const cachedListTemplates = unstable_cache(
-  async () => listTemplatesWithCounts(),
-  ["admin-templates-list"],
+/**
+ * 带 60s 缓存的分页模板列表（避免每次都打 Supabase）
+ *
+ * unstable_cache 的 key 含实参 ⇒ 不同 page/pageSize 各缓存一份,
+ * 写操作 revalidateTag 一次全部失效。
+ */
+const cachedListTemplatesPage = unstable_cache(
+  async (page: number, pageSize: number) =>
+    listTemplatesPage({ page, pageSize }),
+  ["admin-templates-page"],
   { revalidate: 60, tags: [TEMPLATES_TAG] }
 );
 
@@ -43,12 +50,22 @@ async function requireAdmin() {
   return null;
 }
 
-async function getHandler() {
+async function getHandler(req: NextRequest) {
   const authError = await requireAdmin();
   if (authError) return authError;
   try {
-    const templates = await cachedListTemplates();
-    return NextResponse.json({ success: true, data: templates });
+    const { page, pageSize } = normalizeTemplatePage(
+      req.nextUrl.searchParams.get("page"),
+      req.nextUrl.searchParams.get("pageSize") ?? undefined
+    );
+    const { rows, total } = await cachedListTemplatesPage(page, pageSize);
+    return NextResponse.json({
+      success: true,
+      data: rows,
+      total,
+      page,
+      pageSize,
+    });
   } catch (err) {
     return NextResponse.json(
       {

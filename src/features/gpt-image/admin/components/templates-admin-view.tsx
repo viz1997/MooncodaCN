@@ -9,14 +9,17 @@
  * - Switch → antd Switch
  */
 
-import { App, Badge, Button, Modal, Switch } from "antd";
+import { App, Badge, Button, Modal, Pagination, Switch } from "antd";
 import { Eye, EyeOff, FileImage, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-
 import {
   deleteTemplateAction,
   toggleTemplateActiveAction,
 } from "@/features/gpt-image/actions/templates";
+import {
+  TEMPLATE_PAGE_SIZE_DEFAULT,
+  templatePageCount,
+} from "@/features/gpt-image/lib/template-pagination";
 import type { PromptTemplateView } from "@/features/gpt-image/lib/types";
 
 import { TemplateFormDialog } from "./template-form-dialog";
@@ -24,6 +27,9 @@ import { TemplateFormDialog } from "./template-form-dialog";
 export function TemplatesAdminView() {
   const { message } = App.useApp();
   const [templates, setTemplates] = useState<PromptTemplateView[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(TEMPLATE_PAGE_SIZE_DEFAULT);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<PromptTemplateView | null>(null);
@@ -34,26 +40,42 @@ export function TemplatesAdminView() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const fetchTemplates = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/admin/templates");
-      const json = await res.json();
-      if (json.success) setTemplates(json.data as PromptTemplateView[]);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchTemplates = useCallback(
+    async (targetPage: number, targetPageSize: number) => {
+      setLoading(true);
+      try {
+        const res = await fetch(
+          `/api/admin/templates?page=${targetPage}&pageSize=${targetPageSize}`
+        );
+        const json = await res.json();
+        if (json.success) {
+          setTemplates(json.data as PromptTemplateView[]);
+          setTotal(
+            typeof json.total === "number" ? json.total : json.data.length
+          );
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    void fetchTemplates();
-  }, [fetchTemplates]);
+    void fetchTemplates(page, pageSize);
+  }, [fetchTemplates, page, pageSize]);
 
   const handleCreate = () => {
     setEditing(null);
     setDialogOpen(true);
+  };
+
+  /** 新建完跳回第一页 —— 新模板 createdAt 最新,一定在第一页 */
+  const handleSaved = () => {
+    setPage(1);
+    void fetchTemplates(1, pageSize);
   };
 
   const handleEdit = (tpl: PromptTemplateView) => {
@@ -71,7 +93,7 @@ export function TemplatesAdminView() {
       });
       if (!res?.data) throw new Error("更新失败");
       message.success(tpl.isActive ? "已禁用" : "已启用");
-      await fetchTemplates();
+      await fetchTemplates(page, pageSize);
     } catch (e) {
       message.error(e instanceof Error ? e.message : "操作失败");
     } finally {
@@ -86,7 +108,10 @@ export function TemplatesAdminView() {
       await deleteTemplateAction({ id: deleteTarget.id });
       message.success("模板已删除");
       setDeleteTarget(null);
-      await fetchTemplates();
+      // 当前页删空了就退回上一页,不然会停在一个空页面上
+      const target = templates.length === 1 && page > 1 ? page - 1 : page;
+      setPage(target);
+      await fetchTemplates(target, pageSize);
     } catch (e) {
       message.error(e instanceof Error ? e.message : "删除失败");
     } finally {
@@ -97,6 +122,10 @@ export function TemplatesAdminView() {
   const togglePrompt = (id: string) => {
     setShowPrompt((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  // 服务端只回当页行,这里只负责算页数 / 夹住当前页
+  const totalPages = templatePageCount(total, pageSize);
+  const currentPage = Math.min(page, totalPages);
 
   return (
     <div className="space-y-4">
@@ -252,11 +281,26 @@ export function TemplatesAdminView() {
         </div>
       )}
 
+      {total > 0 && (
+        <div className="flex justify-end">
+          <Pagination
+            current={currentPage}
+            pageSize={pageSize}
+            total={total}
+            showSizeChanger={false}
+            showTotal={(t, range) =>
+              `${range[0]}-${range[1]} / 共 ${t} 条（第 ${currentPage}/${totalPages} 页）`
+            }
+            onChange={(p) => setPage(p)}
+          />
+        </div>
+      )}
+
       <TemplateFormDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         template={editing}
-        onSaved={fetchTemplates}
+        onSaved={handleSaved}
       />
 
       <Modal
