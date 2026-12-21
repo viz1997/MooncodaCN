@@ -19,6 +19,7 @@
     "db:studio": "drizzle-kit studio",
     "admin:seed": "tsx scripts/seed-default-admin.ts",
     "seed:catalog-dictionary": "tsx scripts/seed-catalog-dictionary.ts",
+    "seed:figurine-templates": "tsx src/scripts/seed-figurine-prompt-templates.ts",
     "backfill:image-job-to-photo": "tsx scripts/backfill-image-job-to-photo.ts",
     "migrate:apply-agent-workbench": "tsx scripts/apply-agent-workbench-migration.ts",
     "migrate:apply-admin-prompt-order-indexes": "tsx scripts/apply-admin-prompt-order-indexes.ts",
