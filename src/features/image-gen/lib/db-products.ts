@@ -33,6 +33,12 @@ import {
   productVariant,
 } from "@/db/schema";
 import { getProductType } from "@/features/gpt-image/lib/product-catalog";
+import type {
+  ProductArtStyle,
+  ProductComposition,
+  ProductStyleKind,
+  ProductTheme,
+} from "@/features/image-gen/lib/product-style";
 import { nextCopyName } from "@/features/shared/lib/duplicate-name";
 import {
   type CatalogDictionary,
@@ -63,6 +69,16 @@ export interface AdminProduct {
   accent: string;
   status: "active" | "inactive";
   sortOrder: number;
+  /** 款式（全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣）；空串 = 未设置 */
+  styleKind: ProductStyleKind | "";
+  /** 画风（写实 / Q版）；空串 = 未设置 */
+  artStyle: ProductArtStyle | "";
+  /** 主题（普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪） */
+  theme: ProductTheme;
+  /** 构图类型（单人 / 双人 / 人宠） */
+  composition: ProductComposition;
+  /** 关联的效果模板 id（= product_effect.id / maskId）；null = 未关联 */
+  effectTemplateId: string | null;
   /** 该商品在 product_accessory_variant 里的行数（admin 侧展示用） */
   accessoryVariantCount: number;
   /** 在售 SKU 数 */
@@ -111,6 +127,11 @@ function mapProductRow(
     accent: row.accent,
     status: row.status,
     sortOrder: row.sortOrder,
+    styleKind: row.styleKind as ProductStyleKind | "",
+    artStyle: row.artStyle as ProductArtStyle | "",
+    theme: row.theme as ProductTheme,
+    composition: row.composition as ProductComposition,
+    effectTemplateId: row.effectTemplateId,
     accessoryVariantCount: stats.accessoryVariantCount,
     totalSkuCount: stats.variants.length,
     activeSkuCount: stats.variants.filter((v) => v.isActive).length,
@@ -285,6 +306,16 @@ export interface ProductInput {
   accent?: string | undefined;
   status?: "active" | "inactive" | undefined;
   sortOrder?: number | undefined;
+  /** 款式（全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣）；空串 = 未设置 */
+  styleKind?: ProductStyleKind | "" | undefined;
+  /** 画风（写实 / Q版）；空串 = 未设置 */
+  artStyle?: ProductArtStyle | "" | undefined;
+  /** 主题（普通 / 生日 / …） */
+  theme?: ProductTheme | undefined;
+  /** 构图类型（单人 / 双人 / 人宠） */
+  composition?: ProductComposition | undefined;
+  /** 关联的效果模板 id（= product_effect.id）；null = 解除关联 */
+  effectTemplateId?: string | null | undefined;
 }
 
 /**
@@ -314,6 +345,11 @@ export async function createProductInDb(
     accent: input.accent ?? "",
     status: input.status ?? "active",
     sortOrder: input.sortOrder ?? 0,
+    styleKind: input.styleKind ?? "",
+    artStyle: input.artStyle ?? "",
+    theme: input.theme ?? "normal",
+    composition: input.composition ?? "single",
+    effectTemplateId: input.effectTemplateId ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -358,6 +394,12 @@ export async function updateProductInDb(
   if (updates.accent !== undefined) data.accent = updates.accent;
   if (updates.status !== undefined) data.status = updates.status;
   if (updates.sortOrder !== undefined) data.sortOrder = updates.sortOrder;
+  if (updates.styleKind !== undefined) data.styleKind = updates.styleKind;
+  if (updates.artStyle !== undefined) data.artStyle = updates.artStyle;
+  if (updates.theme !== undefined) data.theme = updates.theme;
+  if (updates.composition !== undefined) data.composition = updates.composition;
+  if (updates.effectTemplateId !== undefined)
+    data.effectTemplateId = updates.effectTemplateId ?? null;
 
   await db.update(product).set(data).where(eq(product.code, code));
   return findProductInDb(code);
@@ -676,6 +718,9 @@ export async function duplicateProductInDb(code: string): Promise<{
   const now = new Date();
 
   // 1. 商品资料
+  //    `...src` 把款式 / 画风 / 主题 / 构图 / 关联效果模板一起带过去 ——
+  //    副本是「同一款的另一个 SKU 集合」，风格定位当然一样。
+  //    （关联的效果模板**可以**被多个商品引用 —— 它是引用不是拷贝。）
   await db.insert(product).values({
     ...src,
     code: newCode,

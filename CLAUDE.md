@@ -257,7 +257,7 @@ All tables use `text` primary keys with `nanoid()` defaults.
 
 | 表 | 干什么 |
 |---|---|
-| `product` / `product_variant` | 商品目录(本仓库是真理源);`product_variant.sellbase_variant_id` 是同步到 Sellbase 后的载体变体指针 |
+| `product` / `product_variant` | 商品目录(本仓库是真理源);`product_variant.sellbase_variant_id` 是同步到 Sellbase 后的载体变体指针。`product` 上另有 5 列(2026-12-21):`style_kind`(全身手办/半身胸像/全身钥匙扣/半身钥匙扣)、`art_style`(写实/Q版)、`theme`(普通/生日/职业/毕业/婚礼/新年/圣诞节/搞怪)、`composition`(单人/双人/人宠)、`effect_template_id`(= `product_effect.id`,**不建 FK**,应用层校验)—— 迁移脚本 `scripts/apply-product-style-schema.ts`(`pnpm migrate:apply-product-style`),**只加列、不写数据**,跑完线上行为不变 |
 | `cart` / `cart_item` | 车落库(**只有一张车** —— 车里**只有目录商品**,打印服务不进车;cookie 是 `wjp_cart_id`);`cart_item.spec_hash` + `(cart_id, spec_hash)` 唯一索引负责「同规格合并」 |
 | `storefront_order` / `storefront_order_item` | 商城订单事实;`status`(订单状态)和 `payment_status`(支付状态)**分两列**;收款相关列:`payment_channel`(这单走哪个通道)、`provider_order_id`(平台侧单号,回调反查)、`payment_qr_code_url`(微信扫码的 `code_url`)、`payment_url`(支付宝 / Shopify 的跳转地址)、`sellbase_order_id`(旧路,唯一索引)、`paid_at` |
 | `address` | 收货地址簿 —— **必须留在本仓库**,Sellbase 的 `customer.addresses` 只读,没有创建地址的路由 |

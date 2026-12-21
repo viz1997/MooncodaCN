@@ -772,6 +772,12 @@ describe("assembleProductCapabilities —— 商品目录 DB 化(2026-10-21)", (
       basePriceCents: 2100,
       leadTimeDays: 7,
       accent: "",
+      // 2026-12-21：款式 / 画风 / 主题 / 构图 / 关联效果模板
+      styleKind: "",
+      artStyle: "",
+      theme: "normal",
+      composition: "single",
+      effectTemplateId: null,
       status: "active",
       sortOrder: 10,
       createdAt: new Date(),

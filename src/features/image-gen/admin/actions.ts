@@ -11,7 +11,11 @@ import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
-import { promptTemplate, promptTemplatePrice } from "@/db/schema";
+import {
+  productEffect,
+  promptTemplate,
+  promptTemplatePrice,
+} from "@/db/schema";
 import type { ProductCapabilities } from "@/features/gpt-image/lib/product-catalog";
 import type { AdminCatalogErrorCode } from "@/features/image-gen/admin/types";
 import {
@@ -77,6 +81,7 @@ import type {
   PromptScene,
 } from "@/features/image-gen/lib/product-effect-types";
 import { PROMPT_SCENE_LABELS } from "@/features/image-gen/lib/product-effect-types";
+import { productFormSchema } from "@/features/image-gen/lib/product-form";
 import { describeDbError } from "@/features/shared/lib/db-error";
 import { adminAction } from "@/lib/safe-action";
 
@@ -918,25 +923,6 @@ export const deleteExternalApiKeyAdminAction = withImageGenAdminAction(
 // 延迟，保存成功的 toast 里已提示。
 // ============================================
 
-const productFormSchema = z.object({
-  code: z
-    .string()
-    .min(1)
-    // 产品码同时是 SKU 前缀，锁死大写字母 + 数字，避免拼出歧义 SKU
-    .regex(/^[A-Z][A-Z0-9]*$/, "产品码只能是大写字母和数字（如 R / RM / M）"),
-  name: z.string().min(1, "请输入商品名称"),
-  nameEn: z.string().default(""),
-  category: z.string().default("keychain"),
-  description: z.string().default(""),
-  coverUrl: z.union([z.literal(""), z.string().url("封面必须是合法 URL")]),
-  /** 基础价，单位「分」；表单里也是分，展示时才 /100 */
-  basePriceCents: z.number().int().min(0).default(0),
-  leadTimeDays: z.number().int().min(0).max(365).default(7),
-  accent: z.string().default(""),
-  status: z.enum(["active", "inactive"]).default("active"),
-  sortOrder: z.number().int().default(0),
-});
-
 /**
  * 商城那几页也读 DB 的价 —— 后台改完价要清它们的缓存。
  *
@@ -981,6 +967,31 @@ export const getProductAdminAction = withImageGenAdminAction("getProduct")
   });
 
 /**
+ * 归一化并校验「关联效果模板」（2026-12-21）
+ *
+ * - `""` / `null` / `undefined` → `null`（未关联）
+ * - 非空 → 必须在 `product_effect` 里存在，否则抛错
+ *
+ * ## 为什么不建 DB 外键
+ *
+ * `product.effect_template_id` 与 `product_effect.prompt_template_id` 一样
+ * 都不加 FK —— 删效果模板时不该被外键锁死（那个模板可能正被很多商品引用，
+ * 删模板应该是运营的显式动作，不该被 DB 拒绝）。合法性在应用层查。
+ */
+async function normalizeEffectTemplateId(
+  raw: string | null | undefined
+): Promise<string | null> {
+  const id = raw?.trim() || null;
+  if (!id) return null;
+  const found = await db.query.productEffect.findFirst({
+    where: eq(productEffect.id, id),
+    columns: { id: true },
+  });
+  if (!found) throw new Error(`效果模板 ${id} 不存在`);
+  return id;
+}
+
+/**
  * 新建商品。
  *
  * ## code **不再**必须在 `PRODUCT_TYPES` 里（2026-11-14）
@@ -997,7 +1008,14 @@ export const createProductAdminAction = withImageGenAdminAction("createProduct")
     const existing = await findProductInDb(parsedInput.code);
     if (existing) throw new Error(`商品 ${parsedInput.code} 已存在`);
 
-    const created = await createProductInDb(parsedInput);
+    const effectTemplateId = await normalizeEffectTemplateId(
+      parsedInput.effectTemplateId
+    );
+
+    const created = await createProductInDb({
+      ...parsedInput,
+      effectTemplateId,
+    });
     if (!created) throw new Error("创建失败");
 
     revalidatePath("/admin/products");
@@ -1027,7 +1045,15 @@ export const updateProductAdminAction = withImageGenAdminAction("updateProduct")
   .action(async ({ parsedInput }) => {
     // code 是主键不可改，updates 里那份 code 丢掉
     const { code: _ignored, ...updates } = parsedInput.updates;
-    const updated = await updateProductInDb(parsedInput.code, updates);
+    // 关联效果模板：传了就校验（"" / null = 解除关联；undefined = 不动）
+    const effectTemplateId =
+      updates.effectTemplateId === undefined
+        ? undefined
+        : await normalizeEffectTemplateId(updates.effectTemplateId);
+    const updated = await updateProductInDb(parsedInput.code, {
+      ...updates,
+      effectTemplateId,
+    });
     if (!updated) throw new Error("商品不存在");
 
     // 基础价变了 → 重算这个商品已有 SKU 行的绝对价

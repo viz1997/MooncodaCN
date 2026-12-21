@@ -36,6 +36,7 @@ import {
 } from "@/features/image-gen/admin/actions";
 import { ProductFormDialog } from "@/features/image-gen/admin/components/product-form-dialog";
 import type { AdminProduct } from "@/features/image-gen/lib/db-products";
+import { productStyleSummary } from "@/features/image-gen/lib/product-style";
 import {
   EmptyState,
   formatCurrency,
@@ -374,6 +375,26 @@ export function ProductsAdminView() {
                     交期 {p.leadTimeDays} 天
                   </span>
                 </div>
+
+                {/* 2026-12-21：款式 / 画风 / 主题 / 构图类型 */}
+                {productStyleSummary(p) ? (
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="rounded bg-violet-500/10 px-1.5 py-0.5 text-violet-700 dark:text-violet-300">
+                      {productStyleSummary(p)}
+                    </span>
+                    {p.effectTemplateId ? (
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
+                        {p.effectTemplateId}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : p.effectTemplateId ? (
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
+                      {p.effectTemplateId}
+                    </span>
+                  </div>
+                ) : null}
 
                 <div className="flex items-center gap-1.5 pt-1">
                   <Link
