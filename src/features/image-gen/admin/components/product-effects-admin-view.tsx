@@ -22,6 +22,7 @@
 import { App, Badge, Button, Modal, Segmented, Select } from "antd";
 import {
   CheckCircle2,
+  Copy,
   Edit,
   Eye,
   Layers,
@@ -36,6 +37,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import {
   deleteProductEffectAdminAction,
+  duplicateProductEffectAdminAction,
   listProductLinesAdminAction,
   updateProductEffectAdminAction,
 } from "@/features/image-gen/admin/actions";
@@ -142,6 +144,32 @@ export function ProductEffectsAdminView({
     const next = effect.status === "active" ? "inactive" : "active";
     toggleStatus({ maskId: effect.maskId, updates: { status: next } });
   };
+
+  /**
+   * 复制效果模板 —— 副本默认下架；绑定的提示词模板也复制一份（默认停用）。
+   *
+   * ⚠️ 生成时要求「绑的提示词模板是启用的」⇒ 副本上架前，
+   * 得先启用它的提示词模板，再启用效果本身。
+   */
+  const { execute: duplicateEffect, isPending: isDuplicating } = useAction(
+    duplicateProductEffectAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        const created = data?.effect;
+        if (created) {
+          setEffects((prev) => [created, ...prev]);
+        }
+        message.success(
+          data?.copiedPromptTemplate
+            ? `已复制为「${created?.name ?? ""}」（默认下架；提示词模板副本默认停用，需手动启用）`
+            : `已复制为「${created?.name ?? ""}」（默认下架）`
+        );
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
+      },
+    }
+  );
 
   const categories = useMemo(
     () => Array.from(new Set(effects.map((e) => e.category))),
@@ -480,6 +508,15 @@ export function ProductEffectsAdminView({
                     onClick={() => setEditingEffect(effect)}
                     aria-label="编辑"
                     icon={<Edit className="h-3.5 w-3.5" />}
+                  />
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => duplicateEffect({ maskId: effect.maskId })}
+                    loading={isDuplicating}
+                    aria-label="复制"
+                    title="复制效果模板（副本默认下架）"
+                    icon={<Copy className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"

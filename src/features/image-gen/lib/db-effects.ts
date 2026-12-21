@@ -8,8 +8,9 @@ import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { type ProductEffectRow, productEffect } from "@/db/schema";
-
+import { duplicateTemplate } from "@/features/gpt-image/lib/admin-services";
 import type { ProductCapabilities } from "@/features/gpt-image/lib/product-catalog";
+import { nextCopyName } from "@/features/shared/lib/duplicate-name";
 import type { ProductEffect, PromptVariable } from "./product-effect-types";
 
 /**
@@ -328,4 +329,87 @@ export async function deleteEffectInDb(maskId: string): Promise<boolean> {
     .returning();
 
   return result.length > 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  复制（2026-12-21）                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 找一个没被占用的效果 id（maskId）。
+ *
+ * maskId 是主键，也是下单时传的「模板 id」⇒ 必须唯一。
+ * 规则：`badge` ⇒ `badge-copy` ⇒ `badge-copy-2` ⇒ …
+ */
+async function nextEffectMaskId(baseMaskId: string): Promise<string> {
+  const rows = await db.select({ id: productEffect.id }).from(productEffect);
+  const taken = new Set(rows.map((r) => r.id));
+  const root = `${baseMaskId}-copy`;
+  if (!taken.has(root)) return root;
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${root}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${root}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * 复制效果模板（2026-12-21）
+ *
+ * ## 提示词**一起**复制
+ *
+ * 提示词不在 `product_effect` 表里 —— 它在 `prompt_template` 表
+ * （`productEffect.promptTemplateId` 指向它，2026-09-14 起必填）。
+ *
+ * ⇒ 只复制效果、继续指原件 ⇒ 改副本的提示词会改到**原件**头上，
+ * 一不留神两条模板共用一份提示词。所以副本带一份**自己的**提示词模板。
+ *
+ * ## 副本默认停用 / 下架
+ *
+ * - 效果副本：`status = inactive`（不出现在用户端选择里）
+ * - 提示词模板副本：`isActive = false`
+ *
+ * ⚠️ 生成时要求「绑的提示词模板是启用的」（见 submit-image-gen-demo.ts），
+ * 所以副本要上架，得先把它的提示词模板启用、再启用效果本身。
+ */
+export async function duplicateEffectInDb(maskId: string): Promise<{
+  effect: ProductEffect;
+  newMaskId: string;
+  copiedPromptTemplate: boolean;
+}> {
+  const src = await findEffectInDb(maskId);
+  if (!src) throw new Error("效果模板不存在");
+
+  // 提示词模板副本（不复制的话，改副本的提示词会改到原件）
+  let promptTemplateId = src.promptTemplateId ?? null;
+  let copiedPromptTemplate = false;
+  if (promptTemplateId) {
+    const copiedTpl = await duplicateTemplate(promptTemplateId);
+    promptTemplateId = copiedTpl.id;
+    copiedPromptTemplate = true;
+  }
+
+  const newMaskId = await nextEffectMaskId(src.maskId);
+  const all = await getEffectsFromDb();
+  const name = nextCopyName(
+    all.map((e) => e.name),
+    src.name
+  );
+  const now = new Date().toISOString();
+
+  const created = await createEffectInDb({
+    ...src,
+    maskId: newMaskId,
+    name,
+    status: "inactive",
+    // 使用统计是「原件的历史」，不该跟过来
+    usageCount: 0,
+    successRate: 0,
+    avgDuration: 0,
+    promptTemplateId,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return { effect: created, newMaskId, copiedPromptTemplate };
 }

@@ -33,12 +33,14 @@ import { getCatalogDictionaryFresh } from "@/features/image-gen/lib/catalog-dict
 import {
   createEffectInDb,
   deleteEffectInDb,
+  duplicateEffectInDb,
   getEffectsFromDb,
   updateEffectInDb,
 } from "@/features/image-gen/lib/db-effects";
 import {
   createLineInDb,
   deleteLineInDb,
+  duplicateLineInDb,
   findLineInDb,
   getActiveLinesFromDb,
   getLinesFromDb,
@@ -48,6 +50,7 @@ import {
   bulkUpdateVariantsInDb,
   createProductInDb,
   deleteProductInDb,
+  duplicateProductInDb,
   findProductInDb,
   generateVariantsForProductInDb,
   getProductsFromDb,
@@ -339,6 +342,28 @@ export const deleteProductEffectAdminAction = withImageGenAdminAction(
     }
     revalidatePath("/admin/product-effects");
     return { success: true };
+  });
+
+/**
+ * 复制产品效果模板（2026-12-21）
+ *
+ * 副本默认**下架**；它绑定的提示词模板也一起复制一份（默认停用）——
+ * 不复制的话，改副本的提示词会改到原件头上。
+ *
+ * ⚠️ 生成时要求「绑的提示词模板是启用的」⇒ 副本要上架，
+ * 得先启用它的提示词模板，再启用效果本身。
+ */
+export const duplicateProductEffectAdminAction = withImageGenAdminAction(
+  "duplicateProductEffect"
+)
+  .schema(z.object({ maskId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const { effect, newMaskId, copiedPromptTemplate } =
+      await duplicateEffectInDb(parsedInput.maskId);
+
+    revalidatePath("/admin/product-effects");
+    revalidatePath(`/admin/product-effects/${newMaskId}`);
+    return { effect, newMaskId, copiedPromptTemplate };
   });
 
 // ============================================
@@ -713,6 +738,26 @@ export const deleteProductLineAdminAction = withImageGenAdminAction(
     return { success: true };
   });
 
+/**
+ * 复制产品线（2026-12-21）
+ *
+ * 规格 / 报价（spec / pricing）整份跟着复制 —— 这两坨 JSON 是运营最花时间
+ * 手抄的部分。副本默认**草稿**状态，不会出现在用户端选择里。
+ */
+export const duplicateProductLineAdminAction = withImageGenAdminAction(
+  "duplicateProductLine"
+)
+  .schema(z.object({ productLineId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const { line, newProductLineId } = await duplicateLineInDb(
+      parsedInput.productLineId
+    );
+
+    revalidatePath("/admin/product-lines");
+    revalidatePath("/image-gen");
+    return { line, newProductLineId };
+  });
+
 // ============================================
 // 2026-10-12：外部生图 API Key 管理
 // ============================================
@@ -1010,6 +1055,34 @@ export const deleteProductAdminAction = withImageGenAdminAction("deleteProduct")
     revalidatePath("/admin/products");
     revalidateStorefrontProductPaths();
     return { success: true };
+  });
+
+/**
+ * 复制商品（2026-12-21）
+ *
+ * 副本拿到新的商品码（`R` ⇒ `RCOPY` ⇒ `RCOPY2` …），并连带复制：
+ * 尺寸字典行、配件归属行、SKU 行（SKU 按新码重拼）。
+ *
+ * 副本默认**下架**。
+ *
+ * ⚠️ 配件的「颜色 / 尺寸」变体（`product_accessory_variant`）**不能**复制 ——
+ * 它的 `variantCode` 全局唯一 ⇒ 副本的配件变体要在后台自己配一遍。
+ */
+export const duplicateProductAdminAction = withImageGenAdminAction(
+  "duplicateProduct"
+)
+  .schema(z.object({ code: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const {
+      product: created,
+      newCode,
+      variantsCopied,
+    } = await duplicateProductInDb(parsedInput.code);
+
+    revalidatePath("/admin/products");
+    revalidatePath(`/admin/products/${newCode}`);
+    revalidateStorefrontProductPaths();
+    return { product: created, newCode, variantsCopied };
   });
 
 /** 某商品的 SKU 行（含已下架） */

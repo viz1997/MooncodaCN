@@ -14,6 +14,7 @@ import { adminAction } from "@/lib/safe-action";
 import {
   createTemplate as createTemplateSvc,
   deleteTemplate as deleteTemplateSvc,
+  duplicateTemplate as duplicateTemplateSvc,
   toggleTemplateActive as toggleTemplateActiveSvc,
   updateTemplate as updateTemplateSvc,
 } from "../lib/admin-services";
@@ -79,4 +80,21 @@ export const deleteTemplateAction = withTemplateAction("delete")
     revalidateTag("admin-templates", "max");
     revalidateTag("templates", "max");
     return { success: true };
+  });
+
+/**
+ * 复制模板（2026-12-21）
+ *
+ * 副本默认**停用** —— 它是拿来接着改的草稿，
+ * 停用状态不会立刻对外接单。
+ */
+const duplicateTemplateSchema = z.object({ id: z.string().min(1) });
+export const duplicateTemplateAction = withTemplateAction("duplicate")
+  .schema(duplicateTemplateSchema)
+  .action(async ({ parsedInput }) => {
+    const template = await duplicateTemplateSvc(parsedInput.id);
+    revalidatePath("/admin/prompt-templates");
+    revalidateTag("admin-templates", "max");
+    revalidateTag("templates", "max");
+    return { template };
   });

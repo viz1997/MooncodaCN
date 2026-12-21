@@ -15,6 +15,7 @@
 
 import { App, Badge, Button, Empty, Modal, Tabs } from "antd";
 import {
+  Copy,
   DollarSign,
   Edit,
   Eye,
@@ -29,6 +30,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import {
   deleteProductLineAdminAction,
+  duplicateProductLineAdminAction,
   listProductLinesAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductLineFormDialog } from "@/features/image-gen/admin/components/product-line-form-dialog";
@@ -366,6 +368,24 @@ export function ProductLinesAdminView() {
     }
   );
 
+  /** 复制产品线 —— 规格 / 报价整份跟着复制，副本默认草稿 */
+  const { execute: duplicateLine, isPending: isDuplicating } = useAction(
+    duplicateProductLineAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        message.success(
+          `已复制为「${data?.line?.name ?? ""}」（${
+            data?.newProductLineId ?? ""
+          }，默认草稿）`
+        );
+        reload();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
+      },
+    }
+  );
+
   const categories = useMemo(
     () => Array.from(new Set(lines.map((l) => l.category))),
     [lines]
@@ -602,6 +622,17 @@ export function ProductLinesAdminView() {
                       onClick={() => setEditingLine(p)}
                       aria-label="编辑"
                       icon={<Edit className="h-3.5 w-3.5" />}
+                    />
+                    <Button
+                      size="small"
+                      type="text"
+                      onClick={() =>
+                        duplicateLine({ productLineId: p.productLineId })
+                      }
+                      loading={isDuplicating}
+                      aria-label="复制"
+                      title="复制产品线（副本默认草稿）"
+                      icon={<Copy className="h-3.5 w-3.5" />}
                     />
                     <Button
                       size="small"

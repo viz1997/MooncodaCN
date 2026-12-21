@@ -17,6 +17,7 @@ import { App, Badge, Button, Modal } from "antd";
 import {
   AlertTriangle,
   Boxes,
+  Copy,
   Edit,
   Eye,
   Package,
@@ -30,6 +31,7 @@ import { useAction } from "next-safe-action/hooks";
 import { useEffect, useMemo, useState } from "react";
 import {
   deleteProductAdminAction,
+  duplicateProductAdminAction,
   listProductsAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductFormDialog } from "@/features/image-gen/admin/components/product-form-dialog";
@@ -95,6 +97,24 @@ export function ProductsAdminView() {
       },
       onError: ({ error }) => {
         message.error(error.serverError ?? "删除失败");
+      },
+    }
+  );
+
+  /** 复制商品 —— 新商品码（RCOPY…），副本默认下架 */
+  const { execute: duplicateProduct, isPending: isDuplicating } = useAction(
+    duplicateProductAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        message.success(
+          `已复制为「${data?.product?.name ?? ""}」（${
+            data?.newCode ?? ""
+          }，默认下架）`
+        );
+        reload();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
       },
     }
   );
@@ -369,6 +389,15 @@ export function ProductsAdminView() {
                     onClick={() => setEditing(p)}
                     aria-label="编辑"
                     icon={<Edit className="h-3.5 w-3.5" />}
+                  />
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => duplicateProduct({ code: p.code })}
+                    loading={isDuplicating}
+                    aria-label="复制"
+                    title="复制商品（副本默认下架）"
+                    icon={<Copy className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"

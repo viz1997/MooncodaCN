@@ -17,6 +17,7 @@ import {
   type ProductLineRow,
   productLine,
 } from "@/db/schema";
+import { nextCopyName } from "@/features/shared/lib/duplicate-name";
 
 import type {
   ProductLine,
@@ -197,4 +198,66 @@ export async function deleteLineInDb(productLineId: string): Promise<boolean> {
     .where(eq(productLine.productLineId, productLineId))
     .returning();
   return result.length > 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  复制（2026-12-21）                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 找一个没被占用的产品线 id。
+ *
+ * 产品线 id 是主键，还是效果模板 `productLineIds` 里引用的值 ⇒ 必须唯一。
+ * 规则：`badge` ⇒ `badge-copy` ⇒ `badge-copy-2` ⇒ …
+ */
+async function nextLineId(baseId: string): Promise<string> {
+  const rows = await db
+    .select({ productLineId: productLine.productLineId })
+    .from(productLine);
+  const taken = new Set(rows.map((r) => r.productLineId));
+  const root = `${baseId}-copy`;
+  if (!taken.has(root)) return root;
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${root}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${root}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * 复制产品线（2026-12-21）
+ *
+ * 规格（spec）/ 报价（pricing）整份跟着复制 —— 这两坨 JSON 是运营最花时间
+ * 手抄的部分（尺寸区间、阶梯加价、工艺加价）。
+ *
+ * ## 副本默认草稿
+ *
+ * 副本是拿来接着改的草稿 —— `draft` 状态不会出现在用户端选择里。
+ */
+export async function duplicateLineInDb(productLineId: string): Promise<{
+  line: ProductLine;
+  newProductLineId: string;
+}> {
+  const src = await findLineInDb(productLineId);
+  if (!src) throw new Error("产品线不存在");
+
+  const all = await getLinesFromDb();
+  const name = nextCopyName(
+    all.map((l) => l.name),
+    src.name
+  );
+
+  const newProductLineId = await nextLineId(src.productLineId);
+  const now = new Date().toISOString();
+
+  const line = await createLineInDb({
+    ...src,
+    productLineId: newProductLineId,
+    name,
+    status: "draft",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return { line, newProductLineId };
 }

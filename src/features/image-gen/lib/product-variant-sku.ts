@@ -145,6 +145,38 @@ export function variantIdFromSku(sku: string): string {
 }
 
 /**
+ * 把一个 SKU 改成新商品码的版本（复制商品时用）
+ *
+ * 优先「只换掉第一段」（`R-6-LEATHER-BROWN` ⇒ `RCOPY-6-LEATHER-BROWN`）：
+ * 原 SKU 在库里唯一、也人工校对过，按原样换前缀最保险 ——
+ * 用 `buildSku` 重拼的话，配件变体段的「冗余前缀掐除」规则可能把两行
+ * 拼成同一个 SKU（撞全局唯一索引 `product_variant_sku_uniq_idx`）。
+ *
+ * 原 SKU 不是以商品码开头（手工改过的）⇒ 退回 `buildSku` 规范拼法。
+ */
+export function recodedSku(
+  srcSku: string,
+  srcCode: string,
+  newCode: string,
+  fallback: {
+    sizeCode: string;
+    accessoryCode: string;
+    variantCode: string;
+  }
+): string {
+  const prefix = `${srcCode}-`;
+  if (srcSku.toUpperCase().startsWith(prefix)) {
+    return `${newCode}${srcSku.slice(srcCode.length)}`;
+  }
+  return buildSku(
+    newCode,
+    fallback.sizeCode,
+    fallback.accessoryCode,
+    fallback.variantCode
+  );
+}
+
+/**
  * 生成单个产品的全部 SKU 行。
  *
  * 笛卡尔积：sizes × accessories × (该配件的变体)。
