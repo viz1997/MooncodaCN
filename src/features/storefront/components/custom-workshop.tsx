@@ -79,6 +79,10 @@ import { useCart, useCartUi } from "../hooks/use-cart";
 import { useSignInUrl } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
 import { filterStylesByType } from "../lib/figure-matrix";
+import {
+  ImageNormalizeError,
+  normalizeUploadImage,
+} from "../lib/image-normalize";
 import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatInches, formatSizeWithInches } from "../lib/size-format";
 import type {
@@ -454,7 +458,7 @@ export function CustomWorkshop() {
     setTransformError(null);
   }, []);
 
-  const handleFile = (file: File) => {
+  const handleFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
       toast({
         title: "请上传图片",
@@ -477,17 +481,39 @@ export function CustomWorkshop() {
     transformSeqRef.current += 1;
     setIsTransforming(false);
 
+    /**
+     * 格式归一化（2026-12-22）—— 服务端只收 png/jpeg/jpg/webp，
+     * 而 iPhone 的 HEIC / GIF / AVIF 会被服务端正则拒掉，回一句
+     * 「imageDataUrl 必须 data URL …」的误导性 400。
+     * 这里先转成 JPEG（或原样放行），再送。
+     */
+    let normalized: File = file;
+    try {
+      const result = await normalizeUploadImage(file);
+      normalized = result.file;
+    } catch (err) {
+      toast({
+        title: "图片格式不支持",
+        description:
+          err instanceof ImageNormalizeError
+            ? err.userMessage
+            : "请上传 JPG / PNG / WebP 图片",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (e) => {
       const result = e.target?.result as string;
       setUploadedImage(result);
-      setUploadedFileName(file.name);
+      setUploadedFileName(normalized.name);
       // 换图 = 旧预览作废。旧 previewUrl / originalImageUrl 是上一张图的
       // R2 URL,留着会跟新图配错对(原图 URL 也会指向旧照片)。
       resetPreview();
       setPhase("style");
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(normalized);
   };
 
   const handleDrop = (e: React.DragEvent) => {

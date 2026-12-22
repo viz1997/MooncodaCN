@@ -126,7 +126,10 @@ describe("figure-matrix —— 类型分组", () => {
   });
 
   it("风格全都没有类型归属 ⇒ 原样返回（老数据不丢风格）", () => {
-    const styles = [{ id: "a" }, { id: "b" }];
+    const styles = [
+      { id: "a", figureType: null },
+      { id: "b", figureType: null },
+    ];
     expect(filterStylesByType(styles, "single").length).toBe(2);
   });
 });
@@ -187,8 +190,9 @@ describe("商城目录 —— 手办是 3 个商品，类型在商品内", () =>
 });
 
 describe("结算 —— 手办风格按 aiStyleId 认得出来", () => {
-  const product = MOCK_PRODUCTS.find((p) => p.handle === "figure-full");
-  if (!product) throw new Error("figure-full 不在目录里");
+  const found = MOCK_PRODUCTS.find((p) => p.handle === "figure-full");
+  if (!found) throw new Error("figure-full 不在目录里");
+  const product = found;
 
   function specFor(aiStyleId: string): CustomizationSpec {
     return {

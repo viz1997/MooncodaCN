@@ -115,10 +115,17 @@ async function handle(request: Request) {
 
   const parsed = aiTransformInputSchema.safeParse(body);
   if (!parsed.success) {
+    // 2026-12-22：原来只回一句「imageDataUrl 必须 data URL + aiStyleId +
+    // productTypeCode」，三个字段混在一起，用户完全看不出是哪一项坏了
+    // （历史上最常见的是 productTypeCode 不在白名单，图片本身没问题）。
+    // 现在把具体字段名 + 原因写进 message。
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
     return NextResponse.json(
       {
         error: "INVALID_INPUT",
-        message: "imageDataUrl 必须 data URL + aiStyleId + productTypeCode",
+        message: `参数校验失败 — ${details}`,
         issues: parsed.error.issues,
       },
       { status: 400 }
