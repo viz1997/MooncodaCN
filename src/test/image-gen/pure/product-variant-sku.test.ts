@@ -36,6 +36,7 @@ import {
   buildSku,
   buildVariantSeeds,
   NO_SEGMENT,
+  recodedSku,
   variantIdFromSku,
 } from "@/features/image-gen/lib/product-variant-sku";
 
@@ -126,6 +127,39 @@ describe("buildSku", () => {
 
   it("尺寸是裸数字也不补零，SKU 保持可读", () => {
     expect(buildSku("M", "12", "stand", "stand_wood")).toBe("M-12-STAND-WOOD");
+  });
+});
+
+// ----------------------------------------------------------------------
+// recodedSku —— 复制商品时把 SKU 换成新商品码（2026-12-21）
+// ----------------------------------------------------------------------
+
+describe("recodedSku", () => {
+  const FALLBACK = {
+    sizeCode: "6",
+    accessoryCode: "leather",
+    variantCode: "leather_brown",
+  };
+
+  it("只换掉第一段，其余原样保留", () => {
+    expect(recodedSku("R-6-LEATHER-BROWN", "R", "RCOPY", FALLBACK)).toBe(
+      "RCOPY-6-LEATHER-BROWN"
+    );
+  });
+
+  it("多字符商品码也只换第一段", () => {
+    expect(recodedSku("RM-6", "RM", "RMCOPY", FALLBACK)).toBe("RMCOPY-6");
+  });
+
+  it("SKU 不是以商品码开头（手工改过）⇒ 退回规范拼法", () => {
+    expect(recodedSku("CUSTOM-SKU", "R", "RCOPY", FALLBACK)).toBe(
+      "RCOPY-6-LEATHER-BROWN"
+    );
+  });
+
+  it("换码后的 SKU 仍然是合法的（只含大写字母 / 数字 / 连字符）", () => {
+    const sku = recodedSku("R-6-LEATHER-BROWN", "R", "RCOPY", FALLBACK);
+    expect(sku).toMatch(/^[A-Z0-9]+(-[A-Z0-9]+)*$/);
   });
 });
 
@@ -326,14 +360,14 @@ describe("buildAllVariantSeeds", () => {
     expect(mSkus).toContain("M-8-STAND-MAGNETIC");
   });
 
-  it("全 6 个产品生成，SKU 全局不重复", () => {
+  it("全部 PRODUCT_TYPES 型号生成，SKU 全局不重复", () => {
     const all = buildAllVariantSeeds({
       accessoryVariants: R_VARIANTS,
       dictionary: DICTIONARY,
     });
     const codes = new Set(all.map((s) => s.productCode));
-    // PRODUCT_TYPES 的 6 个型号都要有 SKU —— 连无配件的 RM 也会按尺寸出行
-    expect(codes.size).toBe(6);
+    // PRODUCT_TYPES 的每个型号都要有 SKU —— 连无配件的 RM 也会按尺寸出行
+    expect(codes.size).toBe(8);
     expect(new Set(all.map((s) => s.sku)).size).toBe(all.length);
     expect(all.length).toBeGreaterThan(0);
     expect(all.every((s) => s.priceCents > 0)).toBe(true);

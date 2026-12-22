@@ -46,6 +46,12 @@ import {
   type PromptScene,
 } from "@/features/image-gen/lib/product-effect-types";
 import { MOCK_PRODUCT_LINES } from "@/features/image-gen/lib/product-lines-mock";
+import {
+  PRODUCT_ART_STYLE_OPTIONS,
+  PRODUCT_COMPOSITION_OPTIONS,
+  PRODUCT_STYLE_KIND_OPTIONS,
+  PRODUCT_THEME_OPTIONS,
+} from "@/features/image-gen/lib/product-style";
 import { cn } from "@/lib/utils";
 
 interface ProductEffectFormProps {
@@ -96,6 +102,13 @@ export function ProductEffectForm({
   const price = initialData?.price ?? 0;
   const [status, setStatus] = useState<"active" | "inactive">(
     initialData?.status ?? "active"
+  );
+  // 2026-12-21：效果模板的四维风格（与商品同名字段取值一致）
+  const [styleKind, setStyleKind] = useState(initialData?.styleKind ?? "");
+  const [artStyle, setArtStyle] = useState(initialData?.artStyle ?? "");
+  const [theme, setTheme] = useState(initialData?.theme ?? "normal");
+  const [composition, setComposition] = useState(
+    initialData?.composition ?? "single"
   );
   // 2026-09-10：产品型号（关联商品目录字典）。选了之后会在表单底部展示
   // 该型号的尺寸 + 配件预览，让 admin 配置时看到「/image-gen 弹出的可选规格」。
@@ -154,7 +167,6 @@ export function ProductEffectForm({
     Array<{ id: string; name: string; productTypeCode: string | null }>
   >([]);
 
-
   // 加载产品线 + promptTemplate 列表（mount 一次）
   useEffect(() => {
     let cancelled = false;
@@ -194,7 +206,6 @@ export function ProductEffectForm({
     };
   }, []);
 
-
   const { executeAsync: createEffectAsync, isPending: isCreating } = useAction(
     createProductEffectAdminAction
   );
@@ -202,7 +213,6 @@ export function ProductEffectForm({
   const { executeAsync: updateEffectAsync, isPending: isUpdating } = useAction(
     updateProductEffectAdminAction
   );
-
 
   const isPending = isCreating || isUpdating;
 
@@ -260,8 +270,12 @@ export function ProductEffectForm({
       // 2026-09-10：引用 prompt_template.id
       // 2026-09-12：改为必填（已在校验拦截）；传 string 给 server schema
       promptTemplateId,
+      // 2026-12-21：效果模板的四维风格
+      styleKind,
+      artStyle,
+      theme,
+      composition,
     };
-
 
     try {
       // productEffect 写入
@@ -344,6 +358,48 @@ export function ProductEffectForm({
               { value: "active", label: "上架" },
               { value: "inactive", label: "下架" },
             ]}
+          />
+        </Form.Item>
+      </div>
+
+      {/* 2026-12-21：四维风格（与商品表同名字段一致），供后台按风格筛选/识别 */}
+      <div className="grid grid-cols-2 gap-4">
+        <Form.Item label="款式">
+          <Select
+            value={styleKind === "" ? "__none__" : styleKind}
+            onChange={(v) => setStyleKind(v === "__none__" ? "" : v)}
+            options={[
+              { value: "__none__", label: "未设置" },
+              ...PRODUCT_STYLE_KIND_OPTIONS,
+            ]}
+            placeholder="未设置"
+          />
+        </Form.Item>
+        <Form.Item label="画风">
+          <Select
+            value={artStyle === "" ? "__none__" : artStyle}
+            onChange={(v) => setArtStyle(v === "__none__" ? "" : v)}
+            options={[
+              { value: "__none__", label: "未设置" },
+              ...PRODUCT_ART_STYLE_OPTIONS,
+            ]}
+            placeholder="未设置"
+          />
+        </Form.Item>
+        <Form.Item label="主题">
+          <Select
+            value={theme}
+            onChange={(v) => setTheme(v)}
+            options={PRODUCT_THEME_OPTIONS}
+            placeholder="普通"
+          />
+        </Form.Item>
+        <Form.Item label="类型">
+          <Select
+            value={composition}
+            onChange={(v) => setComposition(v)}
+            options={PRODUCT_COMPOSITION_OPTIONS}
+            placeholder="单人"
           />
         </Form.Item>
       </div>
@@ -738,7 +794,6 @@ export function ProductEffectForm({
             </div>
           </div>
         )}
-
 
       <Form.Item label="场景">
         <Select

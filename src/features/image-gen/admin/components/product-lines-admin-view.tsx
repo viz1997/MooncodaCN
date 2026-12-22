@@ -368,11 +368,16 @@ export function ProductLinesAdminView() {
     }
   );
 
+  /** 复制产品线 —— 规格 / 报价整份跟着复制，副本默认草稿 */
   const { execute: duplicateLine, isPending: isDuplicating } = useAction(
     duplicateProductLineAdminAction,
     {
-      onSuccess: () => {
-        message.success("已复制产品线");
+      onSuccess: ({ data }) => {
+        message.success(
+          `已复制为「${data?.line?.name ?? ""}」（${
+            data?.newProductLineId ?? ""
+          }，默认草稿）`
+        );
         reload();
       },
       onError: ({ error }) => {
@@ -614,19 +619,20 @@ export function ProductLinesAdminView() {
                     <Button
                       size="small"
                       type="text"
-                      onClick={() =>
-                        duplicateLine({ productLineId: p.productLineId })
-                      }
-                      loading={isDuplicating}
-                      aria-label="复制产品线"
-                      icon={<Copy className="h-3.5 w-3.5" />}
+                      onClick={() => setEditingLine(p)}
+                      aria-label="编辑"
+                      icon={<Edit className="h-3.5 w-3.5" />}
                     />
                     <Button
                       size="small"
                       type="text"
-                      onClick={() => setEditingLine(p)}
-                      aria-label="编辑"
-                      icon={<Edit className="h-3.5 w-3.5" />}
+                      onClick={() =>
+                        duplicateLine({ productLineId: p.productLineId })
+                      }
+                      loading={isDuplicating}
+                      aria-label="复制"
+                      title="复制产品线（副本默认草稿）"
+                      icon={<Copy className="h-3.5 w-3.5" />}
                     />
                     <Button
                       size="small"

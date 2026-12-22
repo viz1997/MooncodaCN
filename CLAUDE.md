@@ -257,7 +257,7 @@ All tables use `text` primary keys with `nanoid()` defaults.
 
 | 表 | 干什么 |
 |---|---|
-| `product` / `product_variant` | 商品目录(本仓库是真理源);`product_variant.sellbase_variant_id` 是同步到 Sellbase 后的载体变体指针 |
+| `product` / `product_variant` | 商品目录(本仓库是真理源);`product_variant.sellbase_variant_id` 是同步到 Sellbase 后的载体变体指针。`product` 上另有 5 列(2026-12-21):`style_kind`(全身手办/半身胸像/全身钥匙扣/半身钥匙扣)、`art_style`(写实/Q版)、`theme`(普通/生日/职业/毕业/婚礼/新年/圣诞节/搞怪)、`composition`(单人/双人/人宠)、`effect_template_id`(= `product_effect.id`,**不建 FK**,应用层校验)—— 迁移脚本 `scripts/apply-product-style-schema.ts`(`pnpm migrate:apply-product-style`),**只加列、不写数据**,跑完线上行为不变 |
 | `cart` / `cart_item` | 车落库(**只有一张车** —— 车里**只有目录商品**,打印服务不进车;cookie 是 `wjp_cart_id`);`cart_item.spec_hash` + `(cart_id, spec_hash)` 唯一索引负责「同规格合并」 |
 | `storefront_order` / `storefront_order_item` | 商城订单事实;`status`(订单状态)和 `payment_status`(支付状态)**分两列**;收款相关列:`payment_channel`(这单走哪个通道)、`provider_order_id`(平台侧单号,回调反查)、`payment_qr_code_url`(微信扫码的 `code_url`)、`payment_url`(支付宝 / Shopify 的跳转地址)、`sellbase_order_id`(旧路,唯一索引)、`paid_at` |
 | `address` | 收货地址簿 —— **必须留在本仓库**,Sellbase 的 `customer.addresses` 只读,没有创建地址的路由 |
@@ -2929,6 +2929,60 @@ pnpm tsx scripts/apply-currency-schema.ts --force-reprice # 真要按代码字�
 |---|---|
 | `src/test/repo/pure/admin-sidebar-i18n.test.ts` | 侧边栏里 `t("…")` 的**每个**键在 zh / en 都存在(从源码抠键,不手抄清单)/ zh / en 键集一致 / **`nav.products` 在** / `nav.ts` 里**带中文的标题都要有** i18n 映射(否则 `/en` 漏中文) |
 | `src/test/repo/pure/admin-nav-structure.test.ts` | 「打印订单」是「订单管理」的子项**且不在顶层** / 「设置」下恰好是那三项 + 它们的 href / 父项 href 指向第一个子项 / 没被要求挪走的项**留在顶层** / 每一项都有 href(侧边栏拿它当 key) |
+
+### 后台四件套支持「复制」(2026-12-21)
+
+工作室的要求:**「提示词模板、效果模板、商品、产品等需要支持复制,避免重复操作」**
+⇒ 后台四个列表页各加了一个「复制」按钮(提示词模板 / 效果模板 / 商品 / 产品线)。
+
+#### 副本一律**默认停用 / 下架**
+
+副本是**拿来接着改的草稿** —— 一复制就对外生效(上架 / 启用)不是工作室的意思。
+
+| 东西 | 副本默认状态 | 复制时改了什么 |
+|---|---|---|
+| 提示词模板 `prompt_template` | `isActive = false` | 整行照抄 + **价格规则**(`prompt_template_price`)一起抄 |
+| 效果模板 `product_effect` | `status = inactive` | 整行照抄 + **绑定的提示词模板也复制一份** |
+| 商品 `product` | `status = inactive` | 资料 + **尺寸字典行** + **配件归属行** + **SKU 行**(SKU 按新商品码重拼) |
+| 产品线 `product_line` | `status = draft` | 整行照抄(含 spec / pricing 两坨 JSON) |
+
+#### ⚠️ 效果模板:提示词**必须**跟着复制
+
+提示词不在 `product_effect` 表里 —— 它在 `prompt_template` 表
+(`productEffect.promptTemplateId` 指向它,2026-09-14 起必填)。
+⇒ 只复制效果、继续指原件 ⇒ **改副本的提示词会改到原件头上**。
+
+⇒ 副本带一份**自己的**提示词模板(也停用)。⚠️ 生成时要求「绑的提示词模板
+是启用的」(`submit-image-gen-demo.ts`)⇒ 副本要上架,得**先启用它的提示词模板,
+再启用效果本身**。toast 里写清楚了。
+
+#### ⚠️ 商品:两样东西**不能**复制
+
+- `product_accessory_variant`(配件的「颜色 / 尺寸」变体):`variantCode` 是
+  **全局唯一**的(`pav_variant_code_uniq_idx`)⇒ 复制会撞唯一索引。
+  副本的配件变体要在后台自己配一遍。
+- `sellbaseVariantId`:那是 Sellbase 那边「这个 SKU 对应哪个商品」的**外部**
+  对应关系,复制过来会让一个 Sellbase 变体指向两个商品。
+
+#### 新 id / 新码怎么来
+
+| 东西 | 规则 | 例子 |
+|---|---|---|
+| 提示词模板 | `nanoid()` | — |
+| 效果模板 | `<maskId>-copy` ⇒ `-copy-2` … | `badge` ⇒ `badge-copy` |
+| 商品 | `<code>COPY` ⇒ `<code>COPY2` … | `R` ⇒ `RCOPY` ⇒ `RCOPY2` |
+| 产品线 | `<id>-copy` ⇒ `-copy-2` … | `badge` ⇒ `badge-copy` |
+| 名字 | `XX 副本` ⇒ `XX 副本 2` … | `src/features/shared/lib/duplicate-name.ts` |
+
+商品码还要满足 `^[A-Z][A-Z0-9]*$`(`productFormSchema` 的正则)⇒ 副本码不能带
+下划线,只能用 `RCOPY` 这种写法。
+
+#### SKU 换码:**只换第一段**
+
+`R-6-LEATHER-BROWN` ⇒ `RCOPY-6-LEATHER-BROWN` —— 优先只替换第一段,
+不用 `buildSku` 重拼。重拼的话,配件变体段的「冗余前缀掐除」规则可能把两行
+拼成同一个 SKU ⇒ 撞全局唯一索引 `product_variant_sku_uniq_idx`。
+(纯函数 `recodedSku` 在 `product-variant-sku.ts`,有单测。)
 
 ### 电商产品读后台配置(2026-11-14)
 

@@ -19,6 +19,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getPriceSource } from "@/features/storefront/lib/price-source";
 import { calculatePricing } from "@/features/storefront/lib/pricing";
+import { PRODUCT_TYPE_CODES } from "@/features/storefront/types";
 import { withApiLogging } from "@/lib/api-logger";
 
 export const runtime = "nodejs";
@@ -26,7 +27,13 @@ export const runtime = "nodejs";
 const pricingInputSchema = z.object({
   productId: z.string().min(1),
   productHandle: z.string().min(1),
-  productTypeCode: z.enum(["R", "A", "P", "RM", "LB", "M"]),
+  /**
+   * 型号 code —— **8 个全都要**(2026-12-22 修)
+   *
+   * 跟 `/api/store/ai/transform` 同一个口径:原来漏了 `H`(半身胸像)
+   * 和 `K`(钥匙扣手办)⇒ 选这两个手办算价直接 400。
+   */
+  productTypeCode: z.enum(PRODUCT_TYPE_CODES),
   materialId: z.string().min(1),
   sizeId: z.string().min(1),
   aiStyleId: z.string().min(1),

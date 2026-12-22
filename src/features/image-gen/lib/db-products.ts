@@ -16,6 +16,7 @@
  */
 
 import { asc, eq, inArray } from "drizzle-orm";
+import { nanoid } from "nanoid";
 
 import { db } from "@/db";
 import type {
@@ -24,8 +25,21 @@ import type {
   ProductRow,
   ProductVariantRow,
 } from "@/db/schema";
-import { product, productAccessoryVariant, productVariant } from "@/db/schema";
+import {
+  product,
+  productAccessoryOption,
+  productAccessoryVariant,
+  productSize,
+  productVariant,
+} from "@/db/schema";
 import { getProductType } from "@/features/gpt-image/lib/product-catalog";
+import type {
+  ProductArtStyle,
+  ProductComposition,
+  ProductStyleKind,
+  ProductTheme,
+} from "@/features/image-gen/lib/product-style";
+import { nextCopyName } from "@/features/shared/lib/duplicate-name";
 import {
   type CatalogDictionary,
   CatalogDictionaryUserError,
@@ -34,7 +48,9 @@ import {
 import { getCatalogDictionary } from "./catalog-dictionary-store";
 import {
   buildAllVariantSeeds,
+  recodedSku,
   recomputeVariantPrices,
+  variantIdFromSku,
 } from "./product-variant-sku";
 
 /* -------------------------------------------------------------------------- */
@@ -53,6 +69,16 @@ export interface AdminProduct {
   accent: string;
   status: "active" | "inactive";
   sortOrder: number;
+  /** 款式（全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣）；空串 = 未设置 */
+  styleKind: ProductStyleKind | "";
+  /** 画风（写实 / Q版）；空串 = 未设置 */
+  artStyle: ProductArtStyle | "";
+  /** 主题（普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪） */
+  theme: ProductTheme;
+  /** 构图类型（单人 / 双人 / 人宠） */
+  composition: ProductComposition;
+  /** 关联的效果模板 id（= product_effect.id / maskId）；null = 未关联 */
+  effectTemplateId: string | null;
   /** 该商品在 product_accessory_variant 里的行数（admin 侧展示用） */
   accessoryVariantCount: number;
   /** 在售 SKU 数 */
@@ -101,6 +127,11 @@ function mapProductRow(
     accent: row.accent,
     status: row.status,
     sortOrder: row.sortOrder,
+    styleKind: row.styleKind as ProductStyleKind | "",
+    artStyle: row.artStyle as ProductArtStyle | "",
+    theme: row.theme as ProductTheme,
+    composition: row.composition as ProductComposition,
+    effectTemplateId: row.effectTemplateId,
     accessoryVariantCount: stats.accessoryVariantCount,
     totalSkuCount: stats.variants.length,
     activeSkuCount: stats.variants.filter((v) => v.isActive).length,
@@ -275,6 +306,16 @@ export interface ProductInput {
   accent?: string | undefined;
   status?: "active" | "inactive" | undefined;
   sortOrder?: number | undefined;
+  /** 款式（全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣）；空串 = 未设置 */
+  styleKind?: ProductStyleKind | "" | undefined;
+  /** 画风（写实 / Q版）；空串 = 未设置 */
+  artStyle?: ProductArtStyle | "" | undefined;
+  /** 主题（普通 / 生日 / …） */
+  theme?: ProductTheme | undefined;
+  /** 构图类型（单人 / 双人 / 人宠） */
+  composition?: ProductComposition | undefined;
+  /** 关联的效果模板 id（= product_effect.id）；null = 解除关联 */
+  effectTemplateId?: string | null | undefined;
 }
 
 /**
@@ -304,6 +345,11 @@ export async function createProductInDb(
     accent: input.accent ?? "",
     status: input.status ?? "active",
     sortOrder: input.sortOrder ?? 0,
+    styleKind: input.styleKind ?? "",
+    artStyle: input.artStyle ?? "",
+    theme: input.theme ?? "normal",
+    composition: input.composition ?? "single",
+    effectTemplateId: input.effectTemplateId ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -348,6 +394,12 @@ export async function updateProductInDb(
   if (updates.accent !== undefined) data.accent = updates.accent;
   if (updates.status !== undefined) data.status = updates.status;
   if (updates.sortOrder !== undefined) data.sortOrder = updates.sortOrder;
+  if (updates.styleKind !== undefined) data.styleKind = updates.styleKind;
+  if (updates.artStyle !== undefined) data.artStyle = updates.artStyle;
+  if (updates.theme !== undefined) data.theme = updates.theme;
+  if (updates.composition !== undefined) data.composition = updates.composition;
+  if (updates.effectTemplateId !== undefined)
+    data.effectTemplateId = updates.effectTemplateId ?? null;
 
   await db.update(product).set(data).where(eq(product.code, code));
   return findProductInDb(code);
@@ -571,4 +623,180 @@ export async function generateVariantsForProductInDb(
 
   await db.insert(productVariant).values(rows).onConflictDoNothing();
   return rows.length;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  复制（2026-12-21）                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 找一个没被占用的商品码。
+ *
+ * 商品码是主键，同时是 SKU 的前缀（`RCOPY-6-LEATHER-BROWN`），
+ * 还被字典表（尺寸 / 配件归属）当作外键语义用 ⇒ 必须全局唯一。
+ *
+ * 规则：`R` ⇒ `RCOPY` ⇒ `RCOPY2` ⇒ …
+ * （产品码只允许大写字母和数字 —— 见 productFormSchema 的正则）
+ */
+async function nextProductCode(baseCode: string): Promise<string> {
+  const rows = await db.select({ code: product.code }).from(product);
+  const taken = new Set(rows.map((r) => r.code));
+  const root = `${baseCode}COPY`;
+  if (!taken.has(root)) return root;
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${root}${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${root}${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * 把一个 SKU 改成新商品码的版本（复制商品时用）
+ *
+ * 优先「只换掉第一段」（`R-6-LEATHER-BROWN` ⇒ `RCOPY-6-LEATHER-BROWN`）：
+ * 原 SKU 是库里唯一且已人工校对过的，按原样换前缀最保险 ——
+ * 用 `buildSku` 重拼的话，配件变体段的「冗余前缀掐除」规则可能把两行
+ * 拼成同一个 SKU（撞全局唯一索引）。
+ *
+ * 原 SKU 不是以商品码开头（手工改过的）⇒ 退回 `buildSku` 规范拼法。
+ */
+function reSkuForProduct(
+  srcSku: string,
+  srcCode: string,
+  newCode: string,
+  row: Pick<ProductVariantRow, "sizeCode" | "accessoryCode" | "variantCode">
+): string {
+  return recodedSku(srcSku, srcCode, newCode, {
+    sizeCode: row.sizeCode,
+    accessoryCode: row.accessoryCode,
+    variantCode: row.variantCode,
+  });
+}
+
+/**
+ * 复制商品（2026-12-21）
+ *
+ * 运营的动作是「拿现有型号改一版」（改价 / 改文案 / 换个封面），
+ * 逐个字段重填太慢 ⇒ 一键复制一份再改。
+ *
+ * ## 一起复制的
+ *
+ * - 商品资料（名称 / 描述 / 封面 / 基础价 / 交期 …）
+ * - 尺寸字典行（`product_size`）—— 不复制 ⇒ 副本没有尺寸，商城拼不出价
+ * - 配件归属行（`product_accessory_option`）—— 同上
+ * - SKU 行（`product_variant`）—— SKU 按新商品码重拼（`buildSku`）
+ *
+ * ## **不**复制的
+ *
+ * - `product_accessory_variant`（配件的「颜色 / 尺寸」变体）：
+ *   `variantCode` 是**全局唯一**的（`pav_variant_code_uniq_idx`），
+ *   复制一份会撞唯一索引 ⇒ 副本的配件变体要在后台自己配一遍。
+ * - `sellbaseVariantId`：那是 Sellbase 那边「这个 SKU 对应哪个商品」的外部
+ *   对应关系，复制过来会让一个 Sellbase 变体指向两个商品。
+ *
+ * ## 副本默认下架
+ *
+ * 副本是拿来接着改的草稿 —— 下架状态不会立刻对外卖。
+ */
+export async function duplicateProductInDb(code: string): Promise<{
+  product: AdminProduct;
+  newCode: string;
+  variantsCopied: number;
+}> {
+  const src = await db.query.product.findFirst({
+    where: eq(product.code, code),
+  });
+  if (!src) throw new Error("商品不存在");
+
+  const names = await db.select({ name: product.name }).from(product);
+  const name = nextCopyName(
+    names.map((n) => n.name),
+    src.name
+  );
+
+  const newCode = await nextProductCode(src.code);
+  const now = new Date();
+
+  // 1. 商品资料
+  //    `...src` 把款式 / 画风 / 主题 / 构图 / 关联效果模板一起带过去 ——
+  //    副本是「同一款的另一个 SKU 集合」，风格定位当然一样。
+  //    （关联的效果模板**可以**被多个商品引用 —— 它是引用不是拷贝。）
+  await db.insert(product).values({
+    ...src,
+    code: newCode,
+    name,
+    status: "inactive",
+    createdAt: now,
+    updatedAt: now,
+  } satisfies NewProductRow);
+
+  // 2. 尺寸字典 + 配件归属（跟着换商品码）
+  const sizeRows = await db
+    .select()
+    .from(productSize)
+    .where(eq(productSize.productTypeCode, code));
+  if (sizeRows.length > 0) {
+    await db.insert(productSize).values(
+      sizeRows.map((r) => ({
+        ...r,
+        id: nanoid(),
+        productTypeCode: newCode,
+        createdAt: now,
+        updatedAt: now,
+      }))
+    );
+  }
+
+  const optionRows = await db
+    .select()
+    .from(productAccessoryOption)
+    .where(eq(productAccessoryOption.productTypeCode, code));
+  if (optionRows.length > 0) {
+    await db.insert(productAccessoryOption).values(
+      optionRows.map((r) => ({
+        ...r,
+        id: nanoid(),
+        productTypeCode: newCode,
+        createdAt: now,
+        updatedAt: now,
+      }))
+    );
+  }
+
+  // 3. SKU 行（SKU 按新商品码重拼，id 跟着 SKU 走）
+  const variantRows = await db
+    .select()
+    .from(productVariant)
+    .where(eq(productVariant.productCode, code));
+  let variantsCopied = 0;
+  if (variantRows.length > 0) {
+    const rows: NewProductVariantRow[] = variantRows.map((r) => {
+      const sku = reSkuForProduct(r.sku, src.code, newCode, r);
+      return {
+        id: variantIdFromSku(sku),
+        productCode: newCode,
+        sku,
+        sizeCode: r.sizeCode,
+        accessoryCode: r.accessoryCode,
+        variantCode: r.variantCode,
+        priceCents: r.priceCents,
+        isActive: r.isActive,
+        sortOrder: r.sortOrder,
+        // Sellbase 的变体对应关系不复制（见上方注释）
+        sellbaseVariantId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
+    const inserted = await db
+      .insert(productVariant)
+      .values(rows)
+      .onConflictDoNothing()
+      .returning({ id: productVariant.id });
+    variantsCopied = inserted.length;
+  }
+
+  const created = await findProductInDb(newCode);
+  if (!created) throw new Error("复制商品失败");
+  return { product: created, newCode, variantsCopied };
 }

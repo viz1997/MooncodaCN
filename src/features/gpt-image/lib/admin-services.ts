@@ -9,14 +9,14 @@ import { nanoid } from "nanoid";
 
 import { db } from "@/db";
 import type { PromptOrderStatus } from "@/db/schema";
-import { promptOrder, promptTemplate } from "@/db/schema";
+import { promptOrder, promptTemplate, promptTemplatePrice } from "@/db/schema";
 import { getCatalogDictionary } from "@/features/image-gen/lib/catalog-dictionary-store";
 import {
   defaultAccessoryForType,
   defaultSizeForType,
   validateProductSpecWithDictionary,
 } from "@/features/image-gen/lib/catalog-dictionary-validate";
-import { duplicateName } from "@/features/shared/lib/duplicate";
+import { nextCopyName } from "@/features/shared/lib/duplicate-name";
 import { generateOrderToken } from "./generation-service";
 import {
   countCandidateGroups,
@@ -265,49 +265,6 @@ export async function createTemplate(input: {
   return created;
 }
 
-/**
- * 复制提示词模板(2026-12-21)
- *
- * 名字加 ` (副本)`,生成新 id,其余字段原样复制。
- * ⚠️ 走原生 insert 而不是 createTemplate —— createTemplate 不写
- * allowedSizes / allowedAccessories / styles 三列,漏掉会让副本的
- * 尺寸/配件/风格配置悄悄丢掉。
- */
-export async function duplicateTemplateInDb(id: string) {
-  const [source] = await db
-    .select()
-    .from(promptTemplate)
-    .where(eq(promptTemplate.id, id))
-    .limit(1);
-  if (!source) throw new Error("模板不存在");
-
-  const [created] = await db
-    .insert(promptTemplate)
-    .values({
-      id: nanoid(),
-      name: duplicateName(source.name, 100),
-      description: source.description,
-      prompt: source.prompt,
-      variables: source.variables,
-      model: source.model,
-      price: source.price,
-      size: source.size,
-      candidateCount: source.candidateCount,
-      coverUrl: source.coverUrl,
-      referenceImageUrl: source.referenceImageUrl,
-      isActive: source.isActive,
-      outputMode: source.outputMode,
-      productTypeCode: source.productTypeCode,
-      allowedSizes: source.allowedSizes,
-      allowedAccessories: source.allowedAccessories,
-      styles: source.styles,
-    })
-    .returning();
-
-  if (!created) throw new Error("复制模板失败");
-  return created;
-}
-
 export async function updateTemplate(
   id: string,
   data: Partial<{
@@ -363,6 +320,77 @@ export async function deleteTemplate(id: string) {
     .returning();
   if (!deleted) throw new Error("模板不存在或删除失败");
   return deleted;
+}
+
+/**
+ * 复制模板（2026-12-21）
+ *
+ * ## 为什么要有这个
+ *
+ * 运营的实际动作是「拿现有模板改一版」（换个风格 / 换一组尺寸 / 改价格），
+ * 逐字重填几千字的提示词太慢 ⇒ 一键复制一份再改。
+ *
+ * ## 复制的是**整行**
+ *
+ * 直接照抄 DB 行 ⇒ 以后给 `prompt_template` 加字段，副本自动带上，
+ * 不用回来改这里（漏一个字段 = 副本少一项配置，比少复制一行更隐蔽）。
+ *
+ * ## 副本默认停用
+ *
+ * 副本是要接着改的草稿 —— 停用状态不会立刻对外接单。
+ * （内部调用方 —— 「复制效果模板」—— 会显式传 isActive，
+ *   因为效果模板生成时要求它绑的提示词模板是启用的。）
+ *
+ * ## 价格规则一起复制
+ *
+ * `prompt_template_price`（按规格定价）挂在模板上 ——
+ * 只复制模板不复制规则 ⇒ 副本的价格规则全空，改价得从零再来一遍。
+ */
+export async function duplicateTemplate(
+  id: string,
+  options?: { isActive?: boolean | undefined }
+) {
+  const src = await db.query.promptTemplate.findFirst({
+    where: eq(promptTemplate.id, id),
+  });
+  if (!src) throw new Error("模板不存在");
+
+  const names = await db
+    .select({ name: promptTemplate.name })
+    .from(promptTemplate);
+  const name = nextCopyName(
+    names.map((n) => n.name),
+    src.name
+  );
+
+  const newId = nanoid();
+  const now = new Date();
+
+  const [created] = await db
+    .insert(promptTemplate)
+    .values({
+      ...src,
+      id: newId,
+      name,
+      isActive: options?.isActive ?? false,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  if (!created) throw new Error("复制模板失败");
+
+  // 价格规则（按规格定价）跟着复制
+  const rules = await db
+    .select()
+    .from(promptTemplatePrice)
+    .where(eq(promptTemplatePrice.templateId, id));
+  if (rules.length > 0) {
+    await db
+      .insert(promptTemplatePrice)
+      .values(rules.map((r) => ({ ...r, id: nanoid(), templateId: newId })));
+  }
+
+  return created;
 }
 
 // ============================================

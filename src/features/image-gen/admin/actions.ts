@@ -11,7 +11,11 @@ import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
-import { promptTemplate, promptTemplatePrice } from "@/db/schema";
+import {
+  productEffect,
+  promptTemplate,
+  promptTemplatePrice,
+} from "@/db/schema";
 import type { ProductCapabilities } from "@/features/gpt-image/lib/product-catalog";
 import type { AdminCatalogErrorCode } from "@/features/image-gen/admin/types";
 import {
@@ -33,13 +37,14 @@ import { getCatalogDictionaryFresh } from "@/features/image-gen/lib/catalog-dict
 import {
   createEffectInDb,
   deleteEffectInDb,
-  findEffectInDb,
+  duplicateEffectInDb,
   getEffectsFromDb,
   updateEffectInDb,
 } from "@/features/image-gen/lib/db-effects";
 import {
   createLineInDb,
   deleteLineInDb,
+  duplicateLineInDb,
   findLineInDb,
   getActiveLinesFromDb,
   getLinesFromDb,
@@ -49,6 +54,7 @@ import {
   bulkUpdateVariantsInDb,
   createProductInDb,
   deleteProductInDb,
+  duplicateProductInDb,
   findProductInDb,
   generateVariantsForProductInDb,
   getProductsFromDb,
@@ -75,8 +81,8 @@ import type {
   PromptScene,
 } from "@/features/image-gen/lib/product-effect-types";
 import { PROMPT_SCENE_LABELS } from "@/features/image-gen/lib/product-effect-types";
+import { productFormSchema } from "@/features/image-gen/lib/product-form";
 import { describeDbError } from "@/features/shared/lib/db-error";
-import { duplicateName } from "@/features/shared/lib/duplicate";
 import { adminAction } from "@/lib/safe-action";
 
 const withImageGenAdminAction = (name: string) =>
@@ -203,6 +209,11 @@ const productEffectFormSchema = z.object({
    * 2026-09-14：移除本地 prompt 兜底（promptTemplateId 必填 → 一定有值）。
    */
   promptTemplateId: z.string().min(1),
+  // 2026-12-21：效果模板的四维风格（取值见 product-style.ts，与 product 表同名字段一致）
+  styleKind: z.string().default(""),
+  artStyle: z.string().default(""),
+  theme: z.string().default("normal"),
+  composition: z.string().default("single"),
   // 2026-09-14：删除 versions[] 字段 —— 生成时不读 productEffect.versions[]（仅 promptTemplate.prompt 生效），
   // form UI 已移除「新增版本」入口，schema 同步收口，避免 admin 通过其它途径塞脏数据。
 });
@@ -253,42 +264,14 @@ export const createProductEffectAdminAction = withImageGenAdminAction(
       allowedColors: parsedInput.allowedColors ?? undefined,
       // 2026-09-10：引用 prompt_template.id（生成时优先取 promptTemplate.prompt）
       promptTemplateId: parsedInput.promptTemplateId ?? null,
+      // 2026-12-21：四维风格
+      styleKind: parsedInput.styleKind,
+      artStyle: parsedInput.artStyle,
+      theme: parsedInput.theme,
+      composition: parsedInput.composition,
     };
 
     const created = await createEffectInDb(effect);
-    revalidatePath("/admin/product-effects");
-    return { effect: created };
-  });
-
-/**
- * 复制产品效果模板(2026-12-21)
- *
- * 生成新的 mask_… id、名字加 (副本);用量统计与版本历史清零,
- * 其余配置(promptTemplateId / allowed* / productLineIds 等)原样复制。
- */
-export const duplicateProductEffectAdminAction = withImageGenAdminAction(
-  "duplicateProductEffect"
-)
-  .schema(z.object({ maskId: z.string().min(1) }))
-  .action(async ({ parsedInput }) => {
-    const source = await findEffectInDb(parsedInput.maskId);
-    if (!source) throw new Error("效果模板不存在");
-
-    const now = new Date().toISOString();
-    const copy: ProductEffect = {
-      ...source,
-      maskId: `mask_${Date.now()}_${nanoid(6)}`,
-      name: duplicateName(source.name),
-      prompt: "", // prompt 仍以 promptTemplate.prompt 为准
-      versions: [],
-      usageCount: 0,
-      successRate: 0,
-      avgDuration: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const created = await createEffectInDb(copy);
     revalidatePath("/admin/product-effects");
     return { effect: created };
   });
@@ -348,6 +331,14 @@ export const updateProductEffectAdminAction = withImageGenAdminAction(
     // 2026-09-12：改为必填（已在校验拦截）；update 仅支持修改引用模板
     if (updates.promptTemplateId !== undefined)
       updatePayload.promptTemplateId = updates.promptTemplateId ?? null;
+    // 2026-12-21：四维风格更新
+    if (updates.styleKind !== undefined)
+      updatePayload.styleKind = updates.styleKind;
+    if (updates.artStyle !== undefined)
+      updatePayload.artStyle = updates.artStyle;
+    if (updates.theme !== undefined) updatePayload.theme = updates.theme;
+    if (updates.composition !== undefined)
+      updatePayload.composition = updates.composition;
     // 2026-09-14：删除 updates.versions 处理（schema 已无 versions 字段）。
 
     const updated = await updateEffectInDb(maskId, updatePayload);
@@ -374,6 +365,28 @@ export const deleteProductEffectAdminAction = withImageGenAdminAction(
     }
     revalidatePath("/admin/product-effects");
     return { success: true };
+  });
+
+/**
+ * 复制产品效果模板（2026-12-21）
+ *
+ * 副本默认**下架**；它绑定的提示词模板也一起复制一份（默认停用）——
+ * 不复制的话，改副本的提示词会改到原件头上。
+ *
+ * ⚠️ 生成时要求「绑的提示词模板是启用的」⇒ 副本要上架，
+ * 得先启用它的提示词模板，再启用效果本身。
+ */
+export const duplicateProductEffectAdminAction = withImageGenAdminAction(
+  "duplicateProductEffect"
+)
+  .schema(z.object({ maskId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const { effect, newMaskId, copiedPromptTemplate } =
+      await duplicateEffectInDb(parsedInput.maskId);
+
+    revalidatePath("/admin/product-effects");
+    revalidatePath(`/admin/product-effects/${newMaskId}`);
+    return { effect, newMaskId, copiedPromptTemplate };
   });
 
 // ============================================
@@ -687,32 +700,6 @@ export const createProductLineAdminAction = withImageGenAdminAction(
   });
 
 /**
- * 复制产品线(2026-12-21) —— 新 pl_ id + 名字加 (副本),规格/定价原样复制
- */
-export const duplicateProductLineAdminAction = withImageGenAdminAction(
-  "duplicateProductLine"
-)
-  .schema(z.object({ productLineId: z.string().min(1) }))
-  .action(async ({ parsedInput }) => {
-    const source = await findLineInDb(parsedInput.productLineId);
-    if (!source) throw new Error("产品线不存在");
-
-    const now = new Date().toISOString();
-    const copy: ProductLine = {
-      ...source,
-      productLineId: `pl_${Date.now()}_${nanoid(6)}`,
-      name: duplicateName(source.name),
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const created = await createLineInDb(copy);
-    revalidatePath("/admin/product-lines");
-    revalidatePath("/image-gen");
-    return { line: created };
-  });
-
-/**
  * 更新产品线
  */
 export const updateProductLineAdminAction = withImageGenAdminAction(
@@ -772,6 +759,26 @@ export const deleteProductLineAdminAction = withImageGenAdminAction(
     revalidatePath("/admin/product-lines");
     revalidatePath("/image-gen");
     return { success: true };
+  });
+
+/**
+ * 复制产品线（2026-12-21）
+ *
+ * 规格 / 报价（spec / pricing）整份跟着复制 —— 这两坨 JSON 是运营最花时间
+ * 手抄的部分。副本默认**草稿**状态，不会出现在用户端选择里。
+ */
+export const duplicateProductLineAdminAction = withImageGenAdminAction(
+  "duplicateProductLine"
+)
+  .schema(z.object({ productLineId: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const { line, newProductLineId } = await duplicateLineInDb(
+      parsedInput.productLineId
+    );
+
+    revalidatePath("/admin/product-lines");
+    revalidatePath("/image-gen");
+    return { line, newProductLineId };
   });
 
 // ============================================
@@ -934,25 +941,6 @@ export const deleteExternalApiKeyAdminAction = withImageGenAdminAction(
 // 延迟，保存成功的 toast 里已提示。
 // ============================================
 
-const productFormSchema = z.object({
-  code: z
-    .string()
-    .min(1)
-    // 产品码同时是 SKU 前缀，锁死大写字母 + 数字，避免拼出歧义 SKU
-    .regex(/^[A-Z][A-Z0-9]*$/, "产品码只能是大写字母和数字（如 R / RM / M）"),
-  name: z.string().min(1, "请输入商品名称"),
-  nameEn: z.string().default(""),
-  category: z.string().default("keychain"),
-  description: z.string().default(""),
-  coverUrl: z.union([z.literal(""), z.string().url("封面必须是合法 URL")]),
-  /** 基础价，单位「分」；表单里也是分，展示时才 /100 */
-  basePriceCents: z.number().int().min(0).default(0),
-  leadTimeDays: z.number().int().min(0).max(365).default(7),
-  accent: z.string().default(""),
-  status: z.enum(["active", "inactive"]).default("active"),
-  sortOrder: z.number().int().default(0),
-});
-
 /**
  * 商城那几页也读 DB 的价 —— 后台改完价要清它们的缓存。
  *
@@ -997,6 +985,31 @@ export const getProductAdminAction = withImageGenAdminAction("getProduct")
   });
 
 /**
+ * 归一化并校验「关联效果模板」（2026-12-21）
+ *
+ * - `""` / `null` / `undefined` → `null`（未关联）
+ * - 非空 → 必须在 `product_effect` 里存在，否则抛错
+ *
+ * ## 为什么不建 DB 外键
+ *
+ * `product.effect_template_id` 与 `product_effect.prompt_template_id` 一样
+ * 都不加 FK —— 删效果模板时不该被外键锁死（那个模板可能正被很多商品引用，
+ * 删模板应该是运营的显式动作，不该被 DB 拒绝）。合法性在应用层查。
+ */
+async function normalizeEffectTemplateId(
+  raw: string | null | undefined
+): Promise<string | null> {
+  const id = raw?.trim() || null;
+  if (!id) return null;
+  const found = await db.query.productEffect.findFirst({
+    where: eq(productEffect.id, id),
+    columns: { id: true },
+  });
+  if (!found) throw new Error(`效果模板 ${id} 不存在`);
+  return id;
+}
+
+/**
  * 新建商品。
  *
  * ## code **不再**必须在 `PRODUCT_TYPES` 里（2026-11-14）
@@ -1013,50 +1026,15 @@ export const createProductAdminAction = withImageGenAdminAction("createProduct")
     const existing = await findProductInDb(parsedInput.code);
     if (existing) throw new Error(`商品 ${parsedInput.code} 已存在`);
 
-    const created = await createProductInDb(parsedInput);
-    if (!created) throw new Error("创建失败");
-
-    revalidatePath("/admin/products");
-    revalidateStorefrontProductPaths();
-    return { product: created };
-  });
-
-/**
- * 复制商品(2026-12-21)
- *
- * 新 code 自动生成(`<原code>C1`,被占用就 C2、C3…),名字加 (副本);
- * 资料字段原样复制。**SKU 不跟着复制** —— 配件变体码 `variantCode` 是全局唯一
- * 的,照搬会撞唯一索引。复制完在详情页点「补齐缺失 SKU」即可按字典生成。
- */
-export const duplicateProductAdminAction = withImageGenAdminAction(
-  "duplicateProduct"
-)
-  .schema(z.object({ code: z.string().min(1) }))
-  .action(async ({ parsedInput }) => {
-    const source = await findProductInDb(parsedInput.code);
-    if (!source) throw new Error("商品不存在");
-
-    // 找一个没被占用的新 code(正则要求大写字母/数字开头)
-    let nextCode = `${source.code}C1`;
-    for (let i = 2; await findProductInDb(nextCode); i += 1) {
-      nextCode = `${source.code}C${i}`;
-      if (i > 999) throw new Error("找不到可用的新商品码");
-    }
+    const effectTemplateId = await normalizeEffectTemplateId(
+      parsedInput.effectTemplateId
+    );
 
     const created = await createProductInDb({
-      code: nextCode,
-      name: duplicateName(source.name),
-      nameEn: source.nameEn,
-      category: source.category,
-      description: source.description,
-      coverUrl: source.coverUrl,
-      basePriceCents: source.basePriceCents,
-      leadTimeDays: source.leadTimeDays,
-      accent: source.accent,
-      status: source.status,
-      sortOrder: source.sortOrder,
+      ...parsedInput,
+      effectTemplateId,
     });
-    if (!created) throw new Error("复制失败");
+    if (!created) throw new Error("创建失败");
 
     revalidatePath("/admin/products");
     revalidateStorefrontProductPaths();
@@ -1085,7 +1063,15 @@ export const updateProductAdminAction = withImageGenAdminAction("updateProduct")
   .action(async ({ parsedInput }) => {
     // code 是主键不可改，updates 里那份 code 丢掉
     const { code: _ignored, ...updates } = parsedInput.updates;
-    const updated = await updateProductInDb(parsedInput.code, updates);
+    // 关联效果模板：传了就校验（"" / null = 解除关联；undefined = 不动）
+    const effectTemplateId =
+      updates.effectTemplateId === undefined
+        ? undefined
+        : await normalizeEffectTemplateId(updates.effectTemplateId);
+    const updated = await updateProductInDb(parsedInput.code, {
+      ...updates,
+      effectTemplateId,
+    });
     if (!updated) throw new Error("商品不存在");
 
     // 基础价变了 → 重算这个商品已有 SKU 行的绝对价
@@ -1113,6 +1099,34 @@ export const deleteProductAdminAction = withImageGenAdminAction("deleteProduct")
     revalidatePath("/admin/products");
     revalidateStorefrontProductPaths();
     return { success: true };
+  });
+
+/**
+ * 复制商品（2026-12-21）
+ *
+ * 副本拿到新的商品码（`R` ⇒ `RCOPY` ⇒ `RCOPY2` …），并连带复制：
+ * 尺寸字典行、配件归属行、SKU 行（SKU 按新码重拼）。
+ *
+ * 副本默认**下架**。
+ *
+ * ⚠️ 配件的「颜色 / 尺寸」变体（`product_accessory_variant`）**不能**复制 ——
+ * 它的 `variantCode` 全局唯一 ⇒ 副本的配件变体要在后台自己配一遍。
+ */
+export const duplicateProductAdminAction = withImageGenAdminAction(
+  "duplicateProduct"
+)
+  .schema(z.object({ code: z.string().min(1) }))
+  .action(async ({ parsedInput }) => {
+    const {
+      product: created,
+      newCode,
+      variantsCopied,
+    } = await duplicateProductInDb(parsedInput.code);
+
+    revalidatePath("/admin/products");
+    revalidatePath(`/admin/products/${newCode}`);
+    revalidateStorefrontProductPaths();
+    return { product: created, newCode, variantsCopied };
   });
 
 /** 某商品的 SKU 行（含已下架） */

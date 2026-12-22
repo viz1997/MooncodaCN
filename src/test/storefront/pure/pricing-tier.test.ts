@@ -209,9 +209,11 @@ describe("calculatePricing 的阶梯折扣", () => {
         sizeId: "size_P_6",
         quantity: 50,
       }),
+      // 手办(2026-12-22):类型不再单独当商品 —— 全身手办一个商品,
+      // 类型是商品内的选择项 ⇒ handle 是 `figure-full`。
       specWith({
-        productId: "prod_figure-pet-statue",
-        productHandle: "figure-pet-statue",
+        productId: "prod_figure-full",
+        productHandle: "figure-full",
         productTypeCode: "M",
         materialId: "mat_resin_premium",
         sizeId: "size_M_8",

@@ -100,6 +100,13 @@ type DesignFormValues = {
     /** 加价（元）—— 提交时换算成分 */
     surchargeYuan?: number | null | undefined;
     maskId?: string | null | undefined;
+    /**
+     * 类型归属（2026-12-22）—— `single` / `couple` / `human_pet` / `pet_only`
+     *
+     * 手办商品里「类型」是商品内的选择项 —— 前端按这一维把风格分组。
+     * 表单里**原样带回**(隐藏字段),保存一次不会把分组抹平。
+     */
+    figureType?: string | null | undefined;
   }[];
   /** 下架开关 */
   hidden?: boolean;
@@ -627,6 +634,7 @@ function DesignRowForm(props: {
           nameEn: string | null;
           surchargeCents: number;
           maskId: string | null;
+          figureType: string | null;
         }[] = [];
         for (const entry of values.styles ?? []) {
           const id = (entry?.id ?? "").trim() || nextStyleId();
@@ -642,6 +650,8 @@ function DesignRowForm(props: {
                 ? Math.round(entry.surchargeYuan * 100)
                 : 0,
             maskId: entry.maskId?.trim() || null,
+            // 类型归属(2026-12-22)—— 原样带回,别在保存时丢掉
+            figureType: entry.figureType?.trim() || null,
           });
         }
         return out.length > 0 ? out : null;
@@ -680,6 +690,8 @@ function DesignRowForm(props: {
                 ? style.surchargeCents / 100
                 : 0,
             maskId: style.maskId ?? undefined,
+            // 类型归属(2026-12-22)—— 回填,保存时不丢
+            figureType: style.figureType ?? undefined,
           })),
           hidden: row.override.isActive === false,
         }}
@@ -851,6 +863,10 @@ function DesignRowForm(props: {
                       />
                     </Form.Item>
                     <Form.Item name={[field.name, "id"]} hidden>
+                      <Input />
+                    </Form.Item>
+                    {/* 类型归属(2026-12-22)—— 隐藏带回,保存时不丢 */}
+                    <Form.Item name={[field.name, "figureType"]} hidden>
                       <Input />
                     </Form.Item>
                     <Button

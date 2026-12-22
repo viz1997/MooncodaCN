@@ -106,7 +106,9 @@ export function FeaturedProducts({
               {isZh ? "全部作品" : "All Work"}
             </p>
             <h2 className="text-3xl sm:text-4xl font-medium tracking-tight text-balance">
-              {isZh ? "十二件都能定制" : "Twelve pieces, all customizable"}
+              {isZh
+                ? `${products.length} 件都能定制`
+                : `${products.length} pieces, all customizable`}
             </h2>
             <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
               {isZh

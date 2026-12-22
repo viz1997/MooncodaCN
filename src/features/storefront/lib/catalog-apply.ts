@@ -40,7 +40,6 @@
  */
 
 import { WJP_SERIES } from "@/features/marketing/components/storefront/wjp-store-data";
-
 import type { AiStyle, StorefrontProduct } from "../types";
 import type {
   CatalogSource,
@@ -51,9 +50,27 @@ import type {
   StorefrontStyleConfig,
   StorefrontStyleRowInput,
 } from "./catalog-source-types";
+import type { FigureTypeOption } from "./figure-matrix";
+import { figureTypeOptions } from "./figure-matrix";
 
 /** 「上架」那个字面值 —— DB 里只有它算上架 */
 export const CATALOG_STATUS_ACTIVE = "active";
+
+/**
+ * 两份类型列表一样吗(2026-12-22)
+ *
+ * `applyDesignConfig` 每次都重算 `figureTypes` ⇒ 得比一下才知道
+ * 「真的变了」还是「重算出同一个数组」。
+ */
+function sameFigureTypes(
+  a: readonly FigureTypeOption[] | undefined,
+  b: readonly FigureTypeOption[] | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  return a.every((option, index) => option.key === b[index]?.key);
+}
 
 /* -------------------------------------------------------------------------- */
 /*  造一份目录来源                                                             */
@@ -120,6 +137,8 @@ function normalizeStyles(
           ? Math.round(entry.surchargeCents)
           : null,
       maskId: normalizeText(entry?.maskId),
+      // 类型归属(2026-12-22)—— 手办商品靠它把风格切成 4 组
+      figureType: normalizeText(entry?.figureType),
     });
   }
   return out.length > 0 ? out : null;
@@ -164,6 +183,8 @@ export function applyStyleOverrides(
       swatch: base?.swatch ?? "#9CA3AF",
       estimatedLatencySec: base?.estimatedLatencySec ?? 0,
       maskId: normalizeText(config.maskId) ?? fallbackMaskId,
+      // 类型归属(2026-12-22)—— 保留 DB 里配的那一维
+      figureType: normalizeText(config.figureType) ?? base?.figureType ?? null,
     });
   }
   return out.length > 0 ? out : [...dictionary];
@@ -192,7 +213,8 @@ export function buildDesignConfigs(
       images: normalizeImages(row.images),
       badge: normalizeText(row.badge),
       leadTimeDays:
-        typeof row.leadTimeDays === "number" && Number.isFinite(row.leadTimeDays)
+        typeof row.leadTimeDays === "number" &&
+        Number.isFinite(row.leadTimeDays)
           ? row.leadTimeDays
           : null,
       isActive: typeof row.isActive === "boolean" ? row.isActive : null,
@@ -328,10 +350,7 @@ export function applyCatalogConfig(
  * | `isActive === true` | 上架 |
  * | `isActive === false` | **下架** |
  */
-export function isDesignActive(
-  handle: string,
-  source: CatalogSource
-): boolean {
+export function isDesignActive(handle: string, source: CatalogSource): boolean {
   const config = source.designs?.get(handle);
   if (!config) return true;
   if (config.isActive === null) return true;
@@ -396,6 +415,10 @@ export function applyDesignConfig(
     aiStyles: buildDesignAiStyles(item, config),
   };
 
+  // 类型选择项(2026-12-22)—— 跟着风格列表走
+  // DB 覆盖了风格 ⇒ 覆盖行里的 `figureType` 才是真的 ⇒ 重新推一次。
+  next.figureTypes = figureTypeOptions(next.aiStyles);
+
   // 没变就原样返回(省一次重渲染)
   const unchanged =
     next.title === item.title &&
@@ -409,7 +432,8 @@ export function applyDesignConfig(
     next.badge === item.badge &&
     next.leadTimeDays === item.leadTimeDays &&
     next.maskId === item.maskId &&
-    next.aiStyles === item.aiStyles;
+    next.aiStyles === item.aiStyles &&
+    sameFigureTypes(next.figureTypes, item.figureTypes);
 
   return unchanged ? item : next;
 }
@@ -479,7 +503,8 @@ export function sortCatalogItems(
     .sort((a, b) => {
       const rank = seriesRank(a.item.seriesId) - seriesRank(b.item.seriesId);
       if (rank !== 0) return rank;
-      const design = designWeight(a.item, source) - designWeight(b.item, source);
+      const design =
+        designWeight(a.item, source) - designWeight(b.item, source);
       if (design !== 0) return design;
       const weight = sortWeight(a.item, source) - sortWeight(b.item, source);
       if (weight !== 0) return weight;

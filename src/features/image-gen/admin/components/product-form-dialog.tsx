@@ -17,13 +17,28 @@
 
 import { App, Button, Form, Input, InputNumber, Modal, Select } from "antd";
 import { useAction } from "next-safe-action/hooks";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { listTemplatesAction } from "@/features/gpt-image/actions/orders";
 import {
   createProductAdminAction,
+  listProductEffectsAdminAction,
   updateProductAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import type { AdminProduct } from "@/features/image-gen/lib/db-products";
+import {
+  formValuesToInput,
+  type ProductFormValues,
+  productToFormValues,
+} from "@/features/image-gen/lib/product-form";
+import {
+  DEFAULT_PRODUCT_COMPOSITION,
+  DEFAULT_PRODUCT_THEME,
+  PRODUCT_ART_STYLE_OPTIONS,
+  PRODUCT_COMPOSITION_OPTIONS,
+  PRODUCT_STYLE_KIND_OPTIONS,
+  PRODUCT_THEME_OPTIONS,
+} from "@/features/image-gen/lib/product-style";
 
 /** ProductCategory 联合类型的可选项（与 image-gen-types.ProductCategory 对齐） */
 const CATEGORY_OPTIONS = [
@@ -40,56 +55,122 @@ const STATUS_OPTIONS = [
   { value: "inactive", label: "下架（对外接口不返回该商品）" },
 ];
 
-/** 表单值 —— 基础价用「元」，submit 时换算成分 */
-export interface ProductFormValues {
-  code: string;
-  name: string;
-  nameEn: string;
-  category: string;
-  description: string;
-  coverUrl: string;
-  basePriceYuan: number;
-  leadTimeDays: number;
-  accent: string;
-  status: "active" | "inactive";
-  sortOrder: number;
-}
+/**
+ * 表单值 / 换算函数住在 `@/features/image-gen/lib/product-form`
+ *
+ * 2026-12-21 抽出去 —— 纯函数不该埋在 client component 里（单元测试够不着）。
+ * 这里 re-export 一份，老的 import 路径不用改。
+ */
+export {
+  formValuesToInput,
+  type ProductFormInput,
+  type ProductFormValues,
+  productToFormValues,
+} from "@/features/image-gen/lib/product-form";
 
-/** 回填：DB 行 → 表单值 */
-export function productToFormValues(p: AdminProduct): ProductFormValues {
-  return {
-    code: p.code,
-    name: p.name,
-    nameEn: p.nameEn,
-    category: p.category,
-    description: p.description,
-    coverUrl: p.coverUrl,
-    basePriceYuan: p.basePriceCents / 100,
-    leadTimeDays: p.leadTimeDays,
-    accent: p.accent,
-    status: p.status,
-    sortOrder: p.sortOrder,
-  };
-}
+/**
+ * 「关联效果模板」下拉（2026-12-21）
+ *
+ * 效果模板自己再关联一个提示词模板（`product_effect.prompt_template_id`），
+ * 所以选中一个效果模板 = 选定一整套「效果 → 提示词」。
+ *
+ * 下拉项后面直接标出它关联的提示词模板名，运营不用跳到另一个页面才知道
+ * 这个效果模板到底会用哪段提示词。
+ */
+function EffectTemplateSelect({
+  value,
+  onChange,
+}: {
+  value?: string;
+  onChange?: (next: string | undefined) => void;
+}) {
+  const [effects, setEffects] = useState<
+    Array<{ maskId: string; name: string; promptTemplateId: string | null }>
+  >([]);
+  const [templateNames, setTemplateNames] = useState<Map<string, string>>(
+    new Map()
+  );
+  const selected = value || undefined;
 
-/** 表单值 → action 入参（基础价换算成分） */
-export function formValuesToInput(v: ProductFormValues): {
-  code: string;
-  name: string;
-  nameEn: string;
-  category: string;
-  description: string;
-  coverUrl: string;
-  basePriceCents: number;
-  leadTimeDays: number;
-  accent: string;
-  status: "active" | "inactive";
-  sortOrder: number;
-} {
-  return {
-    ...v,
-    basePriceCents: Math.round(v.basePriceYuan * 100),
-  };
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await listProductEffectsAdminAction();
+        if (!cancelled && res?.data?.effects) {
+          setEffects(
+            res.data.effects.map((e) => ({
+              maskId: e.maskId,
+              name: e.name,
+              promptTemplateId: e.promptTemplateId ?? null,
+            }))
+          );
+        }
+      } catch {
+        if (!cancelled) setEffects([]);
+      }
+      try {
+        const res = await listTemplatesAction({});
+        if (!cancelled && res?.data?.templates) {
+          setTemplateNames(
+            new Map(
+              res.data.templates.map((t: { id: string; name: string }) => [
+                t.id,
+                t.name,
+              ])
+            )
+          );
+        }
+      } catch {
+        if (!cancelled) setTemplateNames(new Map());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const templateNameByEffect = new Map(
+    effects.map((e) => [
+      e.maskId,
+      e.promptTemplateId
+        ? (templateNames.get(e.promptTemplateId) ?? e.promptTemplateId)
+        : undefined,
+    ])
+  );
+  const linkedTemplate = selected
+    ? templateNameByEffect.get(selected)
+    : undefined;
+
+  return (
+    <div className="space-y-1">
+      <Select
+        allowClear
+        showSearch
+        optionFilterProp="label"
+        value={selected}
+        onChange={(next) => onChange?.(next ?? "")}
+        placeholder="选择一个效果模板（可留空）"
+        notFoundContent="暂无效果模板，请先去 /admin/product-effects 创建"
+        options={effects.map((e) => {
+          const tpl = templateNameByEffect.get(e.maskId);
+          return {
+            value: e.maskId,
+            label: tpl
+              ? `${e.maskId} · ${e.name} · ${tpl}`
+              : `${e.maskId} · ${e.name}`,
+          };
+        })}
+      />
+      {selected ? (
+        <p className="text-xs text-muted-foreground">
+          {linkedTemplate
+            ? `关联提示词模板：${linkedTemplate}`
+            : "⚠️ 这个效果模板没有关联提示词模板 —— 请到 /admin/product-effects 里补上"}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -178,6 +259,55 @@ export function ProductFormFields({ showCode = true }: { showCode?: boolean }) {
           <Input placeholder="#7c3aed" className="font-mono" />
         </Form.Item>
       </div>
+
+      {/* 2026-12-21：款式 / 画风 / 主题 / 构图类型 + 关联效果模板。
+          这四个维度决定「这个商品长什么样」，跟分类（钥匙扣 / 手办 / 冰箱贴）
+          是两回事 —— 分类是品类，这四个是这一款的定位。 */}
+      <div className="border-t pt-4 mt-2 space-y-1">
+        <p className="text-sm font-medium">款式与效果</p>
+        <p className="text-xs text-muted-foreground mb-3">
+          手办的款式 / 画风 / 主题 / 构图类型，以及这个商品用的效果模板
+          （效果模板再关联提示词模板 ⇒ 等于定下这一款的整套生成风格）。
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Form.Item
+            name="styleKind"
+            label="款式"
+            tooltip="全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣"
+          >
+            <Select
+              allowClear
+              placeholder="未设置"
+              options={PRODUCT_STYLE_KIND_OPTIONS}
+            />
+          </Form.Item>
+          <Form.Item name="artStyle" label="画风" tooltip="写实 / Q版">
+            <Select
+              allowClear
+              placeholder="未设置"
+              options={PRODUCT_ART_STYLE_OPTIONS}
+            />
+          </Form.Item>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Form.Item name="theme" label="主题">
+            <Select options={PRODUCT_THEME_OPTIONS} />
+          </Form.Item>
+          <Form.Item name="composition" label="类型">
+            <Select options={PRODUCT_COMPOSITION_OPTIONS} />
+          </Form.Item>
+        </div>
+
+        <Form.Item
+          name="effectTemplateId"
+          label="关联效果模板"
+          tooltip="选中后，这个商品生成时用该效果模板关联的提示词模板"
+        >
+          <EffectTemplateSelect />
+        </Form.Item>
+      </div>
     </>
   );
 }
@@ -218,6 +348,11 @@ export function ProductFormDialog({
         accent: "",
         status: "active",
         sortOrder: 0,
+        styleKind: "",
+        artStyle: "",
+        theme: DEFAULT_PRODUCT_THEME,
+        composition: DEFAULT_PRODUCT_COMPOSITION,
+        effectTemplateId: "",
       });
     }
   }, [open, initialProduct, form]);

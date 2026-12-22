@@ -51,6 +51,7 @@ import {
   type ProductLine,
 } from "@/features/image-gen/lib/product-effect-types";
 import { MOCK_PRODUCT_LINES } from "@/features/image-gen/lib/product-lines-mock";
+import { productStyleTags } from "@/features/image-gen/lib/product-style";
 import { cn } from "@/lib/utils";
 
 interface ProductEffectsAdminViewProps {
@@ -116,21 +117,6 @@ export function ProductEffectsAdminView({
     }
   );
 
-  const { execute: duplicateEffect, isPending: isDuplicating } = useAction(
-    duplicateProductEffectAdminAction,
-    {
-      onSuccess: ({ data }) => {
-        if (data?.effect) {
-          setEffects((prev) => [data.effect, ...prev]);
-        }
-        message.success("已复制效果模板");
-      },
-      onError: ({ error }) => {
-        message.error(error.serverError ?? "复制失败");
-      },
-    }
-  );
-
   const { execute: toggleStatus, isPending: isToggling } = useAction(
     updateProductEffectAdminAction,
     {
@@ -159,6 +145,32 @@ export function ProductEffectsAdminView({
     const next = effect.status === "active" ? "inactive" : "active";
     toggleStatus({ maskId: effect.maskId, updates: { status: next } });
   };
+
+  /**
+   * 复制效果模板 —— 副本默认下架；绑定的提示词模板也复制一份（默认停用）。
+   *
+   * ⚠️ 生成时要求「绑的提示词模板是启用的」⇒ 副本上架前，
+   * 得先启用它的提示词模板，再启用效果本身。
+   */
+  const { execute: duplicateEffect, isPending: isDuplicating } = useAction(
+    duplicateProductEffectAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        const created = data?.effect;
+        if (created) {
+          setEffects((prev) => [created, ...prev]);
+        }
+        message.success(
+          data?.copiedPromptTemplate
+            ? `已复制为「${created?.name ?? ""}」（默认下架；提示词模板副本默认停用，需手动启用）`
+            : `已复制为「${created?.name ?? ""}」（默认下架）`
+        );
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
+      },
+    }
+  );
 
   const categories = useMemo(
     () => Array.from(new Set(effects.map((e) => e.category))),
@@ -400,6 +412,25 @@ export function ProductEffectsAdminView({
                   </div>
                 ) : null}
 
+                {/* 四维风格（2026-12-21）：与商品同名字段一致的标签 */}
+                {productStyleTags(effect).length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                    {productStyleTags(effect).map((tag) => (
+                      <span
+                        key={tag.key}
+                        className={cn(
+                          "rounded border px-1 py-0.5",
+                          tag.isDefault
+                            ? "border-dashed border-muted-foreground/40 text-muted-foreground"
+                            : "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                        )}
+                      >
+                        {tag.label} {tag.value}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
                 {/* 关联产品线（2026-09-10：DB-backed productLines 查名字） */}
                 {effect.productLineIds && effect.productLineIds.length > 0 ? (
                   <div className="flex flex-wrap gap-1">
@@ -494,17 +525,18 @@ export function ProductEffectsAdminView({
                   <Button
                     size="small"
                     type="text"
-                    onClick={() => duplicateEffect({ maskId: effect.maskId })}
-                    loading={isDuplicating}
-                    aria-label="复制效果模板"
-                    icon={<Copy className="h-3.5 w-3.5" />}
+                    onClick={() => setEditingEffect(effect)}
+                    aria-label="编辑"
+                    icon={<Edit className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"
                     type="text"
-                    onClick={() => setEditingEffect(effect)}
-                    aria-label="编辑"
-                    icon={<Edit className="h-3.5 w-3.5" />}
+                    onClick={() => duplicateEffect({ maskId: effect.maskId })}
+                    loading={isDuplicating}
+                    aria-label="复制"
+                    title="复制效果模板（副本默认下架）"
+                    icon={<Copy className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"

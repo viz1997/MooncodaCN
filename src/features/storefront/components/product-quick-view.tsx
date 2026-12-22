@@ -42,6 +42,7 @@ import { formatCents } from "@/lib/money";
 import { useAtelierContainer } from "../hooks/use-atelier-container";
 import { useRequireSignIn } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
+import { figureAxisOptions } from "../lib/figure-matrix";
 import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatSizeCompact } from "../lib/size-format";
 
@@ -63,6 +64,12 @@ export function ProductQuickView() {
 
   const [activeImage, setActiveImage] = React.useState(0);
   const [showingBefore, setShowingBefore] = React.useState(false);
+
+  /**
+   * 手办商品的 AI 风格已拆成「风格 × 款式」两层(2026-12-22)
+   * ⇒ 文案跟着改,不再报「64 种 AI 风格」。
+   */
+  const figureAxes = figureAxisOptions(product?.aiStyles ?? []);
 
   React.useEffect(() => {
     if (product) {
@@ -233,9 +240,20 @@ export function ProductQuickView() {
                       <span className="size-1 rounded-full bg-accent mt-1.5 shrink-0" />
                       <span>
                         <span className="font-medium">
-                          {product.aiStyles.length} 种 AI 风格
+                          {product.figureTypes && product.figureTypes.length > 1
+                            ? `${product.figureTypes.length} 种类型 · ${figureAxes.arts.length} 种风格 × ${figureAxes.themes.length} 款款式`
+                            : `${product.aiStyles.length} 种 AI 风格`}
                         </span>{" "}
-                        — Original / Q-Version / 日漫 / 水彩 / 线稿
+                        —{" "}
+                        {product.figureTypes && product.figureTypes.length > 1
+                          ? product.figureTypes.map((t) => t.name).join(" / ")
+                          : product.aiStyles
+                              .slice(0, 3)
+                              .map((style) => style.name)
+                              .join(" / ")}
+                        {!product.figureTypes && product.aiStyles.length > 3
+                          ? " 等"
+                          : ""}
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
@@ -370,8 +388,8 @@ export function ProductQuickView() {
                     value="shipping"
                     className="text-sm leading-relaxed text-muted-foreground mt-4 text-pretty"
                   >
-                    工作室手工精修,{product.leadTimeDays} 天内发货。¥99
-                    包邮。 定制商品不支持退货,但工艺问题免费重做。
+                    工作室手工精修,{product.leadTimeDays} 天内发货。¥99 包邮。
+                    定制商品不支持退货,但工艺问题免费重做。
                   </TabsContent>
                 </Tabs>
               </div>

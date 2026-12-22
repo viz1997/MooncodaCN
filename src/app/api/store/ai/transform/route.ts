@@ -1,4 +1,4 @@
-/**
+﻿/**
  * POST /api/store/ai/transform —— AI 风格转换(委托 lingting/wellapi)
  *
  * 对齐 atelier `/api/ai/transform`。
@@ -24,7 +24,6 @@ import { randomBytes } from "node:crypto";
 
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { db } from "@/db";
 import { promptTemplate } from "@/db/schema";
 import { persistBase64ToR2 } from "@/features/gpt-image/lib/generation-service";
@@ -35,6 +34,7 @@ import type { ImageModelId } from "@/features/image-gen/lib/image-models/types";
 import { isR2Configured } from "@/features/image-gen/lib/r2";
 import { persistWatermarkedPreviewToR2 } from "@/features/storefront/lib/ai-preview-persist";
 import { createAiPreview } from "@/features/storefront/lib/ai-preview-store";
+import { aiTransformInputSchema } from "@/features/storefront/lib/ai-transform-input";
 import { findAiStyle } from "@/features/storefront/lib/mock-catalog";
 import { getStorefrontProduct } from "@/features/storefront/lib/storefront-catalog";
 import { withApiLogging } from "@/lib/api-logger";
@@ -43,25 +43,6 @@ import { getServerSession } from "@/lib/auth/server";
 export const runtime = "nodejs";
 /** 提交 apimart 只是 1 次上游 POST（<10s）；出图靠前端轮询 poll 接口 */
 export const maxDuration = 60;
-
-const aiTransformInputSchema = z.object({
-  /** base64 data URL:`data:image/png;base64,iVBOR...` */
-  imageDataUrl: z.string().regex(/^data:image\/(png|jpeg|jpg|webp);base64,/),
-  aiStyleId: z.string().min(1),
-  /**
-   * 商品 handle（2026-12-09）—— 用来解析**这件商品自定义的风格**
-   * （后台自由填写的风格不在全局字典里）。
-   */
-  productHandle: z.string().max(200).optional(),
-  productTypeCode: z.enum(["R", "A", "P", "RM", "LB", "M"]),
-  /**
-   * 生图定制用的效果模板（`product_effect.id` = maskId）。
-   *
-   * 有值 ⇒ 按它的**提示词模板**出图（写实 / Q版等风格由模板的 styles 决定）；
-   * 空 ⇒ 沿用商品自带的 AI 风格 prompt（旧行为）。
-   */
-  maskId: z.string().max(200).optional(),
-});
 
 async function handle(request: Request) {
   // 2026-11-02:生图要登录。transform 是一次真实的上游 AI 调用(真花钱),
@@ -100,10 +81,17 @@ async function handle(request: Request) {
 
   const parsed = aiTransformInputSchema.safeParse(body);
   if (!parsed.success) {
+    // 2026-12-22：原来只回一句「imageDataUrl 必须 data URL + aiStyleId +
+    // productTypeCode」，三个字段混在一起，用户完全看不出是哪一项坏了
+    // （历史上最常见的是 productTypeCode 不在白名单，图片本身没问题）。
+    // 现在把具体字段名 + 原因写进 message。
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
     return NextResponse.json(
       {
         error: "INVALID_INPUT",
-        message: "imageDataUrl 必须 data URL + aiStyleId + productTypeCode",
+        message: `参数校验失败 — ${details}`,
         issues: parsed.error.issues,
       },
       { status: 400 }

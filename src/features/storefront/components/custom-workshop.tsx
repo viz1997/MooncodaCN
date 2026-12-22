@@ -78,6 +78,16 @@ import { useAtelierContainer } from "../hooks/use-atelier-container";
 import { useCart, useCartUi } from "../hooks/use-cart";
 import { useSignInUrl } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
+import {
+  figureAxisOptions,
+  filterStylesByType,
+  findFigureStyleByAxes,
+  parseFigureStyleAxes,
+} from "../lib/figure-matrix";
+import {
+  ImageNormalizeError,
+  normalizeUploadImage,
+} from "../lib/image-normalize";
 import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatInches, formatSizeWithInches } from "../lib/size-format";
 import type {
@@ -85,9 +95,63 @@ import type {
   AiStyle,
   CustomizationSpec,
   PricingResult,
+  StorefrontProduct,
 } from "../types";
 
 type Phase = "upload" | "style" | "configure" | "review";
+
+/**
+ * 取某个类型下的第一个风格(2026-12-22)
+ *
+ * 类型切换 ⇒ 必须换风格 id ⇒ 预览自动作废(`styleStale`)。
+ * 类型只有一种 / 风格没有类型归属时,退回列表第一个。
+ */
+function pickStyleForType(
+  product: StorefrontProduct,
+  type: string | null
+): AiStyle | null {
+  if (!type) return product.aiStyles[0] ?? null;
+  return (
+    product.aiStyles.find((style) => style.figureType === type) ??
+    product.aiStyles[0] ??
+    null
+  );
+}
+
+/**
+ * 「类型 + 风格 + 款式」三层定位到一个风格(2026-12-22)
+ *
+ * 两层选择器(风格 / 款式)加上商品内的类型选择器,
+ * 三者一起决定最终那一张效果模板(`MASK_MX_<4位码>`)⇒
+ * **不需要为任何新组合写 AI 风格 / 提示词**。
+ *
+ * 找不到精确组合(理论上不会发生 —— 矩阵是完整的)⇒ 退回该类型下的第一个。
+ */
+function resolveFigureStyle(
+  product: StorefrontProduct,
+  type: string | null,
+  art: string | null,
+  theme: string | null
+): AiStyle | null {
+  return findFigureStyleByAxes(product.aiStyles, { type, art, theme });
+}
+
+/**
+ * 从选中的风格反推「风格 / 款式」两层当前值
+ *
+ * 回写是为了保证 chip 高亮跟真正生效的那张图永远一致 ——
+ * 万一某层组合不存在(老数据 / 自定义 id),回退到的风格也得把 UI 拉回来。
+ */
+function axesOfStyle(style: AiStyle | null): {
+  art: string | null;
+  theme: string | null;
+} {
+  const parsed = style ? parseFigureStyleAxes(style.id) : null;
+  return {
+    art: parsed?.art ?? null,
+    theme: parsed?.theme ?? null,
+  };
+}
 
 interface TransformResponse {
   previewImageUrl: string;
@@ -186,6 +250,28 @@ export function CustomWorkshop() {
   const [isDragging, setIsDragging] = React.useState(false);
   const [aiStyle, setAiStyle] = React.useState<AiStyle | null>(null);
   /**
+   * 当前选中的**类型**(2026-12-22)
+   *
+   * 类型是商品内的选择项(单人 / 双人 / 一人一宠 / 宠物),不再单独当商品。
+   * 切类型 ⇒ 风格列表换一组 ⇒ 风格 id 变 ⇒ 预览自动作废。
+   */
+  const [selectedFigureType, setSelectedFigureType] = React.useState<
+    string | null
+  >(null);
+  /**
+   * 当前选中的**风格**(画风:写实 / Q版)与**款式**(主题:生日 / 职业 / …)
+   *
+   * 2026-12-22:商品内的 AI 风格区从「64 个卡片平铺」拆成两层选择器 ——
+   * 上面选风格(画风),下面选款式(主题),再叠上商品内的类型,
+   * 三层一起定位到唯一的效果模板 ⇒ 不用新写任何 AI 风格。
+   */
+  const [selectedFigureArt, setSelectedFigureArt] = React.useState<
+    string | null
+  >(null);
+  const [selectedFigureTheme, setSelectedFigureTheme] = React.useState<
+    string | null
+  >(null);
+  /**
    * 当前预览图是用哪个风格生成的 —— 用户换风格后靠它判断预览是否过期。
    * 只存 id:风格字典是静态的,id 够用。
    */
@@ -240,6 +326,86 @@ export function CustomWorkshop() {
   const styleStale = hasPreview && previewStyleId !== aiStyle?.id;
 
   /**
+   * 当前类型下能选的风格(2026-12-22)
+   *
+   * 没有类型(非手办商品)⇒ 就是全部风格,行为跟以前一样。
+   */
+  const visibleStyles = product
+    ? filterStylesByType(product.aiStyles, selectedFigureType)
+    : [];
+
+  /**
+   * 「风格」「款式」两层可选项(2026-12-22)
+   *
+   * 手办商品 ⇒ 从风格清单里解出来(切类型 ⇒ 两层选项一起换)。
+   * 非手办商品 ⇒ 两层都是空数组 ⇒ 走老的平铺列表。
+   */
+  const figureAxes = React.useMemo(
+    () =>
+      product
+        ? figureAxisOptions(product.aiStyles, selectedFigureType)
+        : { arts: [], themes: [] },
+    [product, selectedFigureType]
+  );
+
+  /**
+   * 切换类型(2026-12-22)
+   *
+   * 切类型 ⇒ 换风格 id ⇒ `previewStyleId !== aiStyle.id`
+   * ⇒ `styleStale` 为 true ⇒ 旧预览作废,用户必须重新生成。
+   */
+  const handleFigureTypeChange = (typeKey: string) => {
+    if (!product) return;
+    setSelectedFigureType(typeKey);
+    const next = resolveFigureStyle(
+      product,
+      typeKey,
+      selectedFigureArt,
+      selectedFigureTheme
+    );
+    setAiStyle(next);
+    const axes = axesOfStyle(next);
+    setSelectedFigureArt(axes.art);
+    setSelectedFigureTheme(axes.theme);
+  };
+
+  /**
+   * 切换「风格」(写实 / Q版)(2026-12-22)
+   *
+   * 换风格 id ⇒ 旧预览作废(同切类型)。
+   */
+  const handleFigureArtChange = (artKey: string) => {
+    if (!product) return;
+    const next = resolveFigureStyle(
+      product,
+      selectedFigureType,
+      artKey,
+      selectedFigureTheme
+    );
+    setAiStyle(next);
+    const axes = axesOfStyle(next);
+    setSelectedFigureArt(axes.art ?? artKey);
+    setSelectedFigureTheme(axes.theme);
+  };
+
+  /**
+   * 切换「款式」(生日 / 职业 / 婚礼 …)(2026-12-22)
+   */
+  const handleFigureThemeChange = (themeKey: string) => {
+    if (!product) return;
+    const next = resolveFigureStyle(
+      product,
+      selectedFigureType,
+      selectedFigureArt,
+      themeKey
+    );
+    setAiStyle(next);
+    const axes = axesOfStyle(next);
+    setSelectedFigureArt(axes.art);
+    setSelectedFigureTheme(axes.theme ?? themeKey);
+  };
+
+  /**
    * 某个步骤现在能不能进 —— stepper 点击和 CTA 都看它。
    *
    * 「规格」「确认」要求**预览图和当前风格对得上**,所以用户在第 2 步
@@ -260,7 +426,15 @@ export function CustomWorkshop() {
       setPreviewUrl(null);
       setOriginalImageUrl(null);
       setPreviewStyleId(null);
-      setAiStyle(product.aiStyles[0] ?? null);
+      // 类型默认取第一个(手办有 4 种;其他商品没有 figureTypes ⇒ null)
+      const firstType = product.figureTypes?.[0]?.key ?? null;
+      setSelectedFigureType(firstType);
+      const initialStyle = pickStyleForType(product, firstType);
+      setAiStyle(initialStyle);
+      // 「风格 / 款式」两层从选中的风格反推(2026-12-22)
+      const initialAxes = axesOfStyle(initialStyle);
+      setSelectedFigureArt(initialAxes.art);
+      setSelectedFigureTheme(initialAxes.theme);
       setTransformError(null);
       // 作废在飞的 transform —— 上一个商品的响应回来不能写进当前状态
       transformSeqRef.current += 1;
@@ -400,7 +574,7 @@ export function CustomWorkshop() {
     setTransformError(null);
   }, []);
 
-  const handleFile = (file: File) => {
+  const handleFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
       toast({
         title: "请上传图片",
@@ -423,17 +597,39 @@ export function CustomWorkshop() {
     transformSeqRef.current += 1;
     setIsTransforming(false);
 
+    /**
+     * 格式归一化（2026-12-22）—— 服务端只收 png/jpeg/jpg/webp，
+     * 而 iPhone 的 HEIC / GIF / AVIF 会被服务端正则拒掉，回一句
+     * 「imageDataUrl 必须 data URL …」的误导性 400。
+     * 这里先转成 JPEG（或原样放行），再送。
+     */
+    let normalized: File = file;
+    try {
+      const result = await normalizeUploadImage(file);
+      normalized = result.file;
+    } catch (err) {
+      toast({
+        title: "图片格式不支持",
+        description:
+          err instanceof ImageNormalizeError
+            ? err.userMessage
+            : "请上传 JPG / PNG / WebP 图片",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (e) => {
       const result = e.target?.result as string;
       setUploadedImage(result);
-      setUploadedFileName(file.name);
+      setUploadedFileName(normalized.name);
       // 换图 = 旧预览作废。旧 previewUrl / originalImageUrl 是上一张图的
       // R2 URL,留着会跟新图配错对(原图 URL 也会指向旧照片)。
       resetPreview();
       setPhase("style");
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(normalized);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -927,53 +1123,166 @@ export function CustomWorkshop() {
                 </div>
               </div>
 
-              {/* ---------- AI 风格 ---------- */}
+              {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
+              {/* 类型不再单独当商品 —— 手办商品里给一个下拉让用户选
+                  「单人 / 双人 / 一人一宠」,切类型即换一组风格。 */}
+              {product.figureTypes && product.figureTypes.length > 1 && (
+                <div>
+                  <SpecLabel>类型</SpecLabel>
+                  <div className="flex flex-wrap gap-2">
+                    {product.figureTypes.map((type) => {
+                      const active = selectedFigureType === type.key;
+                      return (
+                        <button
+                          key={type.key}
+                          type="button"
+                          onClick={() => handleFigureTypeChange(type.key)}
+                          aria-pressed={active}
+                          disabled={isTransforming}
+                          className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
+                            active
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border hover:border-foreground/40"
+                          }`}
+                        >
+                          {type.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-2">
+                    选定类型后,下面的风格 / 款式会换成这一类型的专属组合。
+                  </p>
+                </div>
+              )}
+
+              {/* ---------- AI 风格(风格 / 款式 两层,2026-12-22) ---------- */}
+              {/* 手办商品:「风格」(写实 / Q版)+「款式」(生日 / 职业 / …)两层选择器,
+                  再叠上上面的「类型」,三层一起定位到唯一的效果模板 ⇒
+                  192 套现成模板原样复用,不用新写任何 AI 风格。
+                  其它商品(钥匙扣 / 冰箱贴):仍然是原来那坨平铺风格列表。 */}
               <div>
                 <div className="flex items-center gap-2 mb-3">
                   <Sparkles className="size-4 text-accent" />
                   <p className="text-[11px] uppercase tracking-[0.16em] font-medium">
                     AI 风格
                   </p>
+                  {figureAxes.arts.length > 0 ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      {figureAxes.arts.length} 种风格 ·{" "}
+                      {figureAxes.themes.length} 款款式
+                    </span>
+                  ) : (
+                    visibleStyles.length > 0 && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {visibleStyles.length} 种
+                      </span>
+                    )
+                  )}
                 </div>
-                {/* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。
-                    误点一次风格就烧掉一次 30 秒的 AI 调用,体验太差 */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {product.aiStyles.map((style) => {
-                    const active = aiStyle?.id === style.id;
-                    return (
-                      <button
-                        key={style.id}
-                        type="button"
-                        onClick={() => setAiStyle(style)}
-                        aria-pressed={active}
-                        disabled={isTransforming}
-                        className={`flex flex-col items-start gap-2 p-3 rounded-sm border text-left transition-colors ${
-                          active
-                            ? "border-foreground bg-secondary/60"
-                            : "border-border hover:border-foreground/40"
-                        } disabled:opacity-50`}
-                      >
-                        <span className="flex items-center gap-2 w-full">
-                          <span
-                            className="size-8 rounded-full shrink-0"
-                            style={{ backgroundColor: style.swatch }}
-                          />
-                          {active && (
-                            <Check className="size-4 text-foreground shrink-0 ml-auto" />
-                          )}
-                        </span>
-                        <span className="text-sm font-medium leading-tight">
-                          {style.name}
-                        </span>
-                        {style.id === "ai_original" && (
-                          <span className="text-[11px] text-muted-foreground leading-tight">
-                            不应用 AI
+                {figureAxes.arts.length > 0 ? (
+                  <div className="space-y-5">
+                    {/* 风格(画风) */}
+                    <div>
+                      <SpecLabel>风格</SpecLabel>
+                      <div className="flex flex-wrap gap-2">
+                        {figureAxes.arts.map((art) => {
+                          const active = selectedFigureArt === art.key;
+                          return (
+                            <button
+                              key={art.key}
+                              type="button"
+                              onClick={() => handleFigureArtChange(art.key)}
+                              aria-pressed={active}
+                              disabled={isTransforming}
+                              className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
+                                active
+                                  ? "border-foreground bg-foreground text-background"
+                                  : "border-border hover:border-foreground/40"
+                              }`}
+                            >
+                              {art.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {/* 款式(主题) */}
+                    <div>
+                      <SpecLabel>款式</SpecLabel>
+                      <div className="flex flex-wrap gap-2">
+                        {figureAxes.themes.map((theme) => {
+                          const active = selectedFigureTheme === theme.key;
+                          return (
+                            <button
+                              key={theme.key}
+                              type="button"
+                              onClick={() => handleFigureThemeChange(theme.key)}
+                              aria-pressed={active}
+                              disabled={isTransforming}
+                              className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
+                                active
+                                  ? "border-foreground bg-foreground text-background"
+                                  : "border-border hover:border-foreground/40"
+                              }`}
+                            >
+                              {theme.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {/* 当前组合 —— 类型 × 风格 × 款式 */}
+                    <div className="p-3 rounded-sm border border-border/60 bg-secondary/40">
+                      <p className="text-[11px] text-muted-foreground">
+                        当前组合
+                      </p>
+                      <p className="text-sm font-medium mt-1">
+                        {aiStyle?.name ?? "—"}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  /* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。
+                      误点一次风格就烧掉一次 30 秒的 AI 调用,体验太差 */
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {visibleStyles.map((style) => {
+                      const active = aiStyle?.id === style.id;
+                      return (
+                        <button
+                          key={style.id}
+                          type="button"
+                          onClick={() => setAiStyle(style)}
+                          aria-pressed={active}
+                          disabled={isTransforming}
+                          className={`flex flex-col items-start gap-2 p-3 rounded-sm border text-left transition-colors ${
+                            active
+                              ? "border-foreground bg-secondary/60"
+                              : "border-border hover:border-foreground/40"
+                          } disabled:opacity-50`}
+                        >
+                          <span className="flex items-center gap-2 w-full">
+                            <span
+                              className="size-8 rounded-full shrink-0"
+                              style={{ backgroundColor: style.swatch }}
+                            />
+                            {active && (
+                              <Check className="size-4 text-foreground shrink-0 ml-auto" />
+                            )}
                           </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                          <span className="text-sm font-medium leading-tight">
+                            {style.name}
+                          </span>
+                          {style.id === "ai_original" && (
+                            <span className="text-[11px] text-muted-foreground leading-tight">
+                              不应用 AI
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {isTransforming && (
                   <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />

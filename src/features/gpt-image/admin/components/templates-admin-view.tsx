@@ -47,8 +47,8 @@ export function TemplatesAdminView() {
   );
   const [showPrompt, setShowPrompt] = useState<Record<string, boolean>>({});
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const fetchTemplates = useCallback(
     async (targetPage: number, targetPageSize: number) => {
@@ -111,21 +111,6 @@ export function TemplatesAdminView() {
     }
   };
 
-  const handleDuplicate = async (tpl: PromptTemplateView) => {
-    if (duplicatingId) return;
-    setDuplicatingId(tpl.id);
-    try {
-      await duplicateTemplateAction({ id: tpl.id });
-      message.success("已复制模板");
-      setPage(1);
-      await fetchTemplates(1, pageSize);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : "复制失败");
-    } finally {
-      setDuplicatingId(null);
-    }
-  };
-
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -146,6 +131,27 @@ export function TemplatesAdminView() {
 
   const togglePrompt = (id: string) => {
     setShowPrompt((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  /**
+   * 复制模板 —— 副本默认停用（拿来接着改的草稿）。
+   * 新模板 createdAt 最新 ⇒ 一定在第一页 ⇒ 复制后跳回第一页。
+   */
+  const handleDuplicate = async (tpl: PromptTemplateView) => {
+    if (duplicatingId) return;
+    setDuplicatingId(tpl.id);
+    try {
+      const res = await duplicateTemplateAction({ id: tpl.id });
+      const copied = res?.data?.template;
+      if (!copied) throw new Error("复制失败");
+      message.success(`已复制为「${copied.name}」（默认停用）`);
+      setPage(1);
+      await fetchTemplates(1, pageSize);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "复制失败");
+    } finally {
+      setDuplicatingId(null);
+    }
   };
 
   // 服务端只回当页行,这里只负责算页数 / 夹住当前页
@@ -283,14 +289,6 @@ export function TemplatesAdminView() {
                     </div>
                     <div className="flex gap-1">
                       <Button
-                        type="text"
-                        size="small"
-                        onClick={() => handleDuplicate(tpl)}
-                        loading={duplicatingId === tpl.id}
-                        aria-label="复制模板"
-                        icon={<Copy className="h-3.5 w-3.5" />}
-                      />
-                      <Button
                         type="default"
                         size="small"
                         onClick={() => handleEdit(tpl)}
@@ -298,6 +296,15 @@ export function TemplatesAdminView() {
                       >
                         编辑
                       </Button>
+                      <Button
+                        type="text"
+                        size="small"
+                        onClick={() => handleDuplicate(tpl)}
+                        loading={duplicatingId === tpl.id}
+                        aria-label="复制"
+                        title="复制模板（副本默认停用）"
+                        icon={<Copy className="h-3.5 w-3.5" />}
+                      />
                       <Button
                         type="text"
                         size="small"

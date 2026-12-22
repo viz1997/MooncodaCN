@@ -32,10 +32,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   deleteProductAdminAction,
   duplicateProductAdminAction,
+  listProductEffectsAdminAction,
   listProductsAdminAction,
 } from "@/features/image-gen/admin/actions";
 import { ProductFormDialog } from "@/features/image-gen/admin/components/product-form-dialog";
 import type { AdminProduct } from "@/features/image-gen/lib/db-products";
+import { productStyleTags } from "@/features/image-gen/lib/product-style";
 import {
   EmptyState,
   formatCurrency,
@@ -69,6 +71,12 @@ export function ProductsAdminView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<AdminProduct | null>(null);
   const [deleting, setDeleting] = useState<AdminProduct | null>(null);
+  /**
+   * 效果模板 id → 模板名（卡片上要显示名字，不是 maskId）
+   *
+   * 2026-12-21：只显示 `MASK_LB_RESIN_PENDANT` 运营看不懂是哪个模板。
+   */
+  const [effectNames, setEffectNames] = useState<Record<string, string>>({});
 
   const reload = async () => {
     setLoading(true);
@@ -87,22 +95,27 @@ export function ProductsAdminView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const { execute: duplicateProduct, isPending: isDuplicating } = useAction(
-    duplicateProductAdminAction,
-    {
-      onSuccess: ({ data }) => {
-        message.success(
-          data?.product
-            ? `已复制为 ${data.product.code}（SKU 可在详情页补齐）`
-            : "已复制商品"
-        );
-        reload();
-      },
-      onError: ({ error }) => {
-        message.error(error.serverError ?? "复制失败");
-      },
-    }
-  );
+  // 效果模板名（只读，失败就退回显示 maskId）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await listProductEffectsAdminAction();
+        if (!cancelled && res?.data?.effects) {
+          const map: Record<string, string> = {};
+          for (const e of res.data.effects) {
+            map[e.maskId] = e.name;
+          }
+          setEffectNames(map);
+        }
+      } catch {
+        if (!cancelled) setEffectNames({});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const { execute: deleteProduct, isPending: isDeleting } = useAction(
     deleteProductAdminAction,
@@ -114,6 +127,24 @@ export function ProductsAdminView() {
       },
       onError: ({ error }) => {
         message.error(error.serverError ?? "删除失败");
+      },
+    }
+  );
+
+  /** 复制商品 —— 新商品码（RCOPY…），副本默认下架 */
+  const { execute: duplicateProduct, isPending: isDuplicating } = useAction(
+    duplicateProductAdminAction,
+    {
+      onSuccess: ({ data }) => {
+        message.success(
+          `已复制为「${data?.product?.name ?? ""}」（${
+            data?.newCode ?? ""
+          }，默认下架）`
+        );
+        reload();
+      },
+      onError: ({ error }) => {
+        message.error(error.serverError ?? "复制失败");
       },
     }
   );
@@ -374,6 +405,29 @@ export function ProductsAdminView() {
                   </span>
                 </div>
 
+                {/* 2026-12-21：款式 / 画风 / 主题 / 类型 + 关联效果模板 */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {productStyleTags(p).map((tag) => (
+                    <span
+                      key={tag.key}
+                      className={cn(
+                        "rounded px-1.5 py-0.5 border",
+                        tag.isDefault
+                          ? "border-dashed border-muted-foreground/40 text-muted-foreground"
+                          : "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                      )}
+                    >
+                      {tag.label} {tag.value}
+                    </span>
+                  ))}
+                  {p.effectTemplateId ? (
+                    <span className="rounded px-1.5 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                      效果模板{" "}
+                      {effectNames[p.effectTemplateId] ?? p.effectTemplateId}
+                    </span>
+                  ) : null}
+                </div>
+
                 <div className="flex items-center gap-1.5 pt-1">
                   <Link
                     href={`/admin/products/${p.code}`}
@@ -385,17 +439,18 @@ export function ProductsAdminView() {
                   <Button
                     size="small"
                     type="text"
-                    onClick={() => duplicateProduct({ code: p.code })}
-                    loading={isDuplicating}
-                    aria-label="复制商品"
-                    icon={<Copy className="h-3.5 w-3.5" />}
+                    onClick={() => setEditing(p)}
+                    aria-label="编辑"
+                    icon={<Edit className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"
                     type="text"
-                    onClick={() => setEditing(p)}
-                    aria-label="编辑"
-                    icon={<Edit className="h-3.5 w-3.5" />}
+                    onClick={() => duplicateProduct({ code: p.code })}
+                    loading={isDuplicating}
+                    aria-label="复制"
+                    title="复制商品（副本默认下架）"
+                    icon={<Copy className="h-3.5 w-3.5" />}
                   />
                   <Button
                     size="small"

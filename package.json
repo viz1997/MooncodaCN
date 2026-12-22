@@ -42,6 +42,8 @@
     "migrate:apply-nfc-pet": "tsx scripts/apply-nfc-pet-schema.ts",
     "migrate:apply-print-shipping": "tsx scripts/apply-print-shipping-schema.ts",
     "migrate:apply-product-catalog": "tsx scripts/apply-product-catalog-schema.ts",
+    "migrate:apply-product-style": "tsx scripts/apply-product-style-schema.ts",
+    "seed:product-style": "tsx scripts/seed-product-style.ts",
     "migrate:apply-refund": "tsx scripts/apply-refund-schema.ts",
     "migrate:apply-sellbase-payment": "tsx scripts/apply-sellbase-payment-schema.ts",
     "migrate:apply-shipment": "tsx scripts/apply-shipment-schema.ts",

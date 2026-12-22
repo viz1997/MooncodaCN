@@ -931,6 +931,18 @@ export const productEffect = pgTable("product_effect", {
    * - ["brown","black"] → 只允许棕/黑
    */
   allowedColors: text("allowed_colors"),
+  /**
+   * 2026-12-21：效果模板对应的商品风格四维（与 product 表同名字段取值一致）。
+   * 空串 / 默认值 = 未设置，老效果模板迁移后行为不变。
+   * - styleKind: 全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣
+   * - artStyle: 写实 / Q版
+   * - theme: 默认 normal（普通）
+   * - composition: 默认 single（单人）
+   */
+  styleKind: text("style_kind").notNull().default(""),
+  artStyle: text("art_style").notNull().default(""),
+  theme: text("theme").notNull().default("normal"),
+  composition: text("composition").notNull().default("single"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -2336,6 +2348,42 @@ export const product = pgTable(
     leadTimeDays: integer("lead_time_days").notNull().default(7),
     /** 主题色（hex），营销页卡片用 */
     accent: text("accent").notNull().default(""),
+    /**
+     * 款式（2026-12-21）：全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣
+     *
+     * 取值见 `src/features/image-gen/lib/product-style.ts` 的
+     * `PRODUCT_STYLE_KINDS`。空串 =「未设置」——
+     * 早期商品（钥匙扣 / 冰箱贴 / 相框）本来就没有这个维度。
+     */
+    styleKind: text("style_kind").notNull().default(""),
+    /**
+     * 画风（2026-12-21）：写实 / Q版
+     *
+     * 取值见 `PRODUCT_ART_STYLES`。空串 =「未设置」。
+     */
+    artStyle: text("art_style").notNull().default(""),
+    /**
+     * 主题（2026-12-21）：普通（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪
+     *
+     * 取值见 `PRODUCT_THEMES`。
+     */
+    theme: text("theme").notNull().default("normal"),
+    /**
+     * 构图类型（2026-12-21）：单人（默认）/ 双人 / 人宠
+     *
+     * 取值见 `PRODUCT_COMPOSITIONS`。
+     */
+    composition: text("composition").notNull().default("single"),
+    /**
+     * 关联效果模板（2026-12-21）：= product_effect.id（maskId）
+     *
+     * 效果模板自己再关联一个提示词模板（`product_effect.prompt_template_id`），
+     * 所以这一列等于「这个商品用哪套 效果模板 → 提示词模板」。
+     *
+     * 不加 DB FK —— 与 `product_effect.prompt_template_id` 一致，
+     * 引用合法性在应用层校验（避免删模板时被 FK 锁死）。
+     */
+    effectTemplateId: text("effect_template_id"),
     /** active = 上架；inactive = 整个产品从对外接口下线 */
     status: text("status", { enum: ["active", "inactive"] })
       .notNull()
@@ -2625,6 +2673,13 @@ export const storefrontDesign = pgTable(
           /** 加价（分）—— 结算按它算钱 */
           surchargeCents?: number | null;
           maskId?: string | null;
+          /**
+           * 类型归属（2026-12-22）—— `single` / `couple` / `human_pet` / `pet_only`
+           *
+           * 手办商品里「类型」是**商品内的选择项**，前端按这一维把风格分组。
+           * 空 = 没有类型归属（老数据 / 非手办商品）。
+           */
+          figureType?: string | null;
         }[]
       | null
     >(),

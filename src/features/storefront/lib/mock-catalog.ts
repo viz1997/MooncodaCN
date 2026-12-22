@@ -1,8 +1,11 @@
 /**
  * Mock 产品目录(对齐 atelier store 契约的简化版)
  *
- * 从 PRODUCT_TYPES 字典(R/A/P/RM/LB/M)+ WJP_SERIES 3 系列生成 12 个
- * 静态产品(对齐 atelier 4 keychain + 4 figure + 4 magnet 计数)。
+ * 从 PRODUCT_TYPES 字典(R/A/P/RM/LB/M/H/K)+ WJP_SERIES 3 系列生成 11 个
+ * 静态产品(4 keychain + 3 figure + 4 magnet)。
+ *
+ * 2026-12-22:手办从 12 个独立商品(3 款式 × 4 类型)收成 **3 个商品**
+ * (全身手办 / 半身胸像 / 钥匙扣手办)—— 类型变成**商品内的选择项**。
  *
  * 商品目录的真理源在本仓库(architecture-sellbase-integration.md §二:
  * 商品资料 / SKU / 基础价归本仓库,Sellbase 那边只是同步过去的镜像)。
@@ -11,6 +14,7 @@
  * 数据来源:
  *  - PRODUCT_TYPES: src/features/gpt-image/lib/product-catalog.ts
  *  - WJP_SERIES: src/features/marketing/components/storefront/wjp-store-data.ts
+ *  - 手办风格矩阵: ./figure-matrix.ts
  */
 
 import { PRODUCT_ACCESSORY_VARIANTS } from "@/features/gpt-image/lib/product-accessory-variants";
@@ -29,7 +33,6 @@ import {
   WJP_SERIES,
   type WjpSeries,
 } from "@/features/marketing/components/storefront/wjp-store-data";
-
 import type {
   AccessoryGroup,
   AccessoryVariant,
@@ -39,6 +42,11 @@ import type {
   Size,
   StorefrontProduct,
 } from "../types";
+import {
+  buildFigureStyles,
+  type FigureKindKey,
+  figureTypeOptions,
+} from "./figure-matrix";
 
 /* -------------------------------------------------------------------------- */
 /*  全局字典                                                                  */
@@ -142,6 +150,24 @@ const MATERIALS_BY_TYPE: Record<ProductTypeCode, Material[]> = {
       appliesTo: ["M"],
     },
   ],
+  H: [
+    {
+      id: "mat_resin_premium",
+      name: "高级树脂",
+      nameEn: "Premium Resin",
+      surchargeCents: 0,
+      appliesTo: ["H"],
+    },
+  ],
+  K: [
+    {
+      id: "mat_resin_premium",
+      name: "高级树脂",
+      nameEn: "Premium Resin",
+      surchargeCents: 0,
+      appliesTo: ["K"],
+    },
+  ],
 };
 
 /**
@@ -170,6 +196,8 @@ const SIZES_BY_TYPE: Record<ProductTypeCode, Size[]> = {
   RM: buildSizesForType("RM"),
   LB: buildSizesForType("LB"),
   M: buildSizesForType("M"),
+  H: buildSizesForType("H"),
+  K: buildSizesForType("K"),
 };
 
 /**
@@ -247,6 +275,13 @@ interface MockProductSeed {
    */
   defaultSizeCm: number;
   cover: string;
+  /**
+   * 手办款式(2026-12-22)—— 有值 ⇒ 这件商品走**手办矩阵**风格清单
+   * (4 类型 × 2 画风 × 8 主题 = 64 个风格,带类型归属)。
+   *
+   * 没值 ⇒ 用全局 AI 风格字典(钥匙扣 / 冰箱贴那些)。
+   */
+  figureKind?: FigureKindKey;
 }
 
 const SEEDS: MockProductSeed[] = [
@@ -349,18 +384,19 @@ const SEEDS: MockProductSeed[] = [
       "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=600&q=80",
   },
 
-  // ── Figure 系列(M,4 个)───────────────────────────────────────
+  // ── Figure 系列(M / H / K,3 个 = 款式 3)─────────────────────────────
+  // 2026-12-22：类型(单人 / 双人 / 一人一宠 / 宠物)从**独立商品**改成了
+  //   **商品内的一个选择项** —— 用户要的形态。
+  //   现在是 3 个商品，每个商品 64 个风格（4 类型 × 画风 2 × 主题 8），
+  //   风格清单由 `buildFigureStyles()` 生成（款式 + 画风 + 主题 + 类型）。
   {
-    handle: "figure-portrait-statue",
-    title: "真人 Q 版手办",
-    titleEn: "Portrait Q-Version Figure",
-    subtitle: "照片雕塑,8cm 标准款",
-    subtitleEn: "Your photo, sculpted at 8cm",
+    handle: "figure-full",
+    title: "全身手办",
+    titleEn: "Full-Body Figure",
+    subtitle: "一个人的专属 3D 手办",
+    subtitleEn: "A one-of-a-kind figure for one",
     description:
-      "WJP 全彩树脂 3D 打印,真人照片雕塑化,8cm 高,手工上色,底座配件,送礼最个性。",
-    // 主图原本用的 photo-1558997767-920fa5b75e6e 已 404(2026-10-21 核查),
-    // 改用本商品自己那张已验证的肖像图。没另找替代图是因为无法离线判断新
-    // photo ID 拍的是什么 —— 不编 ID。上线前建议换成真实产品照。
+      "WJP 全彩树脂 3D 打印全身手办。类型可选单人 / 双人 / 一人一宠 / 宠物，写实 / Q版 × 8 大主题共 64 种风格，8cm 标准款，配底座与玻璃罩。",
     thumbnail:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=800&q=80",
     images: [
@@ -368,8 +404,9 @@ const SEEDS: MockProductSeed[] = [
     ],
     productTypeCode: "M",
     seriesHandle: "figure",
+    figureKind: "full_figure",
     accent: "#7A5A8C",
-    tags: ["手办", "雕塑", "礼物"],
+    tags: ["手办", "全身", "礼物", "3D打印"],
     rating: 4.95,
     ratingCount: 743,
     badge: "Best Seller",
@@ -379,77 +416,56 @@ const SEEDS: MockProductSeed[] = [
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=600&q=80",
   },
   {
-    handle: "figure-couple-statue",
-    title: "情侣雕塑手办",
-    titleEn: "Couple Statue Figure",
-    subtitle: "两个人的纪念",
-    subtitleEn: "A keepsake for two",
-    description: "WJP 全彩树脂 3D 打印,情侣合影雕塑化,10cm 标准款,底座配件。",
+    handle: "figure-bust",
+    title: "半身胸像",
+    titleEn: "Half-Bust Figure",
+    subtitle: "桌面上的半身胸像",
+    subtitleEn: "A half-bust for your shelf",
+    description:
+      "WJP 全彩树脂 3D 打印半身胸像。类型可选单人 / 双人 / 一人一宠 / 宠物，写实 / Q版 × 8 大主题共 64 种风格，8cm 标准款，配底座与玻璃罩。",
     thumbnail:
       "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=800&q=80",
     images: [
       "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=1200&q=80",
     ],
-    productTypeCode: "M",
+    productTypeCode: "H",
     seriesHandle: "figure",
+    figureKind: "half_bust",
     accent: "#7A5A8C",
-    tags: ["情侣", "手办"],
+    tags: ["手办", "半身胸像", "3D打印"],
     rating: 4.9,
-    ratingCount: 512,
+    ratingCount: 421,
     leadTimeDays: 10,
-    defaultSizeCm: 10,
+    defaultSizeCm: 8,
     cover:
       "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=600&q=80",
   },
   {
-    handle: "figure-pet-statue",
-    title: "宠物雕塑手办",
-    titleEn: "Pet Statue Figure",
-    subtitle: "爱宠永远陪在身边",
-    subtitleEn: "Your pet, always beside you",
-    description: "WJP 全彩树脂 3D 打印,宠物照片雕塑化,8cm 标准款,底座配件。",
+    handle: "figure-keychain",
+    title: "钥匙扣手办",
+    titleEn: "Keychain Figure",
+    subtitle: "把小手办挂在身边",
+    subtitleEn: "A mini figure you can carry",
+    description:
+      "WJP 全彩树脂 3D 打印迷你手办钥匙扣。类型可选单人 / 双人 / 一人一宠 / 宠物，写实 / Q版 × 8 大主题共 64 种风格，4cm 标准款，顶部金属钥匙环。",
     thumbnail:
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=800&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
     images: [
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
     ],
-    productTypeCode: "M",
+    productTypeCode: "K",
     seriesHandle: "figure",
+    figureKind: "keychain_figure",
     accent: "#7A5A8C",
-    tags: ["宠物", "手办"],
-    rating: 4.85,
-    ratingCount: 389,
-    badge: "Limited",
-    leadTimeDays: 10,
-    defaultSizeCm: 8,
-    cover:
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=600&q=80",
-  },
-  {
-    handle: "figure-baby-statue",
-    title: "宝宝周岁雕塑",
-    titleEn: "Baby First-Year Statue",
-    subtitle: "周岁纪念礼物",
-    subtitleEn: "A first-year keepsake",
-    description: "WJP 全彩树脂 3D 打印,宝宝周岁照雕塑化,12cm 标准款,底座配件。",
-    thumbnail:
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=800&q=80",
-    images: [
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=1200&q=80",
-    ],
-    productTypeCode: "M",
-    seriesHandle: "figure",
-    accent: "#7A5A8C",
-    tags: ["宝宝", "手办", "周岁"],
-    rating: 4.92,
-    ratingCount: 267,
+    tags: ["手办", "钥匙扣手办", "随身", "3D打印"],
+    rating: 4.9,
+    ratingCount: 198,
     badge: "New",
     leadTimeDays: 10,
-    defaultSizeCm: 12,
+    defaultSizeCm: 4,
     cover:
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=600&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
   },
-
   // ── Magnet 系列(P + RM + LB,4 个)──────────────────────────────
   {
     handle: "magnet-pet-fridge",
@@ -564,10 +580,38 @@ function buildTypeLabel(code: ProductTypeCode, lang: "zh" | "en"): string {
   return lang === "zh" ? type.name : code;
 }
 
+/**
+ * 手办商品的风格清单(2026-12-22)
+ *
+ * 4 类型 × 2 画风 × 8 主题 = 64 个 —— 每个风格带**类型归属**
+ * (`figureType`),前端按它把风格切成 4 组。
+ *
+ * ⚠️ 这里的**风格 id / maskId** 必须跟 DB `storefront_design.styles`
+ * 里写的那份**完全一致** —— 结算按 `aiStyleId` 找风格加价,
+ * mock 和线上用的是同一套 id(都由 `figure-matrix.ts` 推导)。
+ */
+function buildFigureAiStyles(kind: FigureKindKey): AiStyle[] {
+  return buildFigureStyles(kind).map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    nameEn: entry.nameEn,
+    surchargeCents: entry.surchargeCents,
+    prompt: "",
+    maskId: entry.maskId,
+    outputSize: "1024x1024",
+    swatch: "#9CA3AF",
+    estimatedLatencySec: 0,
+    figureType: entry.figureType,
+  }));
+}
+
 function buildMockProducts(): StorefrontProduct[] {
   return SEEDS.map((seed) => {
     const series = findSeries(seed.seriesHandle);
     const basePriceCents = BASE_PRICE_CENTS[seed.productTypeCode] ?? 0;
+    const aiStyles = seed.figureKind
+      ? buildFigureAiStyles(seed.figureKind)
+      : AI_STYLES;
     return {
       id: `prod_${seed.handle}`,
       handle: seed.handle,
@@ -597,7 +641,9 @@ function buildMockProducts(): StorefrontProduct[] {
       materials: MATERIALS_BY_TYPE[seed.productTypeCode],
       sizes: SIZES_BY_TYPE[seed.productTypeCode],
       accessoryGroups: buildAccessoryGroups(seed.productTypeCode),
-      aiStyles: AI_STYLES,
+      aiStyles,
+      // 类型选择项(2026-12-22)—— 只有手办商品有
+      ...(seed.figureKind ? { figureTypes: figureTypeOptions(aiStyles) } : {}),
       typeLabel: buildTypeLabel(seed.productTypeCode, "zh"),
       typeLabelEn: buildTypeLabel(seed.productTypeCode, "en"),
     };
@@ -605,7 +651,7 @@ function buildMockProducts(): StorefrontProduct[] {
 }
 
 /**
- * Mock 产品目录(12 个,server-side 只读)
+ * Mock 产品目录(11 个 = 4 钥匙扣 + 3 手办 + 4 冰箱贴,server-side 只读)
  */
 export const MOCK_PRODUCTS = buildMockProducts();
 

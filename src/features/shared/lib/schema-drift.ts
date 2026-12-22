@@ -148,6 +148,12 @@ export const COLUMN_MIGRATION_COMMANDS: Record<string, string> = {
     "pnpm tsx scripts/apply-all-missing-migrations.ts",
   "preview_share.used_regenerate_count":
     "pnpm tsx scripts/apply-all-missing-migrations.ts",
+  // 2026-12-21：商品款式 / 画风 / 主题 / 构图 + 关联效果模板
+  "product.art_style": "pnpm migrate:apply-product-style",
+  "product.composition": "pnpm migrate:apply-product-style",
+  "product.effect_template_id": "pnpm migrate:apply-product-style",
+  "product.style_kind": "pnpm migrate:apply-product-style",
+  "product.theme": "pnpm migrate:apply-product-style",
   "print_order.coupon_code": "pnpm migrate:apply-coupon",
   "print_order.coupon_discount_cents": "pnpm migrate:apply-coupon",
   "print_order.delivery_fee_cents":

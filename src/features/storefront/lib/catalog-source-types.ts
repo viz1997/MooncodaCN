@@ -103,6 +103,13 @@ export interface StorefrontStyleConfig {
   readonly surchargeCents: number | null;
   /** 这个风格用哪个效果模板（`product_effect.id`）—— 空 = 用默认 */
   readonly maskId?: string | null;
+  /**
+   * **类型归属**(2026-12-22)—— `single` / `couple` / `human_pet` / `pet_only`。
+   *
+   * 手办类商品的一个商品有 4 个类型、每个类型 16 个风格 ⇒ 靠这个字段分组,
+   * 前端的「类型」选择器按它过滤风格。null = 没分组(老数据)。
+   */
+  readonly figureType?: string | null;
 }
 
 /**
@@ -118,6 +125,8 @@ export interface StorefrontStyleRowInput {
   readonly nameEn?: string | null;
   readonly surchargeCents?: number | null;
   readonly maskId?: string | null;
+  /** 类型归属（2026-12-22）：single / couple / human_pet / pet_only */
+  readonly figureType?: string | null;
 }
 
 /**
