@@ -197,6 +197,122 @@ export function buildFigureStyles(kind: FigureKindKey): FigureStyleEntry[] {
   return out;
 }
 
+/* -------------------------------------------------------------------------- */
+/*  「风格 / 款式」两层(2026-12-22)                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 商品内 AI 风格区的两层拆分
+ *
+ * 之前一个商品的 AI 风格区是一坨 64 个卡片(类型 × 画风 × 主题 全平铺),
+ * 用户要在里面「找」自己要的组合 ⇒ 改成两层选择器:
+ *
+ * - **风格** = 画风(写实 / Q版) —— 2 个
+ * - **款式** = 主题(普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪) —— 8 个
+ *
+ * 加上商品内的**类型**(单人 / 双人 / 一人一宠 / 宠物)三层一起定位到唯一的
+ * 效果模板(`MASK_MX_<4位码>`) ⇒ **不需要新写任何 AI 风格/提示词**,
+ * 192 套现成模板原样复用,只是把它们摆成两层选择器。
+ *
+ * 风格 id 形如 `sty_mx_FRNS` ⇒ 三个轴都能从 id 里解出来,
+ * 所以**不用往 DB jsonb 里再加字段**。
+ */
+export interface FigureStyleAxes {
+  /** 风格(画风) */
+  art: FigureArtKey;
+  /** 款式(主题) */
+  theme: FigureThemeKey;
+  /** 类型 */
+  type: FigureTypeKey;
+}
+
+/** 风格 id 的形状 —— `sty_mx_` + 4 位矩阵码(款式+画风+主题+类型) */
+const FIGURE_STYLE_ID_REGEX = /^sty_mx_([FHK])([RC])([NBJGMYXF])([SDPT])$/;
+
+/**
+ * 从风格 id 里解出它的三层归属 —— 解不出(老 id / 自定义 id)返回 `null`
+ */
+export function parseFigureStyleAxes(styleId: string): FigureStyleAxes | null {
+  const match = FIGURE_STYLE_ID_REGEX.exec((styleId ?? "").trim());
+  if (!match) return null;
+  const art = FIGURE_ARTS.find((a) => a.code === match[2]);
+  const theme = FIGURE_THEMES.find((t) => t.code === match[3]);
+  const type = FIGURE_TYPES.find((t) => t.code === match[4]);
+  if (!art || !theme || !type) return null;
+  return { art: art.key, theme: theme.key, type: type.key };
+}
+
+/** 一个选择项(风格 / 款式)—— 前端 chip 直接渲染 */
+export interface FigureAxisOption {
+  readonly key: string;
+  readonly name: string;
+  readonly nameEn: string;
+}
+
+/**
+ * 从风格清单里推出「风格」和「款式」两层可选项
+ *
+ * `type` 传了就只算该类型下的选项(切类型 ⇒ 换一组)。
+ * 解不出轴的老风格会被忽略(两层选择器里不显示)。
+ */
+export function figureAxisOptions(
+  styles: readonly {
+    readonly id: string;
+    readonly figureType?: string | null;
+  }[],
+  type?: string | null
+): { arts: FigureAxisOption[]; themes: FigureAxisOption[] } {
+  const arts = new Set<string>();
+  const themes = new Set<string>();
+  for (const style of styles) {
+    if (type && style.figureType && style.figureType !== type) continue;
+    const axes = parseFigureStyleAxes(style.id);
+    if (!axes) continue;
+    arts.add(axes.art);
+    themes.add(axes.theme);
+  }
+  return {
+    arts: FIGURE_ARTS.filter((a) => arts.has(a.key)).map((a) => ({
+      key: a.key,
+      name: a.zh,
+      nameEn: a.en,
+    })),
+    themes: FIGURE_THEMES.filter((t) => themes.has(t.key)).map((t) => ({
+      key: t.key,
+      name: t.zh,
+      nameEn: t.en,
+    })),
+  };
+}
+
+/**
+ * 按「类型 + 风格 + 款式」找唯一那一个风格
+ *
+ * 找不到精确匹配 ⇒ 退回该类型下的第一个 ⇒ 再退回整个列表第一个。
+ */
+export function findFigureStyleByAxes<
+  T extends { readonly id: string; readonly figureType?: string | null },
+>(
+  styles: readonly T[],
+  axes: {
+    type?: string | null;
+    art?: string | null;
+    theme?: string | null;
+  }
+): T | null {
+  const pool = axes.type
+    ? styles.filter((style) => style.figureType === axes.type)
+    : [...styles];
+  const matched = pool.filter((style) => {
+    const parsed = parseFigureStyleAxes(style.id);
+    if (!parsed) return false;
+    if (axes.art && parsed.art !== axes.art) return false;
+    if (axes.theme && parsed.theme !== axes.theme) return false;
+    return true;
+  });
+  return matched[0] ?? pool[0] ?? styles[0] ?? null;
+}
+
 /**
  * 从风格列表里推出**可选项**(去重 + 按固定顺序)
  *

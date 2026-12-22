@@ -50,6 +50,7 @@ import { formatCents } from "@/lib/money";
 import { useProduct } from "../hooks/use-products";
 import { useRequireSignIn } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
+import { figureAxisOptions } from "../lib/figure-matrix";
 import { formatSizeCompact } from "../lib/size-format";
 import type { StorefrontProduct } from "../types";
 
@@ -69,6 +70,12 @@ export function ProductDetail({ handle }: { handle: string }) {
 
   const product = query.data?.product ?? null;
   const related = query.data?.related ?? [];
+
+  /**
+   * 手办商品的 AI 风格已经拆成「风格 × 款式」两层(2026-12-22)
+   * ⇒ 文案跟着改:不再报「64 种 AI 风格」,报「2 种风格 × 8 款款式」。
+   */
+  const figureAxes = figureAxisOptions(product?.aiStyles ?? []);
 
   // 场合色带 —— 主图底色 + 「也适合这些场合」chips 都从这里取。
   // 用 handle 而不是 product.handle:查询还没回来时也能出占位底色。
@@ -322,7 +329,7 @@ export function ProductDetail({ handle }: { handle: string }) {
                   <span>
                     <span className="font-medium">
                       {product.figureTypes && product.figureTypes.length > 1
-                        ? `${product.figureTypes.length} 种类型 · ${product.aiStyles.length} 种 AI 风格`
+                        ? `${product.figureTypes.length} 种类型 · ${figureAxes.arts.length} 种风格 × ${figureAxes.themes.length} 款款式`
                         : `${product.aiStyles.length} 种 AI 风格`}
                     </span>{" "}
                     —{" "}

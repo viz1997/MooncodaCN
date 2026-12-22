@@ -18,11 +18,14 @@ import {
   FIGURE_KINDS,
   FIGURE_THEMES,
   FIGURE_TYPES,
+  figureAxisOptions,
   figureMaskId,
   figureMatrixCode,
   figureStyleId,
   figureTypeOptions,
   filterStylesByType,
+  findFigureStyleByAxes,
+  parseFigureStyleAxes,
 } from "@/features/storefront/lib/figure-matrix";
 import { MOCK_PRODUCTS } from "@/features/storefront/lib/mock-catalog";
 import { calculatePricing } from "@/features/storefront/lib/pricing";
@@ -244,6 +247,104 @@ describe("结算 —— 手办风格按 aiStyleId 认得出来", () => {
         originalImageUrl: "",
       });
       expect(pricing.unitPriceCents).toBeGreaterThan(0);
+    }
+  });
+});
+
+/**
+ * 商品内的 AI 风格区拆成「风格 / 款式」两层（2026-12-22）
+ *
+ * 需求：
+ * > 「继续拆分风格和款式，不需要写 ai 风格」
+ *
+ * ⇒ 商品里不再是 64 个卡片平铺，而是：
+ *   **风格**（写实 / Q版）× **款式**（生日 / 职业 / …）
+ *   再叠上商品内的**类型**（单人 / 双人 / …）
+ * 三层定位到唯一的效果模板 ⇒ **不新写任何提示词 / 效果模板**。
+ */
+describe("figure-matrix —— 风格 / 款式 两层", () => {
+  const full = MOCK_PRODUCTS.find((p) => p.handle === "figure-full");
+  if (!full) throw new Error("figure-full 不在目录里");
+
+  it("风格 id 能解出画风 / 主题 / 类型三层", () => {
+    expect(parseFigureStyleAxes("sty_mx_FRNS")).toEqual({
+      art: "realistic",
+      theme: "normal",
+      type: "single",
+    });
+    expect(parseFigureStyleAxes("sty_mx_HCBD")).toEqual({
+      art: "chibi",
+      theme: "birthday",
+      type: "couple",
+    });
+  });
+
+  it("解不出来的 id（老的字典风格）返回 null，不会炸", () => {
+    expect(parseFigureStyleAxes("ai_original")).toBeNull();
+    expect(parseFigureStyleAxes("ai_qversion")).toBeNull();
+    expect(parseFigureStyleAxes("")).toBeNull();
+  });
+
+  it("两层可选项 = 2 种风格 × 8 款款式", () => {
+    const axes = figureAxisOptions(full.aiStyles);
+    expect(axes.arts.map((a) => a.key)).toEqual(["realistic", "chibi"]);
+    expect(axes.arts.map((a) => a.name)).toEqual(["写实", "Q版"]);
+    expect(axes.themes.length).toBe(8);
+    expect(axes.themes.map((t) => t.name)).toContain("生日");
+  });
+
+  it("按类型过滤后，两层选项仍然是全的（矩阵是完整的）", () => {
+    for (const type of FIGURE_TYPES) {
+      const axes = figureAxisOptions(full.aiStyles, type.key);
+      expect(axes.arts.length).toBe(2);
+      expect(axes.themes.length).toBe(8);
+    }
+  });
+
+  it("类型 × 风格 × 款式 ⇒ 唯一那一个风格（maskId 跟着走）", () => {
+    for (const type of FIGURE_TYPES) {
+      for (const art of FIGURE_ARTS) {
+        for (const theme of FIGURE_THEMES) {
+          const style = findFigureStyleByAxes(full.aiStyles, {
+            type: type.key,
+            art: art.key,
+            theme: theme.key,
+          });
+          expect(style).not.toBeNull();
+          expect(style?.figureType).toBe(type.key);
+          expect(style?.maskId).toBe(
+            figureMaskId(
+              figureMatrixCode("full_figure", art.key, theme.key, type.key)
+            )
+          );
+        }
+      }
+    }
+  });
+
+  it("两层合起来刚好覆盖 64 个风格，一个不多一个不少", () => {
+    const seen = new Set<string>();
+    for (const type of FIGURE_TYPES) {
+      for (const art of FIGURE_ARTS) {
+        for (const theme of FIGURE_THEMES) {
+          const style = findFigureStyleByAxes(full.aiStyles, {
+            type: type.key,
+            art: art.key,
+            theme: theme.key,
+          });
+          if (style) seen.add(style.id);
+        }
+      }
+    }
+    expect(seen.size).toBe(64);
+  });
+
+  it("没有风格 / 款式两层的商品（钥匙扣 / 冰箱贴）不受影响", () => {
+    for (const product of MOCK_PRODUCTS) {
+      if (product.handle.startsWith("figure-")) continue;
+      const axes = figureAxisOptions(product.aiStyles);
+      expect(axes.arts.length).toBe(0);
+      expect(axes.themes.length).toBe(0);
     }
   });
 });
