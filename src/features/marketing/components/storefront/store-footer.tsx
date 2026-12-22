@@ -43,11 +43,12 @@ const footerLinks = [
   {
     title: "作品集",
     links: [
+      { label: "场景商品", href: "/occasions" },
       { label: "全部作品", href: "/products" },
-      { label: "生日礼物", href: "/#birthday" },
-      { label: "毕业季", href: "/#graduation" },
-      { label: "纪念日", href: "/#anniversary" },
-      { label: "节日限定", href: "/#seasonal" },
+      { label: "生日礼物", href: "/products?occasion=birthday#all" },
+      { label: "毕业季", href: "/products?occasion=graduation#all" },
+      { label: "纪念日", href: "/products?occasion=anniversary#all" },
+      { label: "节日限定", href: "/products?occasion=seasonal#all" },
     ],
   },
   {

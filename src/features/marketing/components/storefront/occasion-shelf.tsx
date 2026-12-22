@@ -51,7 +51,7 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
           key={occasion.id}
           id={occasion.id}
           // scroll-mt-16 = sticky header 高度,锚点跳转不被遮
-          className="scroll-mt-16 py-16 lg:py-24"
+          className="scroll-mt-16 py-12 sm:py-16 lg:py-24"
           style={{ backgroundColor: occasion.wash }}
           {...reveal(bandIndex * 0.02)}
         >
@@ -79,7 +79,7 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
               <p className="eyebrow text-foreground/50 mb-4">
                 {isZh ? occasion.eyebrow : `Gifts for ${occasion.labelEn}`}
               </p>
-              <h2 className="text-4xl sm:text-5xl font-medium tracking-tight leading-[1.05] text-balance">
+              <h2 className="text-3xl font-medium tracking-tight leading-[1.05] text-balance sm:text-4xl md:text-5xl">
                 {isZh ? occasion.label : occasion.labelEn}
               </h2>
               <p className="mt-4 text-base text-foreground/65 leading-relaxed text-pretty max-w-xl">

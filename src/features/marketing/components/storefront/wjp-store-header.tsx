@@ -210,6 +210,7 @@ export function WjpStoreHeader({
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState("");
   const [searchOpen, setSearchOpen] = React.useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
   const searchRef = React.useRef<HTMLDivElement>(null);
 
@@ -314,15 +315,30 @@ export function WjpStoreHeader({
       }`}
     >
       <div className="atelier-container">
-        <div className="flex h-16 items-center justify-between gap-4">
-          {/* Left: mobile menu + desktop nav */}
-          <div className="flex items-center gap-1 flex-1">
+        <div className="relative flex h-16 items-center justify-between gap-3">
+          {/* Left: mobile menu + desktop brand + desktop nav */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+            <Link
+              href="/"
+              className="hidden shrink-0 select-none items-baseline gap-1.5 lg:flex"
+              style={{
+                fontFamily:
+                  "var(--font-atelier-serif), var(--font-atelier-serif-sc), Georgia, serif",
+              }}
+            >
+              <span className="text-xl font-medium tracking-tight">
+                Mooncoda
+              </span>
+              <span className="hidden text-[10px] uppercase tracking-[0.18em] text-muted-foreground xl:inline">
+                梦可达
+              </span>
+            </Link>
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="lg:hidden -ml-2"
+                  className="size-9 shrink-0 lg:hidden"
                   aria-label="Open menu"
                   type="button"
                 >
@@ -504,14 +520,14 @@ export function WjpStoreHeader({
               </SheetContent>
             </Sheet>
 
-            <nav className="hidden lg:flex items-center gap-6">
+            <nav className="hidden min-w-0 items-center lg:flex lg:gap-3 xl:gap-5">
               {STORE_NAV.map((link) =>
                 link.kind === "customize" ? (
                   <button
                     key={link.id}
                     type="button"
                     onClick={openCustomizePicker}
-                    className="text-sm font-medium text-foreground/70 hover:text-[var(--primary)] transition-colors"
+                    className="whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
                   >
                     {navLabel(link, isZh)}
                   </button>
@@ -524,7 +540,7 @@ export function WjpStoreHeader({
                       href={externalHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 text-sm font-medium text-foreground/70 hover:text-[var(--primary)] transition-colors"
+                      className="flex items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
                     >
                       {/* 品牌图标(2026-11-12)—— 那本来就是 Shopify 店 */}
                       <ShopifyIcon className="size-3.5" />
@@ -536,7 +552,7 @@ export function WjpStoreHeader({
                   <Link
                     key={link.id}
                     href={link.href}
-                    className="text-sm font-medium text-foreground/70 hover:text-[var(--primary)] transition-colors"
+                    className="whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
                   >
                     {navLabel(link, isZh)}
                   </Link>
@@ -545,22 +561,24 @@ export function WjpStoreHeader({
             </nav>
           </div>
 
-          {/* Center: logo —— Playfair editorial 字标,汉字回退到 Noto Serif SC */}
+          {/* Mobile: brand centered */}
           <Link
             href="/"
-            className="absolute left-1/2 -translate-x-1/2 text-xl font-medium tracking-tight select-none"
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 select-none lg:hidden"
             style={{
               fontFamily:
                 "var(--font-atelier-serif), var(--font-atelier-serif-sc), Georgia, serif",
             }}
           >
-            Mooncoda 梦可达
+            <span className="text-lg font-medium tracking-tight sm:text-xl">
+              Mooncoda
+            </span>
           </Link>
 
-          {/* Right: search + sign-in + cart */}
-          <div className="flex items-center gap-1 flex-1 justify-end">
+          {/* Right: search + sign-in + cart + mobile menu */}
+          <div className="flex shrink-0 items-center justify-end gap-1">
             {/* Search with dropdown */}
-            <div ref={searchRef} className="relative hidden sm:block">
+            <div ref={searchRef} className="relative hidden xl:block">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none z-10" />
               <Input
                 value={searchValue}
@@ -639,8 +657,10 @@ export function WjpStoreHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="sm:hidden"
+              className="size-9 xl:hidden"
               aria-label={isZh ? "搜索" : "Search"}
+              aria-expanded={mobileSearchOpen}
+              onClick={() => setMobileSearchOpen((v) => !v)}
               type="button"
             >
               <Search className="size-5" />
@@ -873,6 +893,74 @@ export function WjpStoreHeader({
             </Button>
           </div>
         </div>
+
+        {/* Mobile / tablet search panel —— xl 以下展开 */}
+        {mobileSearchOpen ? (
+          <div className="border-t px-4 pb-4 pt-3 sm:px-6 xl:hidden">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchValue}
+                onChange={(event) => setSearchValue(event.target.value)}
+                placeholder={isZh ? "搜索作品" : "Search pieces"}
+                aria-label={isZh ? "搜索作品" : "Search pieces"}
+                className="h-10 rounded-full bg-muted/50 pl-9 pr-3 text-sm"
+              />
+            </div>
+            {searchValue.trim() ? (
+              <div className="mt-2 overflow-hidden rounded-xl border bg-background shadow-sm">
+                {productsLoading ? (
+                  <div className="px-4 py-5 text-center text-sm text-muted-foreground">
+                    <Loader2 className="mr-1.5 inline-block size-4 animate-spin" />
+                    {isZh ? "加载中..." : "Loading..."}
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <div className="px-4 py-5 text-center text-sm text-muted-foreground">
+                    {isZh
+                      ? `没有匹配「${searchValue}」的作品`
+                      : `No pieces match "${searchValue}"`}
+                  </div>
+                ) : (
+                  <ul className="max-h-72 divide-y divide-border overflow-y-auto">
+                    {filtered.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickView(p);
+                            setMobileSearchOpen(false);
+                            setSearchValue("");
+                          }}
+                          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-muted/60"
+                        >
+                          <img
+                            src={p.thumbnail}
+                            alt={isZh ? p.title : p.titleEn}
+                            className="size-12 shrink-0 rounded-lg bg-muted object-cover"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">
+                              {isZh ? p.title : p.titleEn}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {isZh ? p.seriesName : p.seriesNameEn} ·{" "}
+                              {isZh ? p.typeLabel : p.typeLabelEn}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-sm font-medium">
+                            {formatCents(p.basePriceCents, {
+                              locale: isZh ? "zh-CN" : "en",
+                            })}
+                          </p>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </header>
   );

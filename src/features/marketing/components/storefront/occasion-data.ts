@@ -230,7 +230,16 @@ export type StoreNavItem =
 
 export const STORE_NAV: readonly StoreNavItem[] = [
   {
-    // 「作品」→ **作品集页**(`/products`),不是首页锚点(2026-11-17)
+    // 「场景商品」(2026-12-22)—— 四个场合(生日 / 毕业 / 纪念日 / 节日限定)
+    // 的汇集页;点进去每张场景卡再带 `?occasion=…` 落到 /products 筛选。
+    id: "scenes",
+    label: "场景商品",
+    labelEn: "Scenes",
+    kind: "route",
+    href: "/occasions",
+  },
+  {
+    // 「全部」→ **作品集页**(`/products`),不是首页锚点(2026-11-17)
     //
     // 原来这里是 `/#works` —— 首页那 12 件网格的锚点。两个问题:
     //
@@ -243,8 +252,8 @@ export const STORE_NAV: readonly StoreNavItem[] = [
     //
     // 首页的 12 件网格**还在**(hero 的「看全部商品」按钮落它),没被废掉。
     id: "works",
-    label: "作品",
-    labelEn: "Work",
+    label: "全部",
+    labelEn: "All",
     kind: "route",
     href: "/products",
   },
