@@ -65,7 +65,7 @@ import { WJP_SERIES } from "./wjp-store-data";
  */
 const HERO_HANDLES = [
   "keychain-travel",
-  "figure-pet-statue",
+  "figure-full-pet",
   "magnet-frame-6",
   "magnet-leather-badge",
 ] as const;
@@ -80,7 +80,7 @@ const HERO_HANDLES = [
 const PRICE_ANCHOR_SERIES = [
   { seriesId: "s_keychain", zh: "钥匙扣", en: "Keychains" },
   { seriesId: "s_magnet", zh: "冰箱贴", en: "Magnets" },
-  { seriesId: "s_figure", zh: "Q 版手办", en: "Figures" },
+  { seriesId: "s_figure", zh: "手办", en: "Figures" },
 ] as const;
 
 export function StoreHero({
@@ -149,8 +149,8 @@ export function StoreHero({
             </h1>
             <p className="mt-6 text-base text-muted-foreground max-w-md leading-relaxed text-pretty">
               {isZh
-                ? "上传一张照片,挑选 AI 风格,我们把它做成钥匙扣、Q 版手办或冰箱贴 —— 每件全彩树脂打印,手工精修。"
-                : "Upload a photo, pick an AI style, and we print it in full-colour resin — keychains, Q-version figures, fridge magnets. Hand-finished."}
+                ? "上传一张照片,挑选 AI 风格,我们把它做成钥匙扣、手办或冰箱贴 —— 每件全彩树脂打印,手工精修。"
+                : "Upload a photo, pick an AI style, and we print it in full-colour resin — keychains, figures, fridge magnets. Hand-finished."}
             </p>
 
             {/* 价格锚点 —— 商城首屏必须给数字
@@ -191,7 +191,7 @@ export function StoreHero({
                 href="#works"
                 className="inline-flex items-center gap-2 text-[var(--accent)] px-7 py-3.5 text-sm font-medium border border-[var(--accent)]/40 rounded-md hover:bg-[var(--accent)]/5 transition-colors"
               >
-                {isZh ? "看全部商品" : "See all 12"}
+                {isZh ? "看全部商品" : `See all ${products.length}`}
                 <ArrowRight className="size-4" />
               </a>
             </div>

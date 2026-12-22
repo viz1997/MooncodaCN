@@ -55,7 +55,7 @@ const SHOP_ANCHOR = "works";
  */
 const PREVIEW_HANDLES = [
   "keychain-couple",
-  "figure-baby-statue",
+  "figure-full-couple",
   "magnet-couple-fridge",
 ] as const;
 
@@ -158,7 +158,7 @@ export function CategoryStrip({
                 {isZh ? "全部商品" : "Everything"}
               </span>
               <span className="mt-1 block text-xs text-muted-foreground">
-                {isZh ? "12 件在售" : "12 pieces"}
+                {isZh ? `${totalCount} 件在售` : `${totalCount} pieces`}
               </span>
             </span>
           </button>

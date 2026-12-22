@@ -71,7 +71,7 @@ export const OCCASIONS: readonly Occasion[] = [
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=1200&q=80",
     handles: [
       "keychain-pet-portrait",
-      "figure-baby-statue",
+      "figure-bust-single",
       "magnet-pet-fridge",
     ],
   },
@@ -87,7 +87,7 @@ export const OCCASIONS: readonly Occasion[] = [
       "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=1200&q=80",
     // keychain-travel(旅行纪念)对应副标题里的「背上行囊」;不再复用生日的
     // keychain-pet-portrait,否则同一件在两屏出现,12 件 unique 会摊成 24 次展示
-    handles: ["figure-portrait-statue", "magnet-frame-6", "keychain-travel"],
+    handles: ["figure-full-single", "magnet-frame-6", "keychain-travel"],
   },
   {
     id: "anniversary",
@@ -99,11 +99,7 @@ export const OCCASIONS: readonly Occasion[] = [
     wash: "oklch(0.930 0.048 160)", // mint
     poster:
       "https://images.unsplash.com/photo-1518621736915-f3b1c41bfd00?auto=format&fit=crop&w=1200&q=80",
-    handles: [
-      "keychain-couple",
-      "figure-couple-statue",
-      "magnet-couple-fridge",
-    ],
+    handles: ["keychain-couple", "figure-full-couple", "magnet-couple-fridge"],
   },
   {
     id: "seasonal",
@@ -116,11 +112,7 @@ export const OCCASIONS: readonly Occasion[] = [
     poster:
       "https://images.unsplash.com/photo-1552053831-71594a27632d?auto=format&fit=crop&w=1200&q=80",
     // 剩下三件未分配的:真皮徽章 / 宝宝异形 / 宠物雕塑 —— 凑满第四屏
-    handles: [
-      "magnet-leather-badge",
-      "keychain-baby-shape",
-      "figure-pet-statue",
-    ],
+    handles: ["magnet-leather-badge", "keychain-baby-shape", "figure-full-pet"],
   },
 ];
 

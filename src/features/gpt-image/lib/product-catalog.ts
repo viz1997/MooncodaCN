@@ -215,6 +215,40 @@ export const PRODUCT_TYPES: readonly ProductType[] = [
       canPlatform: true,
     },
   },
+  {
+    // 2026-12-22：商城手办矩阵拆出「半身胸像」独立型号（H）
+    // 与 M 手办共用尺寸档 / 底座 / 玻璃罩，但有自己的基础价（¥149）。
+    code: "H",
+    name: "CM 半身胸像",
+    unit: "cm",
+    sizes: ["6", "8", "10", "12", "15"],
+    accessories: ["stand", "glass_cover"],
+    capabilities: {
+      canEngrave: false,
+      canLeatherColor: false,
+      canPvcProtection: false,
+      canLeatherExposed: false,
+      canHaveRemarks: false,
+      canPlatform: true,
+    },
+  },
+  {
+    // 2026-12-22：商城手办矩阵拆出「钥匙扣手办」独立型号（K）
+    // 小型 3D 手办挂件：4cm / 6cm 两档，无额外配件选项，基础价 ¥59。
+    code: "K",
+    name: "CM 钥匙扣手办",
+    unit: "cm",
+    sizes: ["4", "6"],
+    accessories: [],
+    capabilities: {
+      canEngrave: false,
+      canLeatherColor: false,
+      canPvcProtection: false,
+      canLeatherExposed: false,
+      canHaveRemarks: false,
+      canPlatform: true,
+    },
+  },
 ];
 
 export type AccessoryCode =
@@ -555,6 +589,22 @@ export const PRODUCT_META: Readonly<Record<string, ProductMeta>> = {
       en: "Full-color 3D-printed figurine with stand & glass cover options",
     },
   },
+  H: {
+    category: "figure",
+    displayName: { zh: "半身胸像", en: "Half Bust Figure" },
+    description: {
+      zh: "全彩树脂 3D 打印半身胸像,底座 / 玻璃罩配件可选,适合桌面摆放",
+      en: "Full-color 3D-printed half-bust figurine with stand & glass cover options",
+    },
+  },
+  K: {
+    category: "figure",
+    displayName: { zh: "钥匙扣手办", en: "Keychain Figure" },
+    description: {
+      zh: "全彩树脂 3D 打印迷你手办钥匙扣,顶部钥匙环,随身携带",
+      en: "Full-color 3D-printed mini keychain figurine with top keyring",
+    },
+  },
 };
 
 /** 全部配件 code 的展示元数据（用于 /api/image-gen/products） */
@@ -630,6 +680,8 @@ export const BASE_PRICE_CENTS: Readonly<Record<string, number>> = {
   RM: 4900, // ¥49 相框
   LB: 5900, // ¥59 皮革徽章
   M: 19900, // ¥199 手办
+  H: 14900, // ¥149 半身胸像
+  K: 5900, // ¥59 钥匙扣手办
 };
 
 /** 找产品码的基价（分）；找不到返 null（前端按 0 处理） */

@@ -18,12 +18,13 @@
  * 但改中文展示名不该动 DB 数据。
  */
 
-/** 款式 code：全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣 */
+/** 款式 code：全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣 / 钥匙扣手办 */
 export const PRODUCT_STYLE_KIND_VALUES = [
   "full_figure",
   "half_bust",
   "full_keychain",
   "half_keychain",
+  "keychain_figure",
 ] as const;
 
 /** 画风 code：写实 / Q版 */
@@ -41,11 +42,12 @@ export const PRODUCT_THEME_VALUES = [
   "funny",
 ] as const;
 
-/** 构图 code：单人（默认）/ 双人 / 人宠 */
+/** 构图 code：单人（默认）/ 双人 / 人宠 / 宠物 */
 export const PRODUCT_COMPOSITION_VALUES = [
   "single",
   "couple",
   "human_pet",
+  "pet_only",
 ] as const;
 
 export type ProductStyleKind = (typeof PRODUCT_STYLE_KIND_VALUES)[number];
@@ -65,6 +67,7 @@ export const PRODUCT_STYLE_KIND_OPTIONS: ProductStyleOption[] = [
   { value: "half_bust", label: "半身胸像" },
   { value: "full_keychain", label: "全身钥匙扣" },
   { value: "half_keychain", label: "半身钥匙扣" },
+  { value: "keychain_figure", label: "钥匙扣手办" },
 ];
 
 /** 画风下拉选项 */
@@ -90,6 +93,7 @@ export const PRODUCT_COMPOSITION_OPTIONS: ProductStyleOption[] = [
   { value: "single", label: "单人" },
   { value: "couple", label: "双人" },
   { value: "human_pet", label: "人宠" },
+  { value: "pet_only", label: "宠物" },
 ];
 
 /** 款式默认值 —— 空串 =「未设置」 */

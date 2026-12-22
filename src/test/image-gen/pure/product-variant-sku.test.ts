@@ -360,14 +360,14 @@ describe("buildAllVariantSeeds", () => {
     expect(mSkus).toContain("M-8-STAND-MAGNETIC");
   });
 
-  it("全 6 个产品生成，SKU 全局不重复", () => {
+  it("全部 PRODUCT_TYPES 型号生成，SKU 全局不重复", () => {
     const all = buildAllVariantSeeds({
       accessoryVariants: R_VARIANTS,
       dictionary: DICTIONARY,
     });
     const codes = new Set(all.map((s) => s.productCode));
-    // PRODUCT_TYPES 的 6 个型号都要有 SKU —— 连无配件的 RM 也会按尺寸出行
-    expect(codes.size).toBe(6);
+    // PRODUCT_TYPES 的每个型号都要有 SKU —— 连无配件的 RM 也会按尺寸出行
+    expect(codes.size).toBe(8);
     expect(new Set(all.map((s) => s.sku)).size).toBe(all.length);
     expect(all.length).toBeGreaterThan(0);
     expect(all.every((s) => s.priceCents > 0)).toBe(true);

@@ -14,8 +14,10 @@
  *  - R + braided_rope → 8 色(用户原话「钥匙扣配件可选编织绳颜色」)
  *  - M + stand → 3 种(磁性 / 木质 / 透明亚克力)
  *  - M + glass_cover → 3 种(4cm / 6cm / 8cm 罩)
+ *  - H + stand → 3 种(2026-12-22 半身胸像，variantCode 带 h_ 前缀保证全局唯一)
+ *  - H + glass_cover → 3 种(2026-12-22 半身胸像)
  *
- * 总计 5 + 8 + 3 + 3 = 19 行。
+ * 总计 5 + 8 + 3 + 3 + 3 + 3 = 25 行。
  */
 
 import type { AccessoryCode } from "./product-catalog";
@@ -259,6 +261,78 @@ export const PRODUCT_ACCESSORY_VARIANTS: readonly ProductAccessoryVariant[] = [
     productTypeCode: "M",
     accessoryCode: "glass_cover",
     variantCode: "glass_8",
+    name: "8cm 玻璃罩",
+    nameEn: "8cm Glass Cover",
+    swatch: null,
+    priceDeltaCents: 3000, // +¥30
+    sortOrder: 30,
+    appliesToSizesCm: [8],
+  },
+
+  // ── H + stand：3 种（2026-12-22，半身胸像，与 M 同价）──
+  // ⚠️ variantCode 必须全局唯一（商城按 acc_<variantCode> 查加价），
+  // 所以 H 用 `h_` 前缀，不能复用 M 的 stand_* / glass_*。
+  {
+    productTypeCode: "H",
+    accessoryCode: "stand",
+    variantCode: "h_stand_magnetic",
+    name: "磁性底座",
+    nameEn: "Magnetic",
+    swatch: null,
+    priceDeltaCents: 500, // +¥5
+    sortOrder: 10,
+    appliesToSizesCm: [],
+  },
+  {
+    productTypeCode: "H",
+    accessoryCode: "stand",
+    variantCode: "h_stand_wooden",
+    name: "木质底座",
+    nameEn: "Wooden",
+    swatch: "#8B6F47",
+    priceDeltaCents: 800, // +¥8
+    sortOrder: 20,
+    appliesToSizesCm: [],
+  },
+  {
+    productTypeCode: "H",
+    accessoryCode: "stand",
+    variantCode: "h_stand_clear",
+    name: "透明亚克力底座",
+    nameEn: "Clear Acrylic",
+    swatch: null,
+    priceDeltaCents: 0,
+    sortOrder: 30,
+    appliesToSizesCm: [],
+  },
+
+  // ── H + glass_cover：3 种尺寸（各配同尺寸主体）──
+  {
+    productTypeCode: "H",
+    accessoryCode: "glass_cover",
+    variantCode: "h_glass_4",
+    name: "4cm 玻璃罩",
+    nameEn: "4cm Glass Cover",
+    swatch: null,
+    priceDeltaCents: 1500, // +¥15
+    sortOrder: 10,
+    appliesToSizesCm: [4],
+  },
+  {
+    productTypeCode: "H",
+    accessoryCode: "glass_cover",
+    variantCode: "h_glass_6",
+    name: "6cm 玻璃罩",
+    nameEn: "6cm Glass Cover",
+    swatch: null,
+    priceDeltaCents: 2200, // +¥22
+    sortOrder: 20,
+    appliesToSizesCm: [6],
+  },
+  {
+    productTypeCode: "H",
+    accessoryCode: "glass_cover",
+    variantCode: "h_glass_8",
     name: "8cm 玻璃罩",
     nameEn: "8cm Glass Cover",
     swatch: null,

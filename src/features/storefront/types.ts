@@ -29,7 +29,7 @@ import type {
  * 商品型号 code 形式:"R" / "A" / "P" / "RM" / "LB" / "M"
  * 来自 src/features/gpt-image/lib/product-catalog.ts 的 PRODUCT_TYPES 字典
  */
-export type ProductTypeCode = "R" | "A" | "P" | "RM" | "LB" | "M";
+export type ProductTypeCode = "R" | "A" | "P" | "RM" | "LB" | "M" | "H" | "K";
 
 export type ProductCategory =
   | "keychain" // 钥匙扣 — R + A

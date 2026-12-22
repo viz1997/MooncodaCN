@@ -43,17 +43,17 @@ export const WJP_SERIES: WjpSeries[] = [
   {
     id: "s_figure",
     handle: "figure",
-    name: "Q版手办",
-    nameEn: "Q-Version Figure",
-    tagline: "照片雕塑,3D 打印手办",
+    name: "手办定制",
+    nameEn: "Custom Figures",
+    tagline: "全身 / 半身胸像 / 钥匙扣手办",
     description:
-      "WJP 全彩树脂 3D 打印,真人照片雕塑化,约 8cm 高,手工上色,最个性礼物。",
+      "WJP 全彩树脂 3D 打印手办：全身手办、半身胸像、钥匙扣手办 3 种款式，单人 / 双人 / 人宠 / 宠物 4 种类型，每款 16 种风格可选。",
     // 原 photo-1558997767-920fa5b75e6e 已 404 —— 这张是 StoreHero 的主图,
     // 首页右侧大图之前一直是裂的。改用对应商品已验证的那张肖像图。
     cover:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=1200&q=80",
-    fromPriceCents: 19900,
-    count: 4,
+    fromPriceCents: 5900,
+    count: 12,
     accent: "#7A5A8C",
   },
   {

@@ -1,8 +1,8 @@
 /**
  * Mock 产品目录(对齐 atelier store 契约的简化版)
  *
- * 从 PRODUCT_TYPES 字典(R/A/P/RM/LB/M)+ WJP_SERIES 3 系列生成 12 个
- * 静态产品(对齐 atelier 4 keychain + 4 figure + 4 magnet 计数)。
+ * 从 PRODUCT_TYPES 字典(R/A/P/RM/LB/M)+ WJP_SERIES 3 系列生成 20 个
+ * 静态产品(4 keychain + 12 figure + 4 magnet)。
  *
  * 商品目录的真理源在本仓库(architecture-sellbase-integration.md §二:
  * 商品资料 / SKU / 基础价归本仓库,Sellbase 那边只是同步过去的镜像)。
@@ -142,6 +142,24 @@ const MATERIALS_BY_TYPE: Record<ProductTypeCode, Material[]> = {
       appliesTo: ["M"],
     },
   ],
+  H: [
+    {
+      id: "mat_resin_premium",
+      name: "高级树脂",
+      nameEn: "Premium Resin",
+      surchargeCents: 0,
+      appliesTo: ["H"],
+    },
+  ],
+  K: [
+    {
+      id: "mat_resin_premium",
+      name: "高级树脂",
+      nameEn: "Premium Resin",
+      surchargeCents: 0,
+      appliesTo: ["K"],
+    },
+  ],
 };
 
 /**
@@ -170,6 +188,8 @@ const SIZES_BY_TYPE: Record<ProductTypeCode, Size[]> = {
   RM: buildSizesForType("RM"),
   LB: buildSizesForType("LB"),
   M: buildSizesForType("M"),
+  H: buildSizesForType("H"),
+  K: buildSizesForType("K"),
 };
 
 /**
@@ -349,18 +369,19 @@ const SEEDS: MockProductSeed[] = [
       "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=600&q=80",
   },
 
-  // ── Figure 系列(M,4 个)───────────────────────────────────────
+  // ── Figure 系列(M / H / K,12 个 = 款式 3 × 类型 4)──────────────
+  // 2026-12-22：手办类按「款式 × 类型」拆成独立商品卡：
+  //   款式 = 全身手办(M) / 半身胸像(H) / 钥匙扣手办(K)
+  //   类型 = 单人 / 双人 / 人宠 / 宠物
+  // 每个商品页的 16 个风格（写实/Q版 × 8 主题）由 storefront_design.styles 配置。
   {
-    handle: "figure-portrait-statue",
-    title: "真人 Q 版手办",
-    titleEn: "Portrait Q-Version Figure",
-    subtitle: "照片雕塑,8cm 标准款",
-    subtitleEn: "Your photo, sculpted at 8cm",
+    handle: "figure-full-single",
+    title: "全身手办 · 单人",
+    titleEn: "Full-Body Figure · Single",
+    subtitle: "一个人的专属 3D 手办",
+    subtitleEn: "A one-of-a-kind figure for one",
     description:
-      "WJP 全彩树脂 3D 打印,真人照片雕塑化,8cm 高,手工上色,底座配件,送礼最个性。",
-    // 主图原本用的 photo-1558997767-920fa5b75e6e 已 404(2026-10-21 核查),
-    // 改用本商品自己那张已验证的肖像图。没另找替代图是因为无法离线判断新
-    // photo ID 拍的是什么 —— 不编 ID。上线前建议换成真实产品照。
+      "WJP 全彩树脂 3D 打印全身手办，单人写实 / Q版 × 8 大主题（普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪），16 种风格可选，8cm 标准款。",
     thumbnail:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=800&q=80",
     images: [
@@ -369,7 +390,7 @@ const SEEDS: MockProductSeed[] = [
     productTypeCode: "M",
     seriesHandle: "figure",
     accent: "#7A5A8C",
-    tags: ["手办", "雕塑", "礼物"],
+    tags: ["手办", "单人", "全身", "礼物"],
     rating: 4.95,
     ratingCount: 743,
     badge: "Best Seller",
@@ -379,12 +400,13 @@ const SEEDS: MockProductSeed[] = [
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=600&q=80",
   },
   {
-    handle: "figure-couple-statue",
-    title: "情侣雕塑手办",
-    titleEn: "Couple Statue Figure",
-    subtitle: "两个人的纪念",
+    handle: "figure-full-couple",
+    title: "全身手办 · 双人",
+    titleEn: "Full-Body Figure · Couple",
+    subtitle: "两个人的纪念摆件",
     subtitleEn: "A keepsake for two",
-    description: "WJP 全彩树脂 3D 打印,情侣合影雕塑化,10cm 标准款,底座配件。",
+    description:
+      "WJP 全彩树脂 3D 打印全身双人手办，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款，底座配件。",
     thumbnail:
       "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=800&q=80",
     images: [
@@ -393,61 +415,255 @@ const SEEDS: MockProductSeed[] = [
     productTypeCode: "M",
     seriesHandle: "figure",
     accent: "#7A5A8C",
-    tags: ["情侣", "手办"],
+    tags: ["手办", "双人", "情侣", "全身"],
     rating: 4.9,
     ratingCount: 512,
     leadTimeDays: 10,
-    defaultSizeCm: 10,
+    defaultSizeCm: 8,
     cover:
       "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=600&q=80",
   },
   {
-    handle: "figure-pet-statue",
-    title: "宠物雕塑手办",
-    titleEn: "Pet Statue Figure",
-    subtitle: "爱宠永远陪在身边",
-    subtitleEn: "Your pet, always beside you",
-    description: "WJP 全彩树脂 3D 打印,宠物照片雕塑化,8cm 标准款,底座配件。",
+    handle: "figure-full-human-pet",
+    title: "全身手办 · 人宠",
+    titleEn: "Full-Body Figure · Person & Pet",
+    subtitle: "你与爱宠的同框手办",
+    subtitleEn: "You and your pet, sculpted together",
+    description:
+      "WJP 全彩树脂 3D 打印全身人宠手办，把你和一只爱宠做成一件相连的雕塑，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款。",
     thumbnail:
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=800&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
     images: [
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
     ],
     productTypeCode: "M",
     seriesHandle: "figure",
     accent: "#7A5A8C",
-    tags: ["宠物", "手办"],
-    rating: 4.85,
+    tags: ["手办", "人宠", "宠物", "全身"],
+    rating: 4.9,
     ratingCount: 389,
-    badge: "Limited",
     leadTimeDays: 10,
     defaultSizeCm: 8,
     cover:
-      "https://images.unsplash.com/photo-1543465077-db45d34b88a5?auto=format&fit=crop&w=600&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
   },
   {
-    handle: "figure-baby-statue",
-    title: "宝宝周岁雕塑",
-    titleEn: "Baby First-Year Statue",
-    subtitle: "周岁纪念礼物",
-    subtitleEn: "A first-year keepsake",
-    description: "WJP 全彩树脂 3D 打印,宝宝周岁照雕塑化,12cm 标准款,底座配件。",
+    handle: "figure-full-pet",
+    title: "全身手办 · 宠物",
+    titleEn: "Full-Body Figure · Pet",
+    subtitle: "只属于爱宠的定制手办",
+    subtitleEn: "A custom figure of your pet alone",
+    description:
+      "WJP 全彩树脂 3D 打印全身宠物手办，只保留一只爱宠的完整造型，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款。",
     thumbnail:
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=800&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
     images: [
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=1200&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
     ],
     productTypeCode: "M",
     seriesHandle: "figure",
     accent: "#7A5A8C",
-    tags: ["宝宝", "手办", "周岁"],
-    rating: 4.92,
+    tags: ["手办", "宠物", "全身"],
+    rating: 4.85,
     ratingCount: 267,
     badge: "New",
     leadTimeDays: 10,
-    defaultSizeCm: 12,
+    defaultSizeCm: 8,
     cover:
-      "https://images.unsplash.com/photo-1492725764893-90b379c2b6e7?auto=format&fit=crop&w=600&q=80",
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-bust-single",
+    title: "半身胸像 · 单人",
+    titleEn: "Half-Bust Figure · Single",
+    subtitle: "桌面上的半身胸像",
+    subtitleEn: "A half-bust for your shelf",
+    description:
+      "WJP 全彩树脂 3D 打印半身胸像，单人写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款，底座 / 玻璃罩配件可选。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "H",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "半身胸像", "单人"],
+    rating: 4.9,
+    ratingCount: 421,
+    leadTimeDays: 10,
+    defaultSizeCm: 8,
+    cover:
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-bust-couple",
+    title: "半身胸像 · 双人",
+    titleEn: "Half-Bust Figure · Couple",
+    subtitle: "两个人的半身合影",
+    subtitleEn: "Two busts, one keepsake",
+    description:
+      "WJP 全彩树脂 3D 打印双人半身胸像，两人融合成一件雕塑，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "H",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "半身胸像", "双人", "情侣"],
+    rating: 4.85,
+    ratingCount: 305,
+    leadTimeDays: 10,
+    defaultSizeCm: 8,
+    cover:
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-bust-human-pet",
+    title: "半身胸像 · 人宠",
+    titleEn: "Half-Bust Figure · Person & Pet",
+    subtitle: "把爱宠抱在怀里的胸像",
+    subtitleEn: "You and your pet, chest-up",
+    description:
+      "WJP 全彩树脂 3D 打印人宠半身胸像，人物与一只爱宠相连的胸像造型，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "H",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "半身胸像", "人宠", "宠物"],
+    rating: 4.88,
+    ratingCount: 214,
+    leadTimeDays: 10,
+    defaultSizeCm: 8,
+    cover:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-bust-pet",
+    title: "半身胸像 · 宠物",
+    titleEn: "Half-Bust Figure · Pet",
+    subtitle: "爱宠的半身雕像",
+    subtitleEn: "A chest-up bust of your pet",
+    description:
+      "WJP 全彩树脂 3D 打印宠物半身胸像，只雕刻一只爱宠的胸像造型，写实 / Q版 × 8 大主题，16 种风格可选，8cm 标准款。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "H",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "半身胸像", "宠物"],
+    rating: 4.82,
+    ratingCount: 176,
+    leadTimeDays: 10,
+    defaultSizeCm: 8,
+    cover:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-keychain-single",
+    title: "钥匙扣手办 · 单人",
+    titleEn: "Keychain Figure · Single",
+    subtitle: "把小手办挂在身边",
+    subtitleEn: "A mini figure you can carry",
+    description:
+      "WJP 全彩树脂 3D 打印迷你手办钥匙扣，单人写实 / Q版 × 8 大主题，16 种风格可选，4cm 标准款，顶部金属钥匙环。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "K",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "钥匙扣手办", "单人", "随身"],
+    rating: 4.9,
+    ratingCount: 198,
+    badge: "New",
+    leadTimeDays: 10,
+    defaultSizeCm: 4,
+    cover:
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-keychain-couple",
+    title: "钥匙扣手办 · 双人",
+    titleEn: "Keychain Figure · Couple",
+    subtitle: "两个人的迷你挂件",
+    subtitleEn: "A mini keepsake for two",
+    description:
+      "WJP 全彩树脂 3D 打印迷你双人手办钥匙扣，写实 / Q版 × 8 大主题，16 种风格可选，4cm 标准款，顶部金属钥匙环。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "K",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "钥匙扣手办", "双人", "情侣"],
+    rating: 4.86,
+    ratingCount: 152,
+    leadTimeDays: 10,
+    defaultSizeCm: 4,
+    cover:
+      "https://images.unsplash.com/photo-1525338078858-d762b5e32f2c?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-keychain-human-pet",
+    title: "钥匙扣手办 · 人宠",
+    titleEn: "Keychain Figure · Person & Pet",
+    subtitle: "把和爱宠的合影挂在包上",
+    subtitleEn: "You and your pet, on the go",
+    description:
+      "WJP 全彩树脂 3D 打印迷你人宠手办钥匙扣，人物与一只爱宠相连造型，写实 / Q版 × 8 大主题，16 种风格可选，4cm 标准款。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "K",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "钥匙扣手办", "人宠", "宠物"],
+    rating: 4.84,
+    ratingCount: 121,
+    leadTimeDays: 10,
+    defaultSizeCm: 4,
+    cover:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    handle: "figure-keychain-pet",
+    title: "钥匙扣手办 · 宠物",
+    titleEn: "Keychain Figure · Pet",
+    subtitle: "爱宠的迷你随身挂件",
+    subtitleEn: "Your pet, as a pocket charm",
+    description:
+      "WJP 全彩树脂 3D 打印迷你宠物手办钥匙扣，只保留一只爱宠的完整造型，写实 / Q版 × 8 大主题，16 种风格可选，4cm 标准款。",
+    thumbnail:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=800&q=80",
+    images: [
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=1200&q=80",
+    ],
+    productTypeCode: "K",
+    seriesHandle: "figure",
+    accent: "#7A5A8C",
+    tags: ["手办", "钥匙扣手办", "宠物"],
+    rating: 4.8,
+    ratingCount: 98,
+    leadTimeDays: 10,
+    defaultSizeCm: 4,
+    cover:
+      "https://images.unsplash.com/photo-1543465077-d45d34b88a5?auto=format&fit=crop&w=600&q=80",
   },
 
   // ── Magnet 系列(P + RM + LB,4 个)──────────────────────────────
@@ -605,7 +821,7 @@ function buildMockProducts(): StorefrontProduct[] {
 }
 
 /**
- * Mock 产品目录(12 个,server-side 只读)
+ * Mock 产品目录(20 个,server-side 只读)
  */
 export const MOCK_PRODUCTS = buildMockProducts();
 

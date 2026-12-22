@@ -59,12 +59,13 @@ function makeAdminProduct(overrides: Partial<AdminProduct> = {}): AdminProduct {
 }
 
 describe("product-style —— 字典与标签", () => {
-  it("款式有四个：全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣", () => {
+  it("款式有五个：全身手办 / 半身胸像 / 全身钥匙扣 / 半身钥匙扣 / 钥匙扣手办", () => {
     expect(PRODUCT_STYLE_KIND_OPTIONS.map((o) => o.label)).toEqual([
       "全身手办",
       "半身胸像",
       "全身钥匙扣",
       "半身钥匙扣",
+      "钥匙扣手办",
     ]);
   });
 
@@ -89,11 +90,12 @@ describe("product-style —— 字典与标签", () => {
     expect(DEFAULT_PRODUCT_THEME).toBe("normal");
   });
 
-  it("类型含单人（默认）/ 双人 / 人宠", () => {
+  it("类型含单人（默认）/ 双人 / 人宠 / 宠物", () => {
     expect(PRODUCT_COMPOSITION_OPTIONS.map((o) => o.label)).toEqual([
       "单人",
       "双人",
       "人宠",
+      "宠物",
     ]);
     expect(DEFAULT_PRODUCT_COMPOSITION).toBe("single");
   });
