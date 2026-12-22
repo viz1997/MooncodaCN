@@ -67,11 +67,17 @@ import {
   Wand2,
   X,
   Zap,
+  ZoomIn,
 } from "lucide-react";
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogPortal,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useRouter } from "@/i18n/routing";
@@ -252,6 +258,8 @@ export function CustomWorkshop() {
     null
   );
   const [isDragging, setIsDragging] = React.useState(false);
+  /** 点击图片放大预览(lightbox) */
+  const [zoomImage, setZoomImage] = React.useState<string | null>(null);
   const [aiStyle, setAiStyle] = React.useState<AiStyle | null>(null);
   /**
    * 当前选中的**类型**(2026-12-22)
@@ -282,10 +290,8 @@ export function CustomWorkshop() {
   const [previewStyleId, setPreviewStyleId] = React.useState<string | null>(
     null
   );
-  /** 上传的文件名 —— 第 2 步顶部缩略图条要显示 */
-  const [uploadedFileName, setUploadedFileName] = React.useState<string | null>(
-    null
-  );
+  // 文件名不再显示(2026-12-22) —— setter 仍留给 handleFile 记录
+  const [, setUploadedFileName] = React.useState<string | null>(null);
   const [isTransforming, setIsTransforming] = React.useState(false);
   const [transformError, setTransformError] = React.useState<string | null>(
     null
@@ -878,6 +884,20 @@ export function CustomWorkshop() {
     }
   };
 
+  // 放大预览打开时：Esc 只关预览，不关整个工作台
+  React.useEffect(() => {
+    if (!zoomImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        setZoomImage(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [zoomImage]);
+
   if (!product) return null;
 
   const selectedSizeCm =
@@ -899,7 +919,7 @@ export function CustomWorkshop() {
         showCloseButton={false}
         // 定制流程是多步表单,正文自带说明,没有独立的 Description 节点。
         aria-describedby={undefined}
-        className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] p-0 overflow-hidden flex flex-col"
+        className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] p-0 overflow-hidden flex flex-col sm:rounded-2xl"
       >
         <DialogTitle className="sr-only">定制 {product.title}</DialogTitle>
 
@@ -924,343 +944,166 @@ export function CustomWorkshop() {
         />
 
         {/* Header + stepper */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b bg-background/95 backdrop-blur shrink-0">
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] uppercase tracking-[0.22em] text-accent">
-              {product.typeLabel} · Custom Workshop
-            </p>
-            <h2 className="font-serif text-lg sm:text-xl tracking-tight truncate">
-              {product.title}
-            </h2>
+        <div className="shrink-0 border-b bg-[var(--card)]">
+          <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 sm:px-7">
+            <div className="min-w-0 flex-1">
+              <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.22em] text-accent">
+                <Sparkles className="size-3" />
+                {product.typeLabel} · Custom Workshop
+              </p>
+              <h2 className="mt-1 truncate font-serif text-xl tracking-tight sm:text-2xl">
+                {product.title}
+              </h2>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setCustomize(null)}
+              aria-label="关闭"
+              className="size-9 shrink-0 rounded-full border border-border/70 bg-background hover:bg-secondary"
+              type="button"
+            >
+              <X className="size-4" />
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setCustomize(null)}
-            aria-label="关闭"
-            className="size-9 rounded-full hover:bg-secondary shrink-0 ml-3"
-            type="button"
-          >
-            <X className="size-5" />
-          </Button>
-        </div>
 
-        <div className="px-5 sm:px-6 py-3 border-b bg-secondary/30 shrink-0">
-          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto">
-            {STEPS.map((s, i) => {
-              const active = phase === s.id;
-              const reachable = stepReachable(s.id);
-              const done =
-                STEPS.findIndex((x) => x.id === phase) > i && reachable;
-              return (
-                // biome-ignore lint/suspicious/noArrayIndexKey: 固定 4 步
-                <React.Fragment key={i}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (active || !reachable) return;
-                      // 只允许往回点;往前只放行到「风格」——
-                      // 第 1 步已经有图了就能直接跳过去选风格
-                      const idx = STEPS.findIndex((x) => x.id === phase);
-                      if (idx > i || s.id === "style") setPhase(s.id);
-                    }}
-                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-full text-[11px] font-medium uppercase tracking-[0.12em] whitespace-nowrap transition-colors ${
-                      active
-                        ? "bg-foreground text-background"
-                        : done
-                          ? "text-foreground hover:bg-secondary"
-                          : "text-muted-foreground"
-                    }`}
-                  >
-                    <span
-                      className={`size-4 rounded-full flex items-center justify-center text-[9px] ${
+          <div className="px-5 pb-4 sm:px-7">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:gap-2.5">
+              {STEPS.map((s, i) => {
+                const active = phase === s.id;
+                const reachable = stepReachable(s.id);
+                const done =
+                  STEPS.findIndex((x) => x.id === phase) > i && reachable;
+                return (
+                  <React.Fragment key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (active || !reachable) return;
+                        // 只允许往回点;往前只放行到「风格」——
+                        // 第 1 步已经有图了就能直接跳过去选风格
+                        const idx = STEPS.findIndex((x) => x.id === phase);
+                        if (idx > i || s.id === "style") setPhase(s.id);
+                      }}
+                      aria-current={active ? "step" : undefined}
+                      className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 text-xs font-medium tracking-wide transition-colors ${
                         active
-                          ? "bg-background/20"
+                          ? "bg-foreground text-background shadow-sm"
                           : done
-                            ? "bg-accent text-accent-foreground"
-                            : "bg-secondary"
+                            ? "bg-secondary text-foreground hover:bg-secondary/80"
+                            : "text-muted-foreground hover:bg-secondary/60"
                       }`}
                     >
-                      {done ? <Check className="size-2.5" /> : s.num}
-                    </span>
-                    {s.label}
-                  </button>
-                  {i < STEPS.length - 1 && (
-                    <span className="h-px w-3 sm:w-5 bg-border shrink-0" />
-                  )}
-                </React.Fragment>
-              );
-            })}
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full text-[10px] font-semibold transition-colors ${
+                          active
+                            ? "bg-background text-foreground"
+                            : done
+                              ? "bg-accent text-accent-foreground"
+                              : "border border-border bg-background"
+                        }`}
+                      >
+                        {done ? <Check className="size-3" /> : s.num}
+                      </span>
+                      {s.label}
+                    </button>
+                    {i < STEPS.length - 1 && (
+                      <span
+                        aria-hidden
+                        className={`h-px w-4 shrink-0 transition-colors sm:w-8 ${
+                          done ? "bg-accent/60" : "bg-border"
+                        }`}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto bg-secondary/10">
           {phase === "upload" && (
-            <div className="p-5 sm:p-8">
-              <button
-                type="button"
-                onDrop={handleDrop}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                }}
-                onClick={() => fileInputRef.current?.click()}
-                className={`relative border-2 border-dashed rounded-sm p-8 sm:p-12 text-center cursor-pointer transition-colors w-full ${
-                  isDragging
-                    ? "border-accent bg-accent/5"
-                    : "border-border hover:border-foreground/40 hover:bg-secondary/40"
-                }`}
-              >
-                <Upload className="size-12 mx-auto text-muted-foreground mb-4" />
-                <h3 className="font-serif text-xl mb-2">上传你的照片</h3>
-                <p className="text-sm text-muted-foreground max-w-sm mx-auto text-pretty">
-                  点击或拖拽图片到这里。JPG / PNG / WebP,10MB 以内。
-                  建议人像清晰、主体居中。
-                </p>
-              </button>
-              <p className="text-[11px] text-muted-foreground text-center mt-4">
-                上传即表示你同意我们将图片用于 AI 风格转换与定制预览。
-              </p>
-
-              {/* 回到第 1 步但手里已经有图了 —— 给条近路,不然用户会被
-                  困在上传页(第 2 步在 stepper 上点不到,因为它只允许往回点) */}
-              {uploadedImage && (
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="size-10 rounded-sm overflow-hidden bg-muted shrink-0">
-                      <img
-                        src={uploadedImage}
-                        alt="当前图片"
-                        className="w-full h-full object-cover"
-                      />
-                    </span>
-                    <span className="text-sm text-muted-foreground">
-                      {uploadedFileName ?? "已上传图片"}
-                    </span>
-                  </div>
-                  <Button
-                    variant="outline"
-                    onClick={() => setPhase("style")}
-                    className="rounded-full"
-                    type="button"
-                  >
-                    继续使用当前图片
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {phase === "style" && (
-            <div className="p-5 sm:p-8 space-y-7">
-              {/* ---------- 原图条 ---------- */}
-              {/* 原图退成一行小缩略图 —— 它只是「我们拿的是哪张照片」的凭据,
-                  不该再占半屏、把风格挤到窄条里 */}
-              <div className="flex items-center gap-3 rounded-sm border border-border bg-secondary/30 p-3">
-                <span className="size-14 rounded-sm overflow-hidden bg-muted shrink-0">
-                  {uploadedImage && (
-                    <img
-                      src={uploadedImage}
-                      alt="原图"
-                      className="w-full h-full object-cover"
-                    />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium leading-tight">
-                    原图已上传
-                  </p>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {uploadedFileName ?? "未命名图片"}
+            <div className="px-5 py-8 sm:px-8 sm:py-12">
+              <div className="mx-auto max-w-2xl">
+                <div className="mb-6 text-center">
+                  <p className="eyebrow mb-2 text-accent">第 1 步 · 上传</p>
+                  <h3 className="font-serif text-2xl tracking-tight sm:text-3xl">
+                    上传你的照片
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-pretty">
+                    我们会基于这张照片生成定制效果图。
                   </p>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="rounded-full shrink-0"
+
+                <button
                   type="button"
+                  onDrop={handleDrop}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    setIsDragging(false);
+                  }}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`group relative w-full rounded-2xl border-2 border-dashed px-6 py-14 text-center transition-all ${
+                    isDragging
+                      ? "scale-[1.01] border-accent bg-accent/10"
+                      : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/40"
+                  }`}
                 >
-                  <Upload className="size-3.5 mr-1" />
-                  换一张
-                </Button>
-              </div>
+                  <span className="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-secondary transition-colors group-hover:bg-accent/10">
+                    <Upload className="size-7 text-muted-foreground transition-colors group-hover:text-accent" />
+                  </span>
+                  <span className="mb-2 block font-serif text-xl">
+                    点击或拖拽图片到这里
+                  </span>
+                  <span className="block text-sm text-muted-foreground">
+                    JPG / PNG / WebP · 10MB 以内 · 建议人像清晰、主体居中
+                  </span>
+                </button>
 
-              {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
-              {/* 类型不再单独当商品 —— 手办商品里给一个下拉让用户选
-                  「单人 / 双人 / 一人一宠」,切类型即换一组风格。 */}
-              {product.figureTypes && product.figureTypes.length > 1 && (
-                <div>
-                  <SpecLabel>类型</SpecLabel>
-                  <div className="flex flex-wrap gap-2">
-                    {product.figureTypes.map((type) => {
-                      const active = selectedFigureType === type.key;
-                      return (
-                        <button
-                          key={type.key}
-                          type="button"
-                          onClick={() => handleFigureTypeChange(type.key)}
-                          aria-pressed={active}
-                          disabled={isTransforming}
-                          className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
-                            active
-                              ? "border-foreground bg-foreground text-background"
-                              : "border-border hover:border-foreground/40"
-                          }`}
-                        >
-                          {type.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-2">
-                    选定类型后,下面的风格 / 款式会换成这一类型的专属组合。
-                  </p>
-                </div>
-              )}
+                <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground">
+                  上传即表示你同意我们将图片用于 AI 风格转换与定制预览。
+                </p>
 
-              {/* ---------- AI 风格(风格 / 款式 两层,2026-12-22) ---------- */}
-              {/* 手办商品:「风格」(写实 / Q版)+「款式」(生日 / 职业 / …)两层选择器,
-                  再叠上上面的「类型」,三层一起定位到唯一的效果模板 ⇒
-                  192 套现成模板原样复用,不用新写任何 AI 风格。
-                  其它商品(钥匙扣 / 冰箱贴):仍然是原来那坨平铺风格列表。 */}
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Sparkles className="size-4 text-accent" />
-                  <p className="text-[11px] uppercase tracking-[0.16em] font-medium">
-                    AI 风格
-                  </p>
-                  {figureAxes.arts.length > 0 ? (
-                    <span className="text-[11px] text-muted-foreground">
-                      {figureAxes.arts.length} 种风格 ·{" "}
-                      {figureAxes.themes.length} 款款式
-                    </span>
-                  ) : (
-                    visibleStyles.length > 0 && (
-                      <span className="text-[11px] text-muted-foreground">
-                        {visibleStyles.length} 种
-                      </span>
-                    )
-                  )}
-                </div>
-                {figureAxes.arts.length > 0 ? (
-                  <div className="space-y-5">
-                    {/* 风格(画风) */}
-                    <div>
-                      <SpecLabel>风格</SpecLabel>
-                      <div className="flex flex-wrap gap-2">
-                        {figureAxes.arts.map((art) => {
-                          const active = selectedFigureArt === art.key;
-                          return (
-                            <button
-                              key={art.key}
-                              type="button"
-                              onClick={() => handleFigureArtChange(art.key)}
-                              aria-pressed={active}
-                              disabled={isTransforming}
-                              className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
-                                active
-                                  ? "border-foreground bg-foreground text-background"
-                                  : "border-border hover:border-foreground/40"
-                              }`}
-                            >
-                              {art.name}
-                            </button>
-                          );
-                        })}
+                {/* 回到第 1 步但手里已经有图了 —— 给条近路,不然用户会被
+                    困在上传页(第 2 步在 stepper 上点不到,因为它只允许往回点) */}
+                {uploadedImage && (
+                  <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-background p-3 sm:p-4">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setZoomImage(uploadedImage)}
+                        aria-label="查看大图"
+                        className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted"
+                      >
+                        <img
+                          src={uploadedImage}
+                          alt="当前图片"
+                          className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                        />
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                          <ZoomIn className="size-5" />
+                        </span>
+                      </button>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">当前图片已就绪</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          点击缩略图查看大图
+                        </p>
                       </div>
                     </div>
-                    {/* 款式(主题) */}
-                    <div>
-                      <SpecLabel>款式</SpecLabel>
-                      <div className="flex flex-wrap gap-2">
-                        {figureAxes.themes.map((theme) => {
-                          const active = selectedFigureTheme === theme.key;
-                          return (
-                            <button
-                              key={theme.key}
-                              type="button"
-                              onClick={() => handleFigureThemeChange(theme.key)}
-                              aria-pressed={active}
-                              disabled={isTransforming}
-                              className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
-                                active
-                                  ? "border-foreground bg-foreground text-background"
-                                  : "border-border hover:border-foreground/40"
-                              }`}
-                            >
-                              {theme.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  /* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。
-                      误点一次风格就烧掉一次 30 秒的 AI 调用,体验太差 */
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {visibleStyles.map((style) => {
-                      const active = aiStyle?.id === style.id;
-                      return (
-                        <button
-                          key={style.id}
-                          type="button"
-                          onClick={() => setAiStyle(style)}
-                          aria-pressed={active}
-                          disabled={isTransforming}
-                          className={`flex flex-col items-start gap-2 p-3 rounded-sm border text-left transition-colors ${
-                            active
-                              ? "border-foreground bg-secondary/60"
-                              : "border-border hover:border-foreground/40"
-                          } disabled:opacity-50`}
-                        >
-                          <span className="flex items-center gap-2 w-full">
-                            <span
-                              className="size-8 rounded-full shrink-0"
-                              style={{ backgroundColor: style.swatch }}
-                            />
-                            {active && (
-                              <Check className="size-4 text-foreground shrink-0 ml-auto" />
-                            )}
-                          </span>
-                          <span className="text-sm font-medium leading-tight">
-                            {style.name}
-                          </span>
-                          {style.id === "ai_original" && (
-                            <span className="text-[11px] text-muted-foreground leading-tight">
-                              不应用 AI
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {isTransforming && (
-                  <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    AI 转换中...
-                  </div>
-                )}
-                {transformError && (
-                  <div className="mt-4 p-3 rounded-sm bg-destructive/10 text-destructive text-sm">
-                    {transformError}
                     <Button
                       variant="outline"
-                      size="sm"
-                      onClick={() => handleTransform()}
-                      disabled={isTransforming}
-                      className="ml-2"
+                      onClick={() => setPhase("style")}
+                      className="rounded-full"
                       type="button"
                     >
-                      <RefreshCw className="size-3 mr-1" />
-                      重试
+                      继续使用当前图片
                     </Button>
                   </div>
                 )}
@@ -1268,29 +1111,260 @@ export function CustomWorkshop() {
             </div>
           )}
 
+          {phase === "style" && (
+            <div className="px-5 py-6 sm:px-8 sm:py-8">
+              <div className="mx-auto max-w-3xl space-y-5">
+                {/* ---------- 原图条 ---------- */}
+                <div className="flex items-center gap-3 rounded-2xl border bg-background p-3 sm:p-4">
+                  <button
+                    type="button"
+                    onClick={() => uploadedImage && setZoomImage(uploadedImage)}
+                    aria-label="查看原图大图"
+                    className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted"
+                  >
+                    {uploadedImage && (
+                      <img
+                        src={uploadedImage}
+                        alt="原图"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                      />
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                      <ZoomIn className="size-5" />
+                    </span>
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium leading-tight">
+                      原图已上传
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      点击图片可查看大图 · 需要的话可以「换一张」
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="shrink-0 rounded-full"
+                    type="button"
+                  >
+                    <Upload className="mr-1 size-3.5" />
+                    换一张
+                  </Button>
+                </div>
+
+                {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
+                {product.figureTypes && product.figureTypes.length > 1 && (
+                  <section className="rounded-2xl border bg-background p-4 sm:p-5">
+                    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <h3 className="text-sm font-medium">类型</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        选定类型后，下面的风格 / 款式会换成这一类型的专属组合。
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {product.figureTypes.map((type) => {
+                        const active = selectedFigureType === type.key;
+                        return (
+                          <button
+                            key={type.key}
+                            type="button"
+                            onClick={() => handleFigureTypeChange(type.key)}
+                            aria-pressed={active}
+                            disabled={isTransforming}
+                            className={`rounded-full border px-4 py-2 text-sm transition-all disabled:opacity-50 ${
+                              active
+                                ? "border-foreground bg-foreground text-background shadow-sm"
+                                : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
+                            }`}
+                          >
+                            {type.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* ---------- AI 风格(风格 / 款式 两层) ---------- */}
+                <section className="rounded-2xl border bg-background p-4 sm:p-5">
+                  <div className="mb-4 flex items-center gap-2">
+                    <span className="flex size-7 items-center justify-center rounded-full bg-accent/10 text-accent">
+                      <Sparkles className="size-4" />
+                    </span>
+                    <h3 className="text-sm font-medium">AI 风格</h3>
+                    {figureAxes.arts.length > 0 ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        {figureAxes.arts.length} 种风格 ·{" "}
+                        {figureAxes.themes.length} 款款式
+                      </span>
+                    ) : (
+                      visibleStyles.length > 0 && (
+                        <span className="text-[11px] text-muted-foreground">
+                          {visibleStyles.length} 种
+                        </span>
+                      )
+                    )}
+                  </div>
+
+                  {figureAxes.arts.length > 0 ? (
+                    <div className="space-y-5">
+                      {/* 风格(画风) */}
+                      <div>
+                        <SpecLabel>风格</SpecLabel>
+                        <div className="flex flex-wrap gap-2">
+                          {figureAxes.arts.map((art) => {
+                            const active = selectedFigureArt === art.key;
+                            return (
+                              <button
+                                key={art.key}
+                                type="button"
+                                onClick={() => handleFigureArtChange(art.key)}
+                                aria-pressed={active}
+                                disabled={isTransforming}
+                                className={`rounded-full border px-4 py-2 text-sm transition-all disabled:opacity-50 ${
+                                  active
+                                    ? "border-foreground bg-foreground text-background shadow-sm"
+                                    : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
+                                }`}
+                              >
+                                {art.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      {/* 款式(主题) */}
+                      <div>
+                        <SpecLabel>款式</SpecLabel>
+                        <div className="flex flex-wrap gap-2">
+                          {figureAxes.themes.map((theme) => {
+                            const active = selectedFigureTheme === theme.key;
+                            return (
+                              <button
+                                key={theme.key}
+                                type="button"
+                                onClick={() =>
+                                  handleFigureThemeChange(theme.key)
+                                }
+                                aria-pressed={active}
+                                disabled={isTransforming}
+                                className={`rounded-full border px-4 py-2 text-sm transition-all disabled:opacity-50 ${
+                                  active
+                                    ? "border-foreground bg-foreground text-background shadow-sm"
+                                    : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
+                                }`}
+                              >
+                                {theme.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。 */
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      {visibleStyles.map((style) => {
+                        const active = aiStyle?.id === style.id;
+                        return (
+                          <button
+                            key={style.id}
+                            type="button"
+                            onClick={() => setAiStyle(style)}
+                            aria-pressed={active}
+                            disabled={isTransforming}
+                            className={`flex flex-col items-start gap-2 rounded-xl border p-3 text-left transition-all disabled:opacity-50 ${
+                              active
+                                ? "border-foreground bg-secondary/60 shadow-sm"
+                                : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/40"
+                            }`}
+                          >
+                            <span className="flex w-full items-center gap-2">
+                              <span
+                                className="size-8 shrink-0 rounded-full ring-2 ring-background"
+                                style={{ backgroundColor: style.swatch }}
+                              />
+                              {active && (
+                                <Check className="ml-auto size-4 shrink-0 text-foreground" />
+                              )}
+                            </span>
+                            <span className="text-sm font-medium leading-tight">
+                              {style.name}
+                            </span>
+                            {style.id === "ai_original" && (
+                              <span className="text-[11px] leading-tight text-muted-foreground">
+                                不应用 AI
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isTransforming && (
+                    <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="size-4 animate-spin" />
+                      AI 转换中...
+                    </div>
+                  )}
+                  {transformError && (
+                    <div className="mt-4 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+                      {transformError}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleTransform()}
+                        disabled={isTransforming}
+                        className="ml-2"
+                        type="button"
+                      >
+                        <RefreshCw className="mr-1 size-3" />
+                        重试
+                      </Button>
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
           {phase === "configure" && (
-            <div className="p-5 sm:p-8">
-              <div className="mx-auto max-w-4xl grid gap-6 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-10">
+            <div className="px-5 py-6 sm:px-8 sm:py-8">
+              <div className="mx-auto grid max-w-4xl gap-6 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-8">
                 {/* 左:预览图(桌面端 sticky,滚动规格时不跟着跑) */}
-                <div className="lg:sticky lg:top-0 self-start">
+                <div className="self-start lg:sticky lg:top-6">
+                  <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.16em] text-accent">
+                    定制预览
+                  </p>
                   {previewUrl && (
-                    <div className="bg-muted rounded-sm overflow-hidden aspect-square max-w-[260px] mx-auto lg:max-w-none">
+                    <button
+                      type="button"
+                      onClick={() => setZoomImage(previewUrl)}
+                      aria-label="查看预览大图"
+                      className="group relative mx-auto block aspect-square w-full max-w-[280px] overflow-hidden rounded-2xl border bg-muted lg:max-w-none"
+                    >
                       <img
                         src={previewUrl}
                         alt="预览"
-                        className="w-full h-full object-cover"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
                       />
-                    </div>
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                        <ZoomIn className="size-6" />
+                      </span>
+                    </button>
                   )}
-                  <p className="text-[11px] text-muted-foreground mt-2 leading-relaxed text-center lg:text-left">
-                    预览是 AI 生成的效果图,实物以收到的为准。
+                  <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted-foreground lg:text-left">
+                    预览是 AI
+                    生成的效果图，实物以收到的为准。点击图片可放大查看。
                   </p>
                 </div>
 
                 {/* 右:规格 */}
-                <div className="space-y-5">
+                <div className="overflow-hidden rounded-2xl border bg-background">
                   {/* 尺寸 —— 2026-12-22:从第 2 步搬进规格步骤 */}
-                  <div>
+                  <section className="border-b border-border/70 p-4 sm:p-5">
                     <SpecLabel>尺寸</SpecLabel>
                     <div className="flex flex-wrap gap-2">
                       {product.sizes.map((size) => {
@@ -1301,17 +1375,17 @@ export function CustomWorkshop() {
                             type="button"
                             onClick={() => setSelectedSizeId(size.id)}
                             aria-pressed={active}
-                            className={`min-w-[4.5rem] px-3 py-2 rounded-sm border text-sm transition-colors ${
+                            className={`min-w-[4.5rem] rounded-xl border px-3 py-2 text-center text-sm transition-all ${
                               active
-                                ? "border-foreground bg-foreground text-background"
-                                : "border-border hover:border-foreground/40"
+                                ? "border-foreground bg-foreground text-background shadow-sm"
+                                : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
                             }`}
                           >
                             <span className="block font-medium leading-tight">
                               {size.cm}cm
                             </span>
                             <span
-                              className={`block text-[10px] leading-tight mt-0.5 ${
+                              className={`mt-0.5 block text-[10px] leading-tight ${
                                 active
                                   ? "text-background/70"
                                   : "text-muted-foreground"
@@ -1323,16 +1397,16 @@ export function CustomWorkshop() {
                         );
                       })}
                     </div>
-                  </div>
+                  </section>
 
                   {/* 风格摘要 —— 改风格回第 2 步 */}
-                  <div className="flex items-center gap-3 flex-wrap rounded-sm border border-border bg-secondary/30 px-3.5 py-3">
+                  <section className="flex flex-wrap items-center gap-3 border-b border-border/70 p-4 sm:p-5">
                     <div className="flex items-center gap-2 text-sm">
                       <span className="text-muted-foreground">风格</span>
                       <span className="font-medium">{aiStyle?.name}</span>
                     </div>
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       onClick={() => setPhase("style")}
                       className="ml-auto rounded-full"
@@ -1340,13 +1414,13 @@ export function CustomWorkshop() {
                     >
                       修改
                     </Button>
-                  </div>
+                  </section>
 
                   {/* 材质 —— 只有一种时内联,不留半格空网格 */}
-                  <div>
+                  <section className="border-b border-border/70 p-4 sm:p-5">
                     <SpecLabel>材质</SpecLabel>
                     {product.materials.length === 1 ? (
-                      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-sm border border-border bg-secondary/40 text-sm">
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-border bg-secondary/40 px-3.5 py-2 text-sm">
                         <span className="font-medium">
                           {product.materials[0]?.name}
                         </span>
@@ -1361,10 +1435,10 @@ export function CustomWorkshop() {
                               type="button"
                               onClick={() => setSelectedMaterialId(mat.id)}
                               aria-pressed={active}
-                              className={`inline-flex items-center gap-2 px-3 py-2 rounded-sm border text-sm transition-colors ${
+                              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm transition-all ${
                                 active
-                                  ? "border-foreground bg-foreground text-background"
-                                  : "border-border hover:border-foreground/40"
+                                  ? "border-foreground bg-foreground text-background shadow-sm"
+                                  : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
                               }`}
                             >
                               <span className="font-medium">{mat.name}</span>
@@ -1384,7 +1458,7 @@ export function CustomWorkshop() {
                         })}
                       </div>
                     )}
-                  </div>
+                  </section>
 
                   {/* 配件 —— 底座 / 玻璃罩 / 皮套 / 编织绳 */}
                   {product.accessoryGroups.map((group) => {
@@ -1396,7 +1470,10 @@ export function CustomWorkshop() {
                     );
                     if (available.length === 0) return null;
                     return (
-                      <div key={group.code}>
+                      <section
+                        key={group.code}
+                        className="border-b border-border/70 p-4 sm:p-5"
+                      >
                         <SpecLabel>{group.name}</SpecLabel>
                         <div className="flex flex-wrap gap-2">
                           {available.map((variant) => {
@@ -1411,15 +1488,15 @@ export function CustomWorkshop() {
                                   toggleAccessory(group, variant.id)
                                 }
                                 aria-pressed={active}
-                                className={`inline-flex items-center gap-2 px-3 py-2 rounded-sm border text-sm transition-colors ${
+                                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm transition-all ${
                                   active
-                                    ? "border-foreground bg-foreground text-background"
-                                    : "border-border hover:border-foreground/40"
+                                    ? "border-foreground bg-foreground text-background shadow-sm"
+                                    : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
                                 }`}
                               >
                                 {variant.swatch && (
                                   <span
-                                    className="size-3 rounded-full shrink-0 border border-black/10"
+                                    className="size-3.5 shrink-0 rounded-full border border-black/10"
                                     style={{ backgroundColor: variant.swatch }}
                                   />
                                 )}
@@ -1441,16 +1518,16 @@ export function CustomWorkshop() {
                             );
                           })}
                         </div>
-                      </div>
+                      </section>
                     );
                   })}
 
                   {/* 刻字 —— 只给支持的型号(手办 / 冰箱贴不做表面刻字) */}
                   {product.canEngrave && (
-                    <div>
+                    <section className="border-b border-border/70 p-4 sm:p-5">
                       <label
                         htmlFor="engraving-input"
-                        className="text-[11px] uppercase tracking-[0.16em] font-medium block mb-2"
+                        className="mb-2 block text-[11px] font-medium uppercase tracking-[0.16em]"
                       >
                         刻字(可选,≤{ENGRAVING_MAX_LENGTH} 字符)
                       </label>
@@ -1464,41 +1541,41 @@ export function CustomWorkshop() {
                         }
                         placeholder="Love U / 生日快乐 / 宝宝名"
                         maxLength={ENGRAVING_MAX_LENGTH}
-                        className="rounded-sm"
+                        className="rounded-xl"
                       />
-                      <p className="text-[11px] text-muted-foreground mt-1">
+                      <p className="mt-1.5 text-[11px] text-muted-foreground">
                         {engraving.length}/{ENGRAVING_MAX_LENGTH}
                         {engraving.length > 0 && (
-                          <span className="ml-2">
+                          <span className="ml-2 text-accent">
                             +
                             {formatCents(PRICING_CONSTANTS.ENGRAVING_FEE_CENTS)}
                           </span>
                         )}
                       </p>
-                    </div>
+                    </section>
                   )}
 
                   {/* 加急 */}
-                  <div>
+                  <section className="p-4 sm:p-5">
                     <SpecLabel>发货</SpecLabel>
                     <button
                       type="button"
                       onClick={() => setRushOrder((v) => !v)}
                       aria-pressed={rushOrder}
-                      className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-sm border text-left transition-colors ${
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-all ${
                         rushOrder
-                          ? "border-foreground bg-foreground text-background"
-                          : "border-border hover:border-foreground/40"
+                          ? "border-foreground bg-foreground text-background shadow-sm"
+                          : "border-border bg-background hover:border-foreground/30 hover:bg-secondary/60"
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <Zap className="size-4 shrink-0" />
                         <span className="min-w-0">
                           <span className="block text-sm font-medium">
                             加急制作
                           </span>
                           <span
-                            className={`block text-[11px] mt-0.5 ${
+                            className={`mt-0.5 block text-[11px] ${
                               rushOrder
                                 ? "text-background/70"
                                 : "text-muted-foreground"
@@ -1513,7 +1590,7 @@ export function CustomWorkshop() {
                         </span>
                       </span>
                       <span
-                        className={`text-[11px] px-2 py-1 rounded-full shrink-0 ${
+                        className={`shrink-0 rounded-full px-2 py-1 text-[11px] ${
                           rushOrder
                             ? "bg-background/20"
                             : "bg-secondary text-muted-foreground"
@@ -1522,199 +1599,234 @@ export function CustomWorkshop() {
                         {rushOrder ? "已选" : "选"}
                       </span>
                     </button>
-                  </div>
+                  </section>
                 </div>
               </div>
             </div>
           )}
 
           {phase === "review" && previewUrl && originalImageUrl && (
-            <div className="p-5 sm:p-8 space-y-6">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mb-2">
-                    原图
-                  </p>
-                  <div className="bg-muted rounded-sm overflow-hidden aspect-square">
-                    <img
-                      src={originalImageUrl}
-                      alt="原图"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-accent mb-2">
-                    定制预览
-                  </p>
-                  <div className="bg-muted rounded-sm overflow-hidden aspect-square">
-                    <img
-                      src={previewUrl}
-                      alt="预览"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="max-w-xl mx-auto space-y-3">
-                <p className="text-[11px] uppercase tracking-[0.16em] font-medium">
-                  定制规格
-                </p>
-                <dl className="space-y-1.5 text-sm">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">产品</dt>
-                    <dd className="text-right">{product.title}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">尺寸</dt>
-                    <dd className="text-right">
-                      {formatSizeWithInches(selectedSizeCm)}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">材质</dt>
-                    <dd className="text-right">
-                      {
-                        product.materials.find(
-                          (m) => m.id === selectedMaterialId
-                        )?.name
-                      }
-                    </dd>
-                  </div>
-                  {selectedAccessories.map(({ group, variant }) => (
-                    <div
-                      key={variant.id}
-                      className="flex justify-between gap-4"
+            <div className="px-5 py-6 sm:px-8 sm:py-8">
+              <div className="mx-auto max-w-4xl space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                      原图
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setZoomImage(originalImageUrl)}
+                      aria-label="查看原图大图"
+                      className="group relative block aspect-square w-full overflow-hidden rounded-2xl border bg-muted"
                     >
-                      <dt className="text-muted-foreground">{group.name}</dt>
-                      <dd className="text-right">{variant.name}</dd>
-                    </div>
-                  ))}
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">AI 风格</dt>
-                    <dd className="text-right">{aiStyle?.name}</dd>
+                      <img
+                        src={originalImageUrl}
+                        alt="原图"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
+                      />
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                        <ZoomIn className="size-6" />
+                      </span>
+                    </button>
                   </div>
-                  {engraving && (
-                    <div className="flex justify-between gap-4">
-                      <dt className="text-muted-foreground">刻字</dt>
-                      <dd className="text-right">&ldquo;{engraving}&rdquo;</dd>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">发货</dt>
-                    <dd className="text-right">
-                      {rushOrder ? "加急(发货天数减半)" : "标准"}
-                    </dd>
+                  <div>
+                    <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.18em] text-accent">
+                      定制预览
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setZoomImage(previewUrl)}
+                      aria-label="查看预览大图"
+                      className="group relative block aspect-square w-full overflow-hidden rounded-2xl border bg-muted"
+                    >
+                      <img
+                        src={previewUrl}
+                        alt="预览"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
+                      />
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                        <ZoomIn className="size-6" />
+                      </span>
+                    </button>
                   </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">数量</dt>
-                    <dd className="text-right">{qty}</dd>
-                  </div>
-                </dl>
+                </div>
 
-                {pricing && (
-                  <div className="border-t pt-3 space-y-1.5">
-                    {/* 加选项的费用单独列出来 —— 尺寸加价按用户要求不在
-                        规格屏展示,但配件 / 刻字 / 加急是用户自己点的,
-                        钱花在哪儿得说清楚 */}
-                    {pricing.breakdown.aiStyleCents > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-muted-foreground">AI 风格</span>
-                        <span>
-                          +{formatCents(pricing.breakdown.aiStyleCents)}
-                        </span>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-2xl border bg-background p-4 sm:p-5">
+                    <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.16em]">
+                      定制规格
+                    </p>
+                    <dl className="space-y-2 text-sm">
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">产品</dt>
+                        <dd className="text-right font-medium">
+                          {product.title}
+                        </dd>
                       </div>
-                    )}
-                    {pricing.breakdown.accessoryCents > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-muted-foreground">配件</span>
-                        <span>
-                          +{formatCents(pricing.breakdown.accessoryCents)}
-                        </span>
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">尺寸</dt>
+                        <dd className="text-right font-medium">
+                          {formatSizeWithInches(selectedSizeCm)}
+                        </dd>
                       </div>
-                    )}
-                    {pricing.breakdown.engravingFeeCents > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-muted-foreground">刻字</span>
-                        <span>
-                          +{formatCents(pricing.breakdown.engravingFeeCents)}
-                        </span>
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">材质</dt>
+                        <dd className="text-right font-medium">
+                          {
+                            product.materials.find(
+                              (m) => m.id === selectedMaterialId
+                            )?.name
+                          }
+                        </dd>
                       </div>
-                    )}
-                    {pricing.breakdown.rushOrderCents > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-muted-foreground">加急</span>
-                        <span>
-                          +{formatCents(pricing.breakdown.rushOrderCents)}
-                        </span>
+                      {selectedAccessories.map(({ group, variant }) => (
+                        <div
+                          key={variant.id}
+                          className="flex justify-between gap-4"
+                        >
+                          <dt className="text-muted-foreground">
+                            {group.name}
+                          </dt>
+                          <dd className="text-right font-medium">
+                            {variant.name}
+                          </dd>
+                        </div>
+                      ))}
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">AI 风格</dt>
+                        <dd className="text-right font-medium">
+                          {aiStyle?.name}
+                        </dd>
                       </div>
-                    )}
-                    <div className="flex justify-between text-sm">
-                      <span className="text-muted-foreground">单价</span>
-                      <span>{formatCents(pricing.unitPriceCents)}</span>
-                    </div>
-                    {pricing.breakdown.quantityTierDiscountCents > 0 && (
-                      <div className="flex justify-between text-sm text-accent">
-                        <span>数量折扣</span>
-                        <span>
-                          -
-                          {formatCents(
-                            pricing.breakdown.quantityTierDiscountCents
-                          )}
-                        </span>
+                      {engraving && (
+                        <div className="flex justify-between gap-4">
+                          <dt className="text-muted-foreground">刻字</dt>
+                          <dd className="text-right font-medium">
+                            &ldquo;{engraving}&rdquo;
+                          </dd>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">发货</dt>
+                        <dd className="text-right font-medium">
+                          {rushOrder ? "加急(发货天数减半)" : "标准"}
+                        </dd>
                       </div>
-                    )}
-                    <div className="flex justify-between text-base font-medium pt-1.5 border-t">
-                      <span>合计</span>
-                      <span>{formatCents(pricing.totalPriceCents)}</span>
-                    </div>
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-muted-foreground">数量</dt>
+                        <dd className="text-right font-medium">{qty}</dd>
+                      </div>
+                    </dl>
                   </div>
-                )}
-              </div>
 
-              <div className="flex gap-3 justify-center pt-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setPhase("configure")}
-                  className="rounded-full"
-                  type="button"
-                >
-                  返回修改
-                </Button>
-                <Button
-                  size="lg"
-                  onClick={handleAddToBag}
-                  disabled={
-                    addLineItem.isPending ||
-                    !pricing ||
-                    pricingLoading ||
-                    pricingStale
-                  }
-                  className="rounded-full group"
-                  type="button"
-                >
-                  {addLineItem.isPending ? (
-                    <>
-                      <Loader2 className="size-4 mr-2 animate-spin" />
-                      加入中...
-                    </>
-                  ) : (
-                    <>
-                      <Wand2 className="size-4 mr-2" />
-                      加入购物袋
-                    </>
-                  )}
-                </Button>
+                  <div className="rounded-2xl border bg-background p-4 sm:p-5">
+                    <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.16em]">
+                      费用明细
+                    </p>
+                    {pricing && (
+                      <div className="space-y-1.5">
+                        {pricing.breakdown.aiStyleCents > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-muted-foreground">
+                              AI 风格
+                            </span>
+                            <span>
+                              +{formatCents(pricing.breakdown.aiStyleCents)}
+                            </span>
+                          </div>
+                        )}
+                        {pricing.breakdown.accessoryCents > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-muted-foreground">配件</span>
+                            <span>
+                              +{formatCents(pricing.breakdown.accessoryCents)}
+                            </span>
+                          </div>
+                        )}
+                        {pricing.breakdown.engravingFeeCents > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-muted-foreground">刻字</span>
+                            <span>
+                              +
+                              {formatCents(pricing.breakdown.engravingFeeCents)}
+                            </span>
+                          </div>
+                        )}
+                        {pricing.breakdown.rushOrderCents > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-muted-foreground">加急</span>
+                            <span>
+                              +{formatCents(pricing.breakdown.rushOrderCents)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex justify-between text-sm">
+                          <span className="text-muted-foreground">单价</span>
+                          <span>{formatCents(pricing.unitPriceCents)}</span>
+                        </div>
+                        {pricing.breakdown.quantityTierDiscountCents > 0 && (
+                          <div className="flex justify-between text-sm text-accent">
+                            <span>数量折扣</span>
+                            <span>
+                              -
+                              {formatCents(
+                                pricing.breakdown.quantityTierDiscountCents
+                              )}
+                            </span>
+                          </div>
+                        )}
+                        <div className="mt-1 flex justify-between border-t pt-2.5 text-base font-medium">
+                          <span>合计</span>
+                          <span>{formatCents(pricing.totalPriceCents)}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-center gap-3 pt-1">
+                  <Button
+                    variant="outline"
+                    onClick={() => setPhase("configure")}
+                    className="rounded-full"
+                    type="button"
+                  >
+                    返回修改
+                  </Button>
+                  <Button
+                    size="lg"
+                    onClick={handleAddToBag}
+                    disabled={
+                      addLineItem.isPending ||
+                      !pricing ||
+                      pricingLoading ||
+                      pricingStale
+                    }
+                    className="rounded-full px-7"
+                    type="button"
+                  >
+                    {addLineItem.isPending ? (
+                      <>
+                        <Loader2 className="mr-2 size-4 animate-spin" />
+                        加入中...
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="mr-2 size-4" />
+                        加入购物袋
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* 底部固定条 —— 第 2 步:尺寸和风格选完,一次性提交 */}
+        {/* 底部固定条 —— 第 2 步:风格选完,一次性提交 */}
         {phase === "style" && (
-          <div className="shrink-0 border-t bg-background/95 backdrop-blur px-5 sm:px-6 py-3">
-            <div className="mx-auto max-w-4xl flex items-center gap-4 flex-wrap">
+          <div className="shrink-0 border-t bg-background/95 px-5 py-3.5 backdrop-blur sm:px-7">
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2">
               {(() => {
                 const hint =
                   hasPreview && !styleStale
@@ -1723,7 +1835,7 @@ export function CustomWorkshop() {
                       ? "保留原图,不跑 AI。"
                       : null;
                 return hint ? (
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
                     {hint}
                   </p>
                 ) : null;
@@ -1731,13 +1843,13 @@ export function CustomWorkshop() {
               <Link
                 href="/account/ai-previews"
                 onClick={() => setCustomize(null)}
-                className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
+                className="text-[11px] text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
               >
                 查看生成记录
               </Link>
               <div className="ml-auto flex items-center gap-3">
-                <span className="text-sm text-muted-foreground">
-                  {formatSizeWithInches(selectedSizeCm)} · {aiStyle?.name}
+                <span className="max-w-[46vw] truncate text-sm text-muted-foreground sm:max-w-none">
+                  {aiStyle?.name}
                 </span>
                 <Button
                   size="lg"
@@ -1748,19 +1860,19 @@ export function CustomWorkshop() {
                 >
                   {isTransforming ? (
                     <>
-                      <Loader2 className="size-4 mr-2 animate-spin" />
+                      <Loader2 className="mr-2 size-4 animate-spin" />
                       生成中...
                     </>
                   ) : hasPreview && !styleStale ? (
                     "继续"
                   ) : hasPreview ? (
                     <>
-                      <RefreshCw className="size-4 mr-2" />
+                      <RefreshCw className="mr-2 size-4" />
                       重新生成预览
                     </>
                   ) : (
                     <>
-                      <Wand2 className="size-4 mr-2" />
+                      <Wand2 className="mr-2 size-4" />
                       生成预览
                     </>
                   )}
@@ -1772,8 +1884,8 @@ export function CustomWorkshop() {
 
         {/* 底部固定结算条 —— 只在规格这步,规格区独立滚动 */}
         {phase === "configure" && (
-          <div className="shrink-0 border-t bg-background/95 backdrop-blur px-5 sm:px-6 py-3">
-            <div className="mx-auto max-w-4xl flex items-center gap-4 flex-wrap">
+          <div className="shrink-0 border-t bg-background/95 px-5 py-3.5 backdrop-blur sm:px-7">
+            <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-4">
               {/* 数量 */}
               <div className="flex items-center gap-2.5">
                 <span className="text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
@@ -1863,6 +1975,35 @@ export function CustomWorkshop() {
           </div>
         )}
       </DialogContent>
+
+      {/* 图片放大预览(lightbox) —— 点缩略图/预览图打开 */}
+      {zoomImage ? (
+        <DialogPortal container={container}>
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 由上面的 keydown 监听统一处理 */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: 点击遮罩关闭 */}
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm sm:p-8"
+            role="dialog"
+            aria-modal="true"
+            aria-label="图片预览"
+            onClick={() => setZoomImage(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomImage(null)}
+              aria-label="关闭预览"
+              className="absolute right-4 top-4 z-10 flex size-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 sm:right-6 sm:top-6"
+            >
+              <X className="size-5" />
+            </button>
+            <img
+              src={zoomImage}
+              alt="放大预览"
+              className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
+            />
+          </div>
+        </DialogPortal>
+      ) : null}
     </Dialog>
   );
 }
