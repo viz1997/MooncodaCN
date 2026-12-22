@@ -55,7 +55,7 @@ const SHOP_ANCHOR = "works";
  */
 const PREVIEW_HANDLES = [
   "keychain-couple",
-  "figure-full-couple",
+  "figure-bust",
   "magnet-couple-fridge",
 ] as const;
 

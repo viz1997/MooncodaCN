@@ -2673,6 +2673,13 @@ export const storefrontDesign = pgTable(
           /** 加价（分）—— 结算按它算钱 */
           surchargeCents?: number | null;
           maskId?: string | null;
+          /**
+           * 类型归属（2026-12-22）—— `single` / `couple` / `human_pet` / `pet_only`
+           *
+           * 手办商品里「类型」是**商品内的选择项**，前端按这一维把风格分组。
+           * 空 = 没有类型归属（老数据 / 非手办商品）。
+           */
+          figureType?: string | null;
         }[]
       | null
     >(),

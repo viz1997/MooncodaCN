@@ -47,13 +47,13 @@ export const WJP_SERIES: WjpSeries[] = [
     nameEn: "Custom Figures",
     tagline: "全身 / 半身胸像 / 钥匙扣手办",
     description:
-      "WJP 全彩树脂 3D 打印手办：全身手办、半身胸像、钥匙扣手办 3 种款式，单人 / 双人 / 人宠 / 宠物 4 种类型，每款 16 种风格可选。",
+      "WJP 全彩树脂 3D 打印手办：全身手办、半身胸像、钥匙扣手办 3 种款式，下单时选类型（单人 / 双人 / 一人一宠 / 宠物），每款 64 种风格可选。",
     // 原 photo-1558997767-920fa5b75e6e 已 404 —— 这张是 StoreHero 的主图,
     // 首页右侧大图之前一直是裂的。改用对应商品已验证的那张肖像图。
     cover:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=1200&q=80",
     fromPriceCents: 5900,
-    count: 12,
+    count: 3,
     accent: "#7A5A8C",
   },
   {

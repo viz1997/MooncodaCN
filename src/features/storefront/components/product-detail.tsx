@@ -321,14 +321,20 @@ export function ProductDetail({ handle }: { handle: string }) {
                   <span className="size-1 rounded-full bg-accent mt-1.5 shrink-0" />
                   <span>
                     <span className="font-medium">
-                      {product.aiStyles.length} 种 AI 风格
+                      {product.figureTypes && product.figureTypes.length > 1
+                        ? `${product.figureTypes.length} 种类型 · ${product.aiStyles.length} 种 AI 风格`
+                        : `${product.aiStyles.length} 种 AI 风格`}
                     </span>{" "}
                     —{" "}
-                    {product.aiStyles
-                      .slice(0, 3)
-                      .map((s) => s.name)
-                      .join(" / ")}
-                    {product.aiStyles.length > 3 ? " 等" : ""}
+                    {product.figureTypes && product.figureTypes.length > 1
+                      ? product.figureTypes.map((t) => t.name).join(" / ")
+                      : product.aiStyles
+                          .slice(0, 3)
+                          .map((s) => s.name)
+                          .join(" / ")}
+                    {!product.figureTypes && product.aiStyles.length > 3
+                      ? " 等"
+                      : ""}
                   </span>
                 </li>
                 <li className="flex items-start gap-2">

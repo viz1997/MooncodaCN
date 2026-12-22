@@ -65,7 +65,7 @@ import { WJP_SERIES } from "./wjp-store-data";
  */
 const HERO_HANDLES = [
   "keychain-travel",
-  "figure-full-pet",
+  "figure-full",
   "magnet-frame-6",
   "magnet-leather-badge",
 ] as const;

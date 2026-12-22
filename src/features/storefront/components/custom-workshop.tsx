@@ -78,6 +78,7 @@ import { useAtelierContainer } from "../hooks/use-atelier-container";
 import { useCart, useCartUi } from "../hooks/use-cart";
 import { useSignInUrl } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
+import { filterStylesByType } from "../lib/figure-matrix";
 import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatInches, formatSizeWithInches } from "../lib/size-format";
 import type {
@@ -85,9 +86,28 @@ import type {
   AiStyle,
   CustomizationSpec,
   PricingResult,
+  StorefrontProduct,
 } from "../types";
 
 type Phase = "upload" | "style" | "configure" | "review";
+
+/**
+ * 取某个类型下的第一个风格(2026-12-22)
+ *
+ * 类型切换 ⇒ 必须换风格 id ⇒ 预览自动作废(`styleStale`)。
+ * 类型只有一种 / 风格没有类型归属时,退回列表第一个。
+ */
+function pickStyleForType(
+  product: StorefrontProduct,
+  type: string | null
+): AiStyle | null {
+  if (!type) return product.aiStyles[0] ?? null;
+  return (
+    product.aiStyles.find((style) => style.figureType === type) ??
+    product.aiStyles[0] ??
+    null
+  );
+}
 
 interface TransformResponse {
   previewImageUrl: string;
@@ -186,6 +206,15 @@ export function CustomWorkshop() {
   const [isDragging, setIsDragging] = React.useState(false);
   const [aiStyle, setAiStyle] = React.useState<AiStyle | null>(null);
   /**
+   * 当前选中的**类型**(2026-12-22)
+   *
+   * 类型是商品内的选择项(单人 / 双人 / 一人一宠 / 宠物),不再单独当商品。
+   * 切类型 ⇒ 风格列表换一组 ⇒ 风格 id 变 ⇒ 预览自动作废。
+   */
+  const [selectedFigureType, setSelectedFigureType] = React.useState<
+    string | null
+  >(null);
+  /**
    * 当前预览图是用哪个风格生成的 —— 用户换风格后靠它判断预览是否过期。
    * 只存 id:风格字典是静态的,id 够用。
    */
@@ -240,6 +269,28 @@ export function CustomWorkshop() {
   const styleStale = hasPreview && previewStyleId !== aiStyle?.id;
 
   /**
+   * 当前类型下能选的风格(2026-12-22)
+   *
+   * 没有类型(非手办商品)⇒ 就是全部风格,行为跟以前一样。
+   */
+  const visibleStyles = product
+    ? filterStylesByType(product.aiStyles, selectedFigureType)
+    : [];
+
+  /**
+   * 切换类型(2026-12-22)
+   *
+   * 切类型 ⇒ 换风格 id ⇒ `previewStyleId !== aiStyle.id`
+   * ⇒ `styleStale` 为 true ⇒ 旧预览作废,用户必须重新生成。
+   */
+  const handleFigureTypeChange = (typeKey: string) => {
+    if (!product) return;
+    setSelectedFigureType(typeKey);
+    const next = pickStyleForType(product, typeKey);
+    setAiStyle(next);
+  };
+
+  /**
    * 某个步骤现在能不能进 —— stepper 点击和 CTA 都看它。
    *
    * 「规格」「确认」要求**预览图和当前风格对得上**,所以用户在第 2 步
@@ -260,7 +311,10 @@ export function CustomWorkshop() {
       setPreviewUrl(null);
       setOriginalImageUrl(null);
       setPreviewStyleId(null);
-      setAiStyle(product.aiStyles[0] ?? null);
+      // 类型默认取第一个(手办有 4 种;其他商品没有 figureTypes ⇒ null)
+      const firstType = product.figureTypes?.[0]?.key ?? null;
+      setSelectedFigureType(firstType);
+      setAiStyle(pickStyleForType(product, firstType));
       setTransformError(null);
       // 作废在飞的 transform —— 上一个商品的响应回来不能写进当前状态
       transformSeqRef.current += 1;
@@ -927,6 +981,39 @@ export function CustomWorkshop() {
                 </div>
               </div>
 
+              {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
+              {/* 类型不再单独当商品 —— 手办商品里给一个下拉让用户选
+                  「单人 / 双人 / 一人一宠」,切类型即换一组风格。 */}
+              {product.figureTypes && product.figureTypes.length > 1 && (
+                <div>
+                  <SpecLabel>类型</SpecLabel>
+                  <div className="flex flex-wrap gap-2">
+                    {product.figureTypes.map((type) => {
+                      const active = selectedFigureType === type.key;
+                      return (
+                        <button
+                          key={type.key}
+                          type="button"
+                          onClick={() => handleFigureTypeChange(type.key)}
+                          aria-pressed={active}
+                          disabled={isTransforming}
+                          className={`px-3 py-2 rounded-sm border text-sm transition-colors disabled:opacity-50 ${
+                            active
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border hover:border-foreground/40"
+                          }`}
+                        >
+                          {type.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-2">
+                    选定类型后,下面的风格会换成这一类型的专属风格。
+                  </p>
+                </div>
+              )}
+
               {/* ---------- AI 风格 ---------- */}
               <div>
                 <div className="flex items-center gap-2 mb-3">
@@ -934,11 +1021,16 @@ export function CustomWorkshop() {
                   <p className="text-[11px] uppercase tracking-[0.16em] font-medium">
                     AI 风格
                   </p>
+                  {visibleStyles.length > 0 && (
+                    <span className="text-[11px] text-muted-foreground">
+                      {visibleStyles.length} 种
+                    </span>
+                  )}
                 </div>
                 {/* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。
                     误点一次风格就烧掉一次 30 秒的 AI 调用,体验太差 */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {product.aiStyles.map((style) => {
+                  {visibleStyles.map((style) => {
                     const active = aiStyle?.id === style.id;
                     return (
                       <button

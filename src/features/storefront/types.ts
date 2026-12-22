@@ -20,16 +20,36 @@ import type {
   CouponErrorCode,
   CouponView,
 } from "@/features/coupon/lib/coupon-calc";
+import type { FigureTypeOption } from "@/features/storefront/lib/figure-matrix";
 
 /* -------------------------------------------------------------------------- */
 /*  Product / Variant(对齐 atelier store 的 Product 契约)                     */
 /* -------------------------------------------------------------------------- */
 
 /**
- * 商品型号 code 形式:"R" / "A" / "P" / "RM" / "LB" / "M"
+ * 商品型号 code 形式:"R" / "A" / "P" / "RM" / "LB" / "M" / "H" / "K"
  * 来自 src/features/gpt-image/lib/product-catalog.ts 的 PRODUCT_TYPES 字典
+ *
+ * ⚠️ **白名单只有这一份**(2026-12-22)
+ *
+ * 之前这个联合类型写了 8 个 code,但两个 store API 的 zod 枚举只列了 6 个
+ * (漏了 `H` 半身胸像 / `K` 钥匙扣手办)⇒ 选这两个手办时接口 400,
+ * 报的还是那句关于 `imageDataUrl` 的误导性提示。
+ *
+ * ⇒ 枚举**从这里派生**,以后加型号不会再漏一处、漏一处。
  */
-export type ProductTypeCode = "R" | "A" | "P" | "RM" | "LB" | "M" | "H" | "K";
+export const PRODUCT_TYPE_CODES = [
+  "R",
+  "A",
+  "P",
+  "RM",
+  "LB",
+  "M",
+  "H",
+  "K",
+] as const;
+
+export type ProductTypeCode = (typeof PRODUCT_TYPE_CODES)[number];
 
 export type ProductCategory =
   | "keychain" // 钥匙扣 — R + A
@@ -113,6 +133,15 @@ export interface AiStyle {
   swatch: string;
   /** 预计耗时(秒) */
   estimatedLatencySec: number;
+  /**
+   * **类型归属**(2026-12-22)—— 手办类商品内的选择项。
+   *
+   * `single` / `couple` / `human_pet` / `pet_only`(= `figure-matrix.ts` 的
+   * `FigureTypeKey`)。非手办商品 = `null`。
+   *
+   * 前端按它把一个商品的风格切成几组(「类型」选择器切换时换组)。
+   */
+  figureType?: string | null;
 }
 
 /**
@@ -189,6 +218,16 @@ export interface StorefrontProduct {
   accessoryGroups: AccessoryGroup[];
   /** 关联 AI 风格 */
   aiStyles: AiStyle[];
+  /**
+   * **商品内的类型选择项**(2026-12-22)—— 只有手办类商品有。
+   *
+   * 需求:「手办里面增加类型(单人、双人、一人一宠)给用户选择,
+   * 类型不再作为单独产品」⇒ 类型从**独立商品**变成了**商品内的一个下拉**。
+   *
+   * 推导自 `aiStyles[].figureType` ⇒ mock 与 DB 两边自动一致,
+   * 不用单独存一份。
+   */
+  figureTypes?: FigureTypeOption[];
   /** typeLabel(用于 UI 显示 "钥匙扣" / "手办" / "冰箱贴") */
   typeLabel: string;
   typeLabelEn: string;

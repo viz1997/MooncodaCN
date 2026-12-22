@@ -158,9 +158,16 @@ const designSchema = z.object({
         /** 加价（分）—— 结算按它算钱 */
         surchargeCents: z.number().int().min(0).max(10_000_000).nullish(),
         maskId: z.string().max(200).nullish(),
+        /**
+         * 类型归属（2026-12-22）—— `single` / `couple` / `human_pet` / `pet_only`
+         *
+         * 手办商品里「类型」是**商品内的选择项**,前端按这一维把风格分组。
+         * 后台保存时必须原样带回,否则保存一次就把类型分组抹平了。
+         */
+        figureType: z.string().max(40).nullish(),
       })
     )
-    .max(30)
+    .max(200)
     .nullish(),
 });
 
@@ -204,6 +211,7 @@ function stylesOrNull(
         nameEn?: string | null | undefined;
         surchargeCents?: number | null | undefined;
         maskId?: string | null | undefined;
+        figureType?: string | null | undefined;
       }[]
     | null
     | undefined
@@ -216,6 +224,7 @@ function stylesOrNull(
     nameEn: string | null;
     surchargeCents: number | null;
     maskId: string | null;
+    figureType: string | null;
   }[] = [];
   for (const entry of value) {
     const id = (entry?.id ?? "").trim();
@@ -232,6 +241,8 @@ function stylesOrNull(
           ? Math.round(entry.surchargeCents)
           : null,
       maskId: textOrNull(entry.maskId),
+      // 类型归属(2026-12-22)—— 存回去,否则后台保存一次就把分组抹平
+      figureType: textOrNull(entry.figureType),
     });
   }
   return out.length > 0 ? out : null;

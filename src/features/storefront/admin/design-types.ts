@@ -277,6 +277,8 @@ function stylesOrNull(
           ? Math.round(entry.surchargeCents)
           : null,
       maskId: textOrNull(entry?.maskId),
+      // 类型归属(2026-12-22)—— 手办商品里按它把风格分组
+      figureType: textOrNull(entry?.figureType),
     });
   }
   return out.length > 0 ? out : null;

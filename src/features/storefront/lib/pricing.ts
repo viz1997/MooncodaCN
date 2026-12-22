@@ -38,6 +38,7 @@ import {
   findAccessoryVariant,
   findAiStyle,
   findMaterial,
+  findProductByHandle,
   findProductById,
   findSize,
 } from "./mock-catalog";
@@ -141,6 +142,22 @@ function findDesignAiStyle(
 }
 
 /**
+ * 商品自己那份风格清单里的风格(2026-12-22)
+ *
+ * **兜底** —— `priceSource.designs` 里没有这件设计的覆盖行时
+ * (DB 读失败 / 覆盖行还没写),用 `mock-catalog` 的代码常量认。
+ *
+ * 手办那 64 个风格(`sty_mx_*`)只存在于商品自己的清单里,
+ * 全局字典没有 ⇒ 没有这一层兜底就会「未知 AI 风格」。
+ */
+function findMockAiStyle(
+  spec: Pick<CustomizationSpec, "productHandle" | "aiStyleId">
+): AiStyle | null {
+  const product = findProductByHandle(spec.productHandle);
+  return product?.aiStyles.find((style) => style.id === spec.aiStyleId) ?? null;
+}
+
+/**
  * 计算 custom line item 价格
  *
  * unit = base + material + size + aiStyle + accessory + engraving + rush
@@ -184,7 +201,9 @@ export function calculatePricing(
    * 自定义风格必须能被结算认出来 —— 否则「后台能配」等于「结算会炸」。
    */
   const aiStyle =
-    findAiStyle(spec.aiStyleId) ?? findDesignAiStyle(spec, priceSource);
+    findAiStyle(spec.aiStyleId) ??
+    findDesignAiStyle(spec, priceSource) ??
+    findMockAiStyle(spec);
 
   /* -- 目录字典(DB 里的尺寸 / 配件)—— 2026-11-14 -------------------------- *
    *
