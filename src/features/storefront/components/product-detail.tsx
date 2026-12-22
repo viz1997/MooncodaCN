@@ -22,18 +22,20 @@
 
 "use client";
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Maximize2,
   RotateCcw,
   ShieldCheck,
   Star,
   Truck,
   Wand2,
+  X,
 } from "lucide-react";
 import * as React from "react";
 
@@ -82,11 +84,9 @@ export function ProductDetail({ handle }: { handle: string }) {
   const occasions = React.useMemo(() => occasionsForHandle(handle), [handle]);
 
   const [activeImage, setActiveImage] = React.useState(0);
-
-  // Reset active image when handle changes
-  React.useEffect(() => {
-    setActiveImage(0);
-  }, [handle]);
+  const [lightboxOpen, setLightboxOpen] = React.useState(false);
+  const ctaRef = React.useRef<HTMLDivElement>(null);
+  const [showStickyCta, setShowStickyCta] = React.useState(false);
 
   // Build gallery: finished → original → extras (must be above early returns)
   const gallery = React.useMemo(() => {
@@ -98,6 +98,53 @@ export function ProductDetail({ handle }: { handle: string }) {
     ];
     return Array.from(new Set(imgs));
   }, [product]);
+
+  // Reset active image when handle changes
+  React.useEffect(() => {
+    setActiveImage(0);
+    setLightboxOpen(false);
+  }, [handle]);
+
+  // 主 CTA 离开视口之后,移动端底部浮出常驻定制条
+  React.useEffect(() => {
+    const el = ctaRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setShowStickyCta(
+          !entry.isIntersecting && entry.boundingClientRect.top < 0
+        );
+      },
+      { threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [product]);
+
+  // 大图预览:Esc 关闭、左右键切图、锁住页面滚动
+  React.useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLightboxOpen(false);
+      } else if (event.key === "ArrowLeft" && gallery.length > 0) {
+        setActiveImage(
+          (current) => (current - 1 + gallery.length) % gallery.length
+        );
+      } else if (event.key === "ArrowRight" && gallery.length > 0) {
+        setActiveImage((current) => (current + 1) % gallery.length);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [lightboxOpen, gallery]);
 
   const handleCustomize = () => {
     if (!product) return;
@@ -145,7 +192,7 @@ export function ProductDetail({ handle }: { handle: string }) {
 
   return (
     <div className="bg-background">
-      <div className="atelier-container py-6 lg:py-10">
+      <div className="atelier-container pb-28 pt-6 lg:pb-12 lg:pt-10">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-2 text-xs text-muted-foreground mb-6">
           <Link href="/" className="hover:text-foreground transition-colors">
@@ -176,10 +223,10 @@ export function ProductDetail({ handle }: { handle: string }) {
                     onClick={() => {
                       setActiveImage(i);
                     }}
-                    className={`relative size-16 sm:size-20 shrink-0 overflow-hidden rounded-md border-2 transition-colors ${
+                    className={`relative size-16 shrink-0 overflow-hidden rounded-xl border-2 transition-all duration-300 sm:size-20 ${
                       isActive
-                        ? "border-[var(--primary)]"
-                        : "border-transparent opacity-70 hover:opacity-100"
+                        ? "border-[var(--primary)] shadow-md"
+                        : "border-transparent opacity-65 hover:-translate-y-0.5 hover:opacity-100"
                     }`}
                   >
                     <img
@@ -205,48 +252,61 @@ export function ProductDetail({ handle }: { handle: string }) {
 
             {/* Main image —— 落在该商品所属场合的色带上(Foggy Dog 商品页的标志布局) */}
             <div
-              className="relative flex-1 aspect-square overflow-hidden rounded-lg p-3 sm:p-5"
+              className="group relative aspect-square flex-1 overflow-hidden rounded-xl shadow-sm ring-1 ring-black/5"
               style={{ backgroundColor: washForHandle(handle) }}
             >
-              <motion.img
-                key={activeImage}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.3 }}
-                src={gallery[activeImage]}
-                alt={`${product.title} — 第 ${activeImage + 1} 张`}
-                className="w-full h-full object-cover rounded-md"
-              />
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label="放大查看图片"
+                className="block h-full w-full cursor-zoom-in p-3 text-left sm:p-5"
+              >
+                <motion.img
+                  key={activeImage}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3 }}
+                  src={gallery[activeImage]}
+                  alt={`${product.title} — 第 ${activeImage + 1} 张`}
+                  className="h-full w-full rounded-lg object-cover transition-transform duration-700 group-hover:scale-[1.03]"
+                />
+              </button>
               {/* Navigation arrows */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  event.stopPropagation();
                   const next =
                     (activeImage - 1 + gallery.length) % gallery.length;
                   setActiveImage(next);
                 }}
-                className="absolute left-3 top-1/2 -translate-y-1/2 size-9 rounded-full bg-background/85 backdrop-blur flex items-center justify-center hover:bg-background transition-colors"
+                className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/85 shadow-sm backdrop-blur transition-all hover:scale-105 hover:bg-background"
                 aria-label="上一张"
               >
                 <ChevronLeft className="size-4" />
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  event.stopPropagation();
                   const next = (activeImage + 1) % gallery.length;
                   setActiveImage(next);
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 size-9 rounded-full bg-background/85 backdrop-blur flex items-center justify-center hover:bg-background transition-colors"
+                className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-background/85 shadow-sm backdrop-blur transition-all hover:scale-105 hover:bg-background"
                 aria-label="下一张"
               >
                 <ChevronRight className="size-4" />
               </button>
               {/* Image counter */}
-              <span className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-1 text-[11px] font-medium rounded-full bg-background/85 backdrop-blur">
+              <span className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-background/85 px-2.5 py-1 text-[11px] font-medium backdrop-blur">
                 {activeImage + 1} / {gallery.length}
               </span>
+              <span className="pointer-events-none absolute right-3 top-3 hidden items-center gap-1.5 rounded-full bg-background/85 px-2.5 py-1 text-[10px] font-medium text-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-300 group-hover:opacity-100 sm:inline-flex">
+                <Maximize2 className="size-3" />
+                点击放大
+              </span>
               {product.badge && (
-                <span className="absolute top-3 left-3 inline-flex items-center px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] rounded-sm bg-foreground text-background">
+                <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center rounded-full bg-foreground px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-background shadow-sm">
                   {product.badge}
                 </span>
               )}
@@ -385,61 +445,60 @@ export function ProductDetail({ handle }: { handle: string }) {
             <Separator className="my-5" />
 
             {/* CTA */}
-            <Button
-              onClick={handleCustomize}
-              size="lg"
-              className="w-full h-12 rounded-md text-sm font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary)]/90 group"
-              type="button"
-            >
-              <Wand2 className="size-4 mr-2" />
-              定制此作品
-              <ArrowRight className="size-4 ml-2 transition-transform group-hover:translate-x-0.5" />
-            </Button>
+            <div ref={ctaRef}>
+              <Button
+                onClick={handleCustomize}
+                size="lg"
+                className="group h-12 w-full rounded-full bg-[var(--primary)] px-7 text-sm font-medium text-[var(--primary-foreground)] shadow-lg shadow-[var(--primary)]/15 transition-all duration-300 hover:-translate-y-0.5 hover:bg-[var(--primary)]/92 hover:shadow-xl"
+                type="button"
+              >
+                <Wand2 className="mr-2 size-4" />
+                定制此作品
+                <ArrowRight className="ml-2 size-4 transition-transform group-hover:translate-x-0.5" />
+              </Button>
+            </div>
 
             {/* Perks */}
-            <ul className="mt-6 space-y-2.5">
+            <ul className="mt-6 grid grid-cols-3 gap-2">
               {perks.map((p) => (
                 <li
                   key={p.label}
-                  className="flex items-center gap-2.5 text-sm text-muted-foreground"
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-secondary/35 px-2 py-3 text-center text-[11px] leading-snug text-muted-foreground sm:flex-row sm:gap-2 sm:text-xs"
                 >
-                  <p.icon className="size-4 text-foreground/70 shrink-0" />
+                  <p.icon className="size-4 shrink-0 text-[var(--primary)]" />
                   <span>{p.label}</span>
                 </li>
               ))}
             </ul>
 
-            {/* Tabs */}
+            {/* Tabs —— 分段胶囊 */}
             <Tabs defaultValue="description" className="mt-8">
-              <TabsList className="w-full justify-start h-auto p-0 bg-transparent gap-5">
-                <TabsTrigger
-                  value="description"
-                  className="text-[11px] uppercase tracking-[0.14em] data-[state=active]:bg-transparent data-[state=active]:shadow-none rounded-none border-b-2 border-transparent data-[state=active]:border-foreground px-0 pb-2"
-                >
-                  描述
-                </TabsTrigger>
-                <TabsTrigger
-                  value="details"
-                  className="text-[11px] uppercase tracking-[0.14em] data-[state=active]:bg-transparent data-[state=active]:shadow-none rounded-none border-b-2 border-transparent data-[state=active]:border-foreground px-0 pb-2"
-                >
-                  详情
-                </TabsTrigger>
-                <TabsTrigger
-                  value="shipping"
-                  className="text-[11px] uppercase tracking-[0.14em] data-[state=active]:bg-transparent data-[state=active]:shadow-none rounded-none border-b-2 border-transparent data-[state=active]:border-foreground px-0 pb-2"
-                >
-                  配送
-                </TabsTrigger>
+              <TabsList className="inline-flex h-auto w-full items-center justify-start gap-1 rounded-full border border-border/60 bg-secondary/40 p-1">
+                {(
+                  [
+                    ["description", "描述"],
+                    ["details", "详情"],
+                    ["shipping", "配送"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    className="flex-1 rounded-full px-4 py-1.5 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground transition-all data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm sm:flex-none"
+                  >
+                    {label}
+                  </TabsTrigger>
+                ))}
               </TabsList>
               <TabsContent
                 value="description"
-                className="text-sm leading-relaxed text-muted-foreground mt-4 text-pretty"
+                className="mt-4 rounded-xl border border-border/60 bg-secondary/20 p-4 text-sm leading-relaxed text-muted-foreground text-pretty"
               >
                 {product.description}
               </TabsContent>
               <TabsContent
                 value="details"
-                className="text-sm leading-relaxed text-muted-foreground mt-4"
+                className="mt-4 rounded-xl border border-border/60 bg-secondary/20 p-4 text-sm leading-relaxed text-muted-foreground"
               >
                 <ul className="space-y-1.5">
                   {product.tags.map((t) => (
@@ -460,7 +519,7 @@ export function ProductDetail({ handle }: { handle: string }) {
               </TabsContent>
               <TabsContent
                 value="shipping"
-                className="text-sm leading-relaxed text-muted-foreground mt-4 text-pretty"
+                className="mt-4 rounded-xl border border-border/60 bg-secondary/20 p-4 text-sm leading-relaxed text-muted-foreground text-pretty"
               >
                 工作室手工精修,{product.leadTimeDays} 天内发货。包邮。
                 定制商品不支持退货,但工艺问题免费重做。
@@ -471,25 +530,29 @@ export function ProductDetail({ handle }: { handle: string }) {
 
         {/* Related products */}
         {related.length > 0 && (
-          <section className="mt-16 lg:mt-24 pt-12 border-t">
-            <div className="flex items-end justify-between mb-6">
+          <section className="mt-16 border-t border-border/60 pt-12 lg:mt-24">
+            <div className="mb-7 flex items-end justify-between gap-4">
               <div>
-                <h2 className="font-serif text-xl sm:text-2xl tracking-tight">
+                <p className="eyebrow mb-2.5 flex items-center gap-2.5 text-[var(--accent)]">
+                  <span
+                    className="h-px w-5 bg-[var(--accent)]/60"
+                    aria-hidden
+                  />
+                  {product.seriesName}
+                </p>
+                <h2 className="font-serif text-2xl font-medium tracking-tight sm:text-3xl">
                   你可能也喜欢
                 </h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  更多 {product.seriesName}
-                </p>
               </div>
               <Link
-                href="/"
-                className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-foreground/70 hover:text-foreground transition-colors"
+                href="/products"
+                className="hidden items-center gap-1.5 rounded-full border border-border/70 bg-background px-4 py-2 text-xs font-medium text-foreground/80 shadow-sm transition-all duration-300 hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] sm:inline-flex"
               >
                 查看全部
-                <ArrowRight className="size-4" />
+                <ArrowRight className="size-3.5" />
               </Link>
             </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-8 sm:gap-x-6 lg:gap-x-8">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:gap-x-6 lg:grid-cols-4 lg:gap-x-8">
               {related.slice(0, 4).map((p) => (
                 <RelatedCard
                   key={p.id}
@@ -512,6 +575,110 @@ export function ProductDetail({ handle }: { handle: string }) {
           </Link>
         </div>
       </div>
+
+      {/* 移动端底部常驻定制条 —— 主 CTA 滚出视口后出现 */}
+      <AnimatePresence>
+        {showStickyCta ? (
+          <motion.div
+            initial={{ y: 80, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 80, opacity: 0 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-14px_40px_-26px_rgba(0,0,0,0.45)] backdrop-blur-xl lg:hidden"
+          >
+            <div className="mx-auto flex max-w-xl items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs text-muted-foreground">
+                  {product.title}
+                </p>
+                <p className="atelier-serif text-xl leading-tight text-[var(--accent)] tabular-nums">
+                  {formatCents(product.basePriceCents)}
+                  <span className="ml-1 font-sans text-[11px] text-muted-foreground">
+                    起
+                  </span>
+                </p>
+              </div>
+              <Button
+                onClick={handleCustomize}
+                className="group h-11 shrink-0 rounded-full bg-[var(--primary)] px-6 text-sm font-medium text-[var(--primary-foreground)] shadow-lg shadow-[var(--primary)]/15 transition-all duration-300 hover:bg-[var(--primary)]/92"
+                type="button"
+              >
+                <Wand2 className="mr-1.5 size-4" />
+                定制此作品
+                <ArrowRight className="ml-1.5 size-4 transition-transform group-hover:translate-x-0.5" />
+              </Button>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      {/* 大图预览 Lightbox */}
+      <AnimatePresence>
+        {lightboxOpen ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="图片预览"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm sm:p-8"
+            onClick={() => setLightboxOpen(false)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="关闭预览"
+              className="absolute right-4 top-4 z-10 flex size-10 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur transition-colors hover:bg-white/20 sm:right-6 sm:top-6"
+            >
+              <X className="size-5" />
+            </button>
+            {gallery.length > 1 ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="上一张"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setActiveImage(
+                      (current) =>
+                        (current - 1 + gallery.length) % gallery.length
+                    );
+                  }}
+                  className="absolute left-3 top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur transition-all hover:scale-105 hover:bg-white/20 sm:left-6"
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="下一张"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setActiveImage((current) => (current + 1) % gallery.length);
+                  }}
+                  className="absolute right-3 top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur transition-all hover:scale-105 hover:bg-white/20 sm:right-6"
+                >
+                  <ChevronRight className="size-5" />
+                </button>
+              </>
+            ) : null}
+            <motion.img
+              key={activeImage}
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              src={gallery[activeImage]}
+              alt={`${product.title} — 第 ${activeImage + 1} 张`}
+              className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain shadow-2xl sm:max-w-[85vw]"
+              onClick={(event) => event.stopPropagation()}
+            />
+            <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/85 backdrop-blur">
+              {activeImage + 1} / {gallery.length}
+            </span>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }
@@ -537,31 +704,35 @@ function RelatedCard({
     >
       <Link
         href={`/product/${product.handle}`}
-        className="relative aspect-square bg-muted overflow-hidden rounded-lg block"
+        className="relative block aspect-square overflow-hidden rounded-xl bg-muted shadow-sm ring-1 ring-border/60 transition-all duration-500 group-hover:-translate-y-1 group-hover:shadow-[0_24px_50px_-32px_rgba(0,0,0,0.4)] group-hover:ring-[var(--accent)]/30"
         aria-label={product.title}
       >
         <img
           src={product.thumbnail}
           alt={product.title}
-          className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
           loading="lazy"
         />
+        <span
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/35 to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+        />
         {product.badge && (
-          <span className="absolute top-3 left-3 inline-flex items-center px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] rounded bg-background/85 backdrop-blur text-foreground/80">
+          <span className="absolute left-3 top-3 inline-flex items-center rounded-full border border-white/50 bg-background/85 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-foreground/80 shadow-sm backdrop-blur">
             {product.badge}
           </span>
         )}
       </Link>
-      <div className="pt-3 flex flex-col gap-1">
+      <div className="flex flex-col gap-1 pt-3">
         <Link
           href={`/product/${product.handle}`}
-          className="text-sm font-medium hover:text-[var(--accent)] transition-colors line-clamp-2 text-pretty"
+          className="line-clamp-2 text-pretty text-sm font-medium transition-colors duration-300 hover:text-[var(--accent)] group-hover:text-[var(--accent)]"
         >
           {product.title}
         </Link>
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm text-muted-foreground">
-            <span className="text-foreground font-medium">
+            <span className="font-medium tabular-nums tracking-tight text-foreground">
               {formatCents(product.basePriceCents)}
             </span>
             <span className="ml-1.5 text-xs">起</span>
@@ -571,7 +742,7 @@ function RelatedCard({
           <button
             type="button"
             onClick={onQuickView}
-            className="text-[11px] font-medium text-[var(--primary)] hover:text-[var(--accent)] transition-colors"
+            className="rounded-full border border-border/70 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] transition-all duration-300 hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)]"
           >
             快速预览
           </button>

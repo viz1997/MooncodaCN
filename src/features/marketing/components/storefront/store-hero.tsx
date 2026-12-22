@@ -106,14 +106,23 @@ export function StoreHero({
   );
 
   return (
-    <section className="bg-background">
+    <section className="relative overflow-hidden bg-background">
+      {/* 柔和的氛围光斑 —— 让暖纸底有层次,但不抢内容 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -right-[12%] -top-40 size-[34rem] rounded-full bg-[var(--accent)]/10 blur-3xl"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -bottom-56 -left-[10%] size-[28rem] rounded-full bg-[var(--primary)]/10 blur-3xl"
+      />
       {/* 顶部一道玫瑰细线 —— The Foggy Dog 的收边手法 */}
       <div
-        className="h-px w-full"
-        style={{ backgroundColor: "var(--accent)" }}
+        className="h-px w-full bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent"
+        aria-hidden
       />
-      <div className="atelier-container">
-        <div className="grid items-center gap-0 py-12 lg:grid-cols-2 lg:gap-12 lg:py-20">
+      <div className="atelier-container relative">
+        <div className="grid items-center gap-0 py-12 sm:py-14 lg:grid-cols-2 lg:gap-12 lg:py-20">
           {/* Left: copy —— eyebrow + 大衬线标题 */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
@@ -121,14 +130,15 @@ export function StoreHero({
             transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
             className="px-1 lg:px-2"
           >
-            <p className="eyebrow text-[var(--accent)] mb-5">
+            <p className="eyebrow mb-5 flex items-center gap-2.5 text-[var(--accent)]">
+              <span className="h-px w-6 bg-[var(--accent)]/60" aria-hidden />
               {isZh ? "全彩 3D 定制礼品" : "Full-colour 3D custom gifts"}
             </p>
             {/* 三行硬断,不是两行:lg 栏宽约 584px,text-7xl(72px)下
                 「变成一件真实的礼物.」是 10 个全角字 ≈ 720px,放不下,
                 浏览器只能在「真实的礼 / 物.」处折行 —— 一个孤零零的
                 「物.」挂第三行。改成 4 + 6 字的两行断,不再依赖自然折行。 */}
-            <h1 className="text-5xl sm:text-6xl lg:text-7xl font-medium tracking-tight leading-[1.02] text-balance">
+            <h1 className="text-5xl font-medium leading-[0.98] tracking-[-0.03em] text-balance sm:text-6xl lg:text-7xl">
               {isZh ? (
                 <>
                   一张照片,
@@ -155,8 +165,8 @@ export function StoreHero({
 
             {/* 价格锚点 —— 商城首屏必须给数字
                 价从商品算(DB 的基础价),不是写死的字符串。 */}
-            <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-sm text-foreground/80">
-              {PRICE_ANCHOR_SERIES.map((anchor, i) => {
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              {PRICE_ANCHOR_SERIES.map((anchor) => {
                 const price = formatCents(
                   seriesFrom.get(anchor.seriesId) ?? 0,
                   {
@@ -164,23 +174,23 @@ export function StoreHero({
                   }
                 );
                 return (
-                  <React.Fragment key={anchor.seriesId}>
-                    {i > 0 ? <span className="text-border">·</span> : null}
-                    <span>
-                      {isZh
-                        ? `${anchor.zh} ${price} 起`
-                        : `${anchor.en} from ${price}`}
-                    </span>
-                  </React.Fragment>
+                  <span
+                    key={anchor.seriesId}
+                    className="inline-flex items-center rounded-full border border-border/70 bg-background/60 px-3 py-1 text-[11px] font-medium tracking-wide text-foreground/75 backdrop-blur"
+                  >
+                    {isZh
+                      ? `${anchor.zh} ${price} 起`
+                      : `${anchor.en} from ${price}`}
+                  </span>
                 );
               })}
-            </p>
+            </div>
 
             <div className="mt-9 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={openCustomizePicker}
-                className="inline-flex items-center gap-2 bg-[var(--primary)] text-[var(--primary-foreground)] px-7 py-3.5 text-sm font-medium rounded-md hover:opacity-90 transition-opacity group"
+                className="group inline-flex items-center gap-2 rounded-full bg-[var(--primary)] px-7 py-3.5 text-sm font-medium text-[var(--primary-foreground)] shadow-lg shadow-[var(--primary)]/15 transition-all duration-300 hover:-translate-y-0.5 hover:opacity-95 hover:shadow-xl"
               >
                 <Upload className="size-4" />
                 {isZh ? "上传照片开始" : "Upload a photo"}
@@ -189,7 +199,7 @@ export function StoreHero({
               {/* 同页锚点用原生 <a> —— Link 会带上 locale 前缀,变成一次路由跳转 */}
               <a
                 href="#works"
-                className="inline-flex items-center gap-2 text-[var(--accent)] px-7 py-3.5 text-sm font-medium border border-[var(--accent)]/40 rounded-md hover:bg-[var(--accent)]/5 transition-colors"
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/40 px-7 py-3.5 text-sm font-medium text-[var(--accent)] transition-all duration-300 hover:-translate-y-0.5 hover:bg-[var(--accent)]/8"
               >
                 {isZh ? "看全部商品" : `See all ${products.length}`}
                 <ArrowRight className="size-4" />
@@ -203,37 +213,45 @@ export function StoreHero({
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.7, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
             className="relative mt-10 aspect-square w-full lg:mt-0"
-            // 主图落在浅薄荷色块上,呼应下面的「纪念日」色带。
-            // 色值跟 occasion-data.ts 的 anniversary wash 保持一致 —— 改那边要同步改这里。
-            style={{ backgroundColor: "oklch(0.930 0.048 160)" }}
           >
-            <div className="grid h-full grid-cols-2 grid-rows-2 gap-3 p-3 sm:gap-4 sm:p-4">
-              {featured.map((product) => (
-                <Link
-                  key={product.handle}
-                  href={`/product/${product.handle}`}
-                  className="group relative block overflow-hidden rounded-lg bg-muted"
-                >
-                  <img
-                    src={product.thumbnail}
-                    alt={isZh ? product.title : product.titleEn}
-                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                    loading="eager"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 p-2.5 sm:p-3">
-                    <p className="truncate text-xs font-medium text-white">
-                      {isZh ? product.title : product.titleEn}
-                    </p>
-                    <p className="font-mono text-[11px] text-white/80">
-                      {formatCents(product.basePriceCents, {
-                        locale: isZh ? "zh-CN" : "en",
-                      })}{" "}
-                      {isZh ? "起" : "from"}
-                    </p>
-                  </div>
-                </Link>
-              ))}
+            <div
+              aria-hidden
+              className="absolute -inset-3 -z-10 hidden rounded-[2rem] border border-[var(--accent)]/20 lg:block"
+            />
+            <div
+              className="relative h-full overflow-hidden rounded-[1.75rem] border border-white/50 p-3 shadow-[0_34px_80px_-52px_rgba(0,0,0,0.45)] sm:p-4"
+              // 主图落在浅薄荷色块上,呼应下面的「纪念日」色带。
+              // 色值跟 occasion-data.ts 的 anniversary wash 保持一致 —— 改那边要同步改这里。
+              style={{ backgroundColor: "oklch(0.930 0.048 160)" }}
+            >
+              <div className="grid h-full grid-cols-2 grid-rows-2 gap-3 sm:gap-4">
+                {featured.map((product) => (
+                  <Link
+                    key={product.handle}
+                    href={`/product/${product.handle}`}
+                    className="group relative block overflow-hidden rounded-xl bg-muted shadow-sm ring-1 ring-black/5 transition-all duration-500 hover:-translate-y-1 hover:shadow-lg"
+                  >
+                    <img
+                      src={product.thumbnail}
+                      alt={isZh ? product.title : product.titleEn}
+                      className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
+                      loading="eager"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 translate-y-0.5 p-2.5 transition-transform duration-500 group-hover:translate-y-0 sm:p-3">
+                      <p className="truncate text-xs font-medium text-white">
+                        {isZh ? product.title : product.titleEn}
+                      </p>
+                      <p className="mt-0.5 inline-flex items-center rounded-full bg-black/30 px-2 py-0.5 font-mono text-[10px] text-white/90 backdrop-blur-sm">
+                        {formatCents(product.basePriceCents, {
+                          locale: isZh ? "zh-CN" : "en",
+                        })}{" "}
+                        {isZh ? "起" : "from"}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
             </div>
           </motion.div>
         </div>

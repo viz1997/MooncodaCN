@@ -49,7 +49,7 @@ export function ServiceContactDialog({ qrUrl }: { qrUrl: string }) {
       <DialogTrigger asChild>
         <button
           type="button"
-          className="text-sm text-muted-foreground hover:text-foreground transition-colors text-left"
+          className="text-left text-sm text-[var(--primary-foreground)]/60 transition-colors hover:text-[var(--primary-foreground)]"
         >
           客服微信
         </button>

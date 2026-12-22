@@ -88,14 +88,14 @@ export function HowItWorks() {
                 delay: i * 0.07,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className="border-t border-border/60 py-7 first:border-t-0 lg:border-t-0 lg:border-l lg:border-border/60 lg:py-9 lg:pr-8 lg:pl-8 first:lg:border-l-0 first:lg:pl-0 last:lg:pr-0"
+              className="group border-t border-border/60 py-7 first:border-t-0 lg:border-l lg:border-t-0 lg:border-border/60 lg:py-9 lg:pl-8 lg:pr-8 first:lg:border-l-0 first:lg:pl-0 last:lg:pr-0"
             >
               {/* 序号 —— 衬线 + 低透明度当纹理用,不跟标题抢注意力 */}
-              <span className="atelier-serif block text-4xl lg:text-5xl leading-none text-foreground/30 tabular-nums">
+              <span className="atelier-serif block text-4xl leading-none tabular-nums text-foreground/30 transition-colors duration-300 group-hover:text-[var(--accent)]/60 lg:text-5xl">
                 {s.n}
               </span>
               <h3 className="mt-5 flex items-center gap-2 text-base font-medium">
-                <s.icon className="size-3.5 shrink-0 text-[var(--primary)]" />
+                <s.icon className="size-3.5 shrink-0 text-[var(--primary)] transition-colors duration-300 group-hover:text-[var(--accent)]" />
                 {s.title}
               </h3>
               <p className="mt-2 text-sm text-muted-foreground leading-relaxed text-pretty">

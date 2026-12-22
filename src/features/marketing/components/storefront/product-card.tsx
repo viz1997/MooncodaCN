@@ -87,7 +87,7 @@ export function ProductCard({
     >
       <Link
         href={`/product/${product.handle}`}
-        className={`relative ${ASPECT_CLASS[aspect]} bg-muted overflow-hidden rounded-lg block ${
+        className={`relative ${ASPECT_CLASS[aspect]} block overflow-hidden rounded-xl bg-muted shadow-sm ring-1 ring-border/60 transition-all duration-500 group-hover:-translate-y-1 group-hover:shadow-[0_24px_50px_-32px_rgba(0,0,0,0.4)] group-hover:ring-[var(--accent)]/30 ${
           aspect === "fill" ? "flex-1 min-h-[280px]" : ""
         }`}
         style={wash ? { backgroundColor: wash } : undefined}
@@ -97,26 +97,32 @@ export function ProductCard({
         <img
           src={product.thumbnail}
           alt={`${title} — ${isZh ? "成品" : "finished"}`}
-          className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
           loading={priority ? "eager" : "lazy"}
         />
         {/* 原图(hover 露出) */}
         <img
           src={beforeImage}
           alt={`${title} — ${isZh ? "原图" : "original"}`}
-          className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-500"
+          className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100"
           loading="lazy"
+        />
+
+        {/* 底部渐变 + hover 提示 */}
+        <span
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/35 to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100"
         />
 
         {/* Badge —— Limited / New / Best Seller */}
         {product.badge ? (
-          <span className="absolute top-3 left-3 inline-flex items-center px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] rounded bg-background/85 backdrop-blur text-foreground/80">
+          <span className="absolute left-3 top-3 inline-flex items-center rounded-full border border-white/50 bg-background/85 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-foreground/80 shadow-sm backdrop-blur">
             {product.badge}
           </span>
         ) : null}
 
         {/* 原图/成品指示 —— hover 才出现 */}
-        <span className="absolute top-3 right-3 inline-flex items-center px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] rounded bg-background/85 backdrop-blur text-foreground/70 opacity-0 group-hover:opacity-100 transition-opacity">
+        <span className="absolute right-3 top-3 inline-flex items-center rounded-full border border-white/40 bg-background/85 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-foreground/70 opacity-0 backdrop-blur transition-opacity group-hover:opacity-100">
           <span className="group-hover:hidden">
             {isZh ? "成品" : "Finished"}
           </span>
@@ -124,33 +130,37 @@ export function ProductCard({
             {isZh ? "原图" : "Original"}
           </span>
         </span>
+
+        <span className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 translate-y-2 items-center gap-1.5 rounded-full bg-background/90 px-4 py-2 text-xs font-medium text-foreground opacity-0 shadow-lg backdrop-blur transition-all duration-300 group-hover:translate-y-0 group-hover:opacity-100 md:inline-flex">
+          {isZh ? "查看详情" : "View details"}
+        </span>
       </Link>
 
       {/* Info */}
-      <div className="pt-3 flex flex-col gap-1">
+      <div className="flex flex-col gap-1 pt-3">
         <div className="flex items-center gap-2">
           <span
-            className="size-1.5 rounded-full shrink-0"
+            className="size-1.5 shrink-0 rounded-full"
             style={{ backgroundColor: product.accent }}
           />
-          <span className="text-[11px] text-muted-foreground truncate">
+          <span className="truncate text-[11px] text-muted-foreground">
             {isZh ? product.seriesName : product.seriesNameEn}
           </span>
         </div>
         <Link
           href={`/product/${product.handle}`}
-          className="text-sm font-medium hover:text-[var(--accent)] transition-colors line-clamp-2 text-pretty"
+          className="line-clamp-2 text-pretty text-sm font-medium transition-colors duration-300 hover:text-[var(--accent)] group-hover:text-[var(--accent)]"
         >
           {title}
         </Link>
         {dense ? null : (
-          <p className="text-xs text-muted-foreground line-clamp-1">
+          <p className="line-clamp-1 text-xs text-muted-foreground">
             {isZh ? product.subtitle : product.subtitleEn}
           </p>
         )}
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <p className="text-sm text-muted-foreground">
-            <span className="text-foreground font-medium">
+            <span className="font-medium tabular-nums tracking-tight text-foreground">
               {formatCents(product.basePriceCents, {
                 locale: isZh ? "zh-CN" : "en",
               })}
@@ -175,7 +185,7 @@ export function ProductCard({
           <button
             type="button"
             onClick={() => requireSignIn(() => setCustomize(product))}
-            className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] hover:text-[var(--accent)] transition-colors"
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-[var(--primary)] transition-all duration-300 hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] active:scale-[0.98]"
           >
             <Wand2 className="size-3.5" />
             {isZh ? "同款定制" : "Make your own"}

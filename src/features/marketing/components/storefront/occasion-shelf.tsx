@@ -64,11 +64,11 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
           >
             {/* 海报 */}
             <div className="lg:col-span-5">
-              <div className="overflow-hidden rounded-lg bg-muted/40">
+              <div className="overflow-hidden rounded-2xl bg-muted/40 shadow-[0_30px_65px_-45px_rgba(0,0,0,0.45)] ring-1 ring-black/5">
                 <img
                   src={occasion.poster}
                   alt={isZh ? occasion.label : occasion.labelEn}
-                  className="aspect-[4/3] w-full object-cover"
+                  className="aspect-[4/3] w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
                   loading="lazy"
                 />
               </div>
@@ -76,16 +76,16 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
 
             {/* 文案 + CTA */}
             <div className="lg:col-span-7 lg:pl-4">
-              <p className="eyebrow text-foreground/50 mb-4">
+              <p className="eyebrow mb-4 text-foreground/50">
                 {isZh ? occasion.eyebrow : `Gifts for ${occasion.labelEn}`}
               </p>
-              <h2 className="text-3xl font-medium tracking-tight leading-[1.05] text-balance sm:text-4xl md:text-5xl">
+              <h2 className="text-3xl font-medium leading-[1.05] tracking-tight text-balance sm:text-4xl md:text-5xl">
                 {isZh ? occasion.label : occasion.labelEn}
               </h2>
-              <p className="mt-4 text-base text-foreground/65 leading-relaxed text-pretty max-w-xl">
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-pretty text-foreground/65">
                 {isZh ? occasion.tagline : occasion.taglineEn}
               </p>
-              <span className="mt-7 inline-flex items-center gap-2 text-sm font-medium text-[var(--accent)] hover:opacity-80 transition-opacity">
+              <span className="mt-7 inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/25 bg-background/50 px-5 py-2.5 text-sm font-medium text-[var(--accent)] backdrop-blur transition-all duration-300 group-hover:border-transparent group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)]">
                 {isZh
                   ? `看${occasion.label}的 ${occasion.handles.length} 款`
                   : `See the ${occasion.handles.length} ${occasion.labelEn.toLowerCase()} pieces`}

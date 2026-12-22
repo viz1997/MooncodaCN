@@ -22,6 +22,7 @@
  *
  * 滚动实现:snap-x + scrollBy 按钮(桌面端没有可见滚动条,必须有按钮
  * 才知道下面还有东西)。卡片宽度固定,容器 overflow-x-auto。
+ * 2026-12-22 视觉升级:滚动条两端渐隐遮罩 + 胶囊筛选工具条 + 空状态卡片。
  *
  * ## `products` 从 props 来(2026-11-08)
  *
@@ -32,7 +33,7 @@
  * 都不算**。
  */
 
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, PackageOpen, X } from "lucide-react";
 import * as React from "react";
 
 import { useShopFilter } from "@/features/storefront/hooks/use-shop-filter";
@@ -125,20 +126,24 @@ export function FeaturedProducts({
   ];
 
   return (
-    <section id="all" className="bg-background py-16 lg:py-24 scroll-mt-16">
+    <section
+      id="all"
+      className="relative scroll-mt-16 bg-background py-16 lg:py-24"
+    >
       <div className="atelier-container">
         {/* Header —— eyebrow + 衬线标题 + 两端的滚动按钮 */}
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-8 lg:mb-10">
+        <div className="mb-7 flex flex-col gap-6 lg:mb-9 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-xl">
-            <p className="eyebrow text-[var(--accent)] mb-3">
+            <p className="eyebrow mb-3 flex items-center gap-2.5 text-[var(--accent)]">
+              <span className="h-px w-6 bg-[var(--accent)]/60" aria-hidden />
               {isZh ? "全部作品" : "All Work"}
             </p>
-            <h2 className="text-3xl sm:text-4xl font-medium tracking-tight text-balance">
+            <h2 className="font-serif text-3xl font-medium leading-[1.08] tracking-[-0.03em] text-balance sm:text-4xl lg:text-[2.75rem]">
               {isZh
                 ? `${products.length} 件都能定制`
                 : `${products.length} pieces, all customizable`}
             </h2>
-            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground text-pretty sm:text-base">
               {isZh
                 ? "按形态筛一筛,或者横向拖着看。"
                 : "Filter by form, or drag sideways."}
@@ -146,13 +151,13 @@ export function FeaturedProducts({
           </div>
 
           {/* 滚动按钮 —— 桌面端滚动条不可见,靠它提示右边还有 */}
-          <div className="hidden lg:flex items-center gap-2 shrink-0">
+          <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
             <button
               type="button"
               onClick={() => nudge(-1)}
               disabled={atStart}
               aria-label={isZh ? "向左" : "Scroll left"}
-              className="size-10 rounded-full border border-border/70 flex items-center justify-center text-foreground/70 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors disabled:opacity-30 disabled:pointer-events-none"
+              className="grid size-10 place-items-center rounded-full border border-border/70 bg-background text-foreground/70 shadow-sm transition-all duration-300 hover:border-[var(--accent)] hover:text-[var(--accent)] hover:shadow-md active:scale-95 disabled:pointer-events-none disabled:opacity-30"
             >
               <ChevronLeft className="size-4" />
             </button>
@@ -161,75 +166,129 @@ export function FeaturedProducts({
               onClick={() => nudge(1)}
               disabled={atEnd}
               aria-label={isZh ? "向右" : "Scroll right"}
-              className="size-10 rounded-full border border-border/70 flex items-center justify-center text-foreground/70 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors disabled:opacity-30 disabled:pointer-events-none"
+              className="grid size-10 place-items-center rounded-full border border-border/70 bg-background text-foreground/70 shadow-sm transition-all duration-300 hover:border-[var(--accent)] hover:text-[var(--accent)] hover:shadow-md active:scale-95 disabled:pointer-events-none disabled:opacity-30"
             >
               <ChevronRight className="size-4" />
             </button>
           </div>
         </div>
 
-        {/* 品类筛选 —— 品类作为二级轴落在这里(取代旧的 SeriesShowcase 空壳) */}
-        <div className="flex flex-wrap items-center gap-2 mb-7">
-          {chips.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                selectSeries(c.id);
-                updateUrl(c.id, occasion);
-              }}
-              aria-pressed={series === c.id}
-              className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
-                series === c.id
-                  ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]"
-                  : "border-border/70 text-muted-foreground hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
-          {occasionDef ? (
-            <button
-              type="button"
-              onClick={() => {
-                clearOccasion();
-                updateUrl(series, null);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
-            >
-              {isZh ? "场合" : "Occasion"}:{" "}
-              {isZh ? occasionDef.label : occasionDef.labelEn}
-              <X className="size-3" />
-            </button>
-          ) : null}
-          <span className="ml-1 text-xs text-muted-foreground tabular-nums">
-            {shown.length}
+        {/* 品类筛选 + 场合 chip + 数量 —— 胶囊工具条 */}
+        <div className="mb-7 flex flex-col gap-3 rounded-2xl border border-border/60 bg-background/75 p-2.5 shadow-[0_18px_44px_-34px_rgba(0,0,0,0.4)] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            {chips.map((c) => {
+              const active = series === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    selectSeries(c.id);
+                    updateUrl(c.id, occasion);
+                  }}
+                  aria-pressed={active}
+                  className={`rounded-full border px-4 py-2 text-xs font-medium transition-all duration-300 active:scale-95 ${
+                    active
+                      ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_10px_24px_-14px_var(--primary)]"
+                      : "border-border/70 bg-background/60 text-muted-foreground hover:-translate-y-px hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
+            {occasionDef ? (
+              <button
+                type="button"
+                onClick={() => {
+                  clearOccasion();
+                  updateUrl(series, null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] shadow-[0_10px_24px_-16px_var(--accent)] transition-all duration-300 hover:brightness-105 active:scale-95"
+              >
+                {isZh ? "场合" : "Occasion"}:{" "}
+                {isZh ? occasionDef.label : occasionDef.labelEn}
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+          <span
+            className="inline-flex shrink-0 items-center self-start rounded-full bg-secondary/60 px-3 py-1.5 text-[11px] font-medium text-muted-foreground tabular-nums sm:self-auto"
+            aria-live="polite"
+          >
+            {isZh
+              ? `${shown.length} / ${products.length} 件`
+              : `${shown.length} / ${products.length} items`}
           </span>
         </div>
       </div>
 
-      {/* 横向滚动条 —— 全宽出血,卡片在容器内 snap */}
-      <div className="relative">
-        <div
-          ref={railRef}
-          onScroll={syncEdges}
-          className="flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth px-4 sm:px-6 lg:px-8 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {shown.map((product, i) => (
-            <div
-              key={product.handle}
-              className="w-[68vw] max-w-[260px] min-w-[220px] shrink-0 snap-start"
+      {shown.length === 0 ? (
+        <div className="atelier-container">
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-border/80 bg-secondary/25 px-6 py-16 text-center">
+            <span className="mb-4 grid size-12 place-items-center rounded-full bg-background text-[var(--accent)] shadow-sm ring-1 ring-border/60">
+              <PackageOpen className="size-5" />
+            </span>
+            <p className="font-serif text-lg font-medium tracking-tight text-foreground">
+              {isZh
+                ? "这个组合下暂时没有商品"
+                : "Nothing matches that combination"}
+            </p>
+            <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
+              {isZh
+                ? "换个品类,或清掉场合筛选再看看。"
+                : "Try another category, or clear the occasion filter."}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                selectSeries("all");
+                clearOccasion();
+                updateUrl("all", null);
+              }}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-4 py-2 text-xs font-medium text-foreground shadow-sm transition-all duration-300 hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] active:scale-95"
             >
-              <ProductCard
-                product={product}
-                index={i}
-                locale={locale}
-                priority={i < 3}
-              />
-            </div>
-          ))}
+              <X className="size-3.5" />
+              {isZh ? "清除筛选" : "Clear filters"}
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        /* 横向滚动条 —— 全宽出血,卡片在容器内 snap;两端渐隐提示还有内容 */
+        <div className="relative">
+          <div
+            aria-hidden
+            className={`pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-background to-transparent transition-opacity duration-300 sm:w-16 ${
+              atStart ? "opacity-0" : "opacity-100"
+            }`}
+          />
+          <div
+            aria-hidden
+            className={`pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-background to-transparent transition-opacity duration-300 sm:w-16 ${
+              atEnd ? "opacity-0" : "opacity-100"
+            }`}
+          />
+          <div
+            ref={railRef}
+            onScroll={syncEdges}
+            className="flex snap-x snap-mandatory gap-5 overflow-x-auto scroll-smooth px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-8"
+          >
+            {shown.map((product, i) => (
+              <div
+                key={product.handle}
+                className="w-[70vw] min-w-[224px] max-w-[272px] shrink-0 snap-start"
+              >
+                <ProductCard
+                  product={product}
+                  index={i}
+                  locale={locale}
+                  priority={i < 3}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

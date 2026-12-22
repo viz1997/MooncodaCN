@@ -310,9 +310,9 @@ export function WjpStoreHeader({
 
   return (
     <header
-      className={`sticky top-0 z-40 border-b transition-colors duration-200 ${
+      className={`sticky top-0 z-40 border-b transition-[background-color,border-color,box-shadow] duration-300 ${
         scrolled
-          ? "bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/80"
+          ? "border-border/70 bg-background/90 shadow-[0_12px_35px_-28px_rgba(0,0,0,0.55)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/75"
           : "bg-background"
       }`}
     >
@@ -517,7 +517,7 @@ export function WjpStoreHeader({
                     key={link.id}
                     type="button"
                     onClick={openCustomizePicker}
-                    className="whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
+                    className="relative whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors after:absolute after:-bottom-1 after:left-0 after:h-px after:w-0 after:bg-[var(--accent)] after:transition-all after:duration-300 hover:text-[var(--primary)] hover:after:w-full xl:text-sm"
                   >
                     {navLabel(link, isZh)}
                   </button>
@@ -545,7 +545,7 @@ export function WjpStoreHeader({
                     onClick={() => {
                       if (link.id === "works") resetShopFilter();
                     }}
-                    className="whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
+                    className="relative whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors after:absolute after:-bottom-1 after:left-0 after:h-px after:w-0 after:bg-[var(--accent)] after:transition-all after:duration-300 hover:text-[var(--primary)] hover:after:w-full xl:text-sm"
                   >
                     {navLabel(link, isZh)}
                   </Link>
@@ -585,7 +585,7 @@ export function WjpStoreHeader({
                 onFocus={() => setSearchOpen(true)}
                 placeholder={isZh ? "搜索作品" : "Search pieces"}
                 aria-label={isZh ? "搜索作品" : "Search pieces"}
-                className="w-44 lg:w-56 pl-9 pr-3 h-9 bg-muted/50 border-transparent text-sm rounded-md focus-visible:bg-background focus-visible:border-border transition-all"
+                className="h-9 w-44 rounded-full border-transparent bg-muted/50 pl-9 pr-3 text-sm transition-[width,background-color,border-color] duration-300 focus-visible:w-64 focus-visible:border-border focus-visible:bg-background lg:w-56"
               />
 
               <AnimatePresence>

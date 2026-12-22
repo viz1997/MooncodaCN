@@ -112,16 +112,21 @@ export default async function MarketingProductsPage({
 
       {/* 全部商品 —— 顶部直接是目录(full grid),不再重复首页那套 hero。
           顶部导航「全部」和页脚「全部作品」都落在这里(2026-12-22)。 */}
-      <section className="bg-background pb-2 pt-10 lg:pt-14">
-        <div className="atelier-container">
+      <section className="relative overflow-hidden bg-background pb-2 pt-10 lg:pt-14">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-[var(--accent)]/10 blur-3xl"
+        />
+        <div className="atelier-container relative">
           <div className="max-w-2xl">
-            <p className="eyebrow mb-3 text-[var(--accent)]">
-              {isZh ? "全部商品" : "All Products"}
+            <p className="eyebrow mb-3 flex items-center gap-2.5 text-[var(--accent)]">
+              <span className="h-px w-6 bg-[var(--accent)]/60" aria-hidden />
+              {isZh ? "作品集" : "Gallery"}
             </p>
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-balance sm:text-4xl lg:text-5xl">
+            <h1 className="font-serif text-3xl font-medium leading-[1.05] tracking-[-0.03em] text-balance sm:text-4xl lg:text-5xl">
               {isZh ? "全部商品" : "All Products"}
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-muted-foreground text-pretty sm:text-base">
+            <p className="mt-3.5 text-sm leading-relaxed text-muted-foreground text-pretty sm:text-base">
               {isZh
                 ? `${products.length} 件作品都能换成你自己的照片定制 —— 选一款,上传照片,就能做成你的。`
                 : `All ${products.length} pieces can be customized with your own photo — pick one and make it yours.`}
