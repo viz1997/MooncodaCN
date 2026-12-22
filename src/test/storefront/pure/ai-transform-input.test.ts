@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 
 /**
  * 「AI 转换失败：imageDataUrl 必须 data URL + aiStyleId + productTypeCode」—— 2026-12-22
@@ -23,6 +22,10 @@ import { z } from "zod";
  * 纯函数 / 文件扫描：不碰 DB、不碰网络。
  */
 
+import {
+  aiTransformInputSchema,
+  TRANSFORM_IMAGE_DATA_URL_REGEX,
+} from "@/features/storefront/lib/ai-transform-input";
 import { PRODUCT_TYPE_CODES } from "@/features/storefront/types";
 
 const ROOT = resolve(process.cwd());
@@ -37,11 +40,19 @@ const WORKSHOP = read("src/features/storefront/components/custom-workshop.tsx");
 
 describe("AI transform 入参 —— 型号白名单", () => {
   it("两个 store 接口都从 PRODUCT_TYPE_CODES 派生，不手写列表", () => {
-    expect(TRANSFORM_ROUTE).toContain(
+    // transform 的 schema 抽到共享模块了（ai-transform-input.ts）
+    const SHARED_INPUT = read(
+      "src/features/storefront/lib/ai-transform-input.ts"
+    );
+    expect(SHARED_INPUT).toContain(
       "productTypeCode: z.enum(PRODUCT_TYPE_CODES)"
     );
     expect(PRICING_ROUTE).toContain(
       "productTypeCode: z.enum(PRODUCT_TYPE_CODES)"
+    );
+    // route 必须真的用这个共享 schema
+    expect(TRANSFORM_ROUTE).toContain(
+      'import { aiTransformInputSchema } from "@/features/storefront/lib/ai-transform-input"'
     );
   });
 
@@ -58,16 +69,9 @@ describe("AI transform 入参 —— 型号白名单", () => {
     ]);
   });
 
-  it("每个 code 都能通过 transform 的入参校验", () => {
-    const schema = z.object({
-      imageDataUrl: z
-        .string()
-        .regex(/^data:image\/(png|jpeg|jpg|webp);base64,/),
-      aiStyleId: z.string().min(1),
-      productTypeCode: z.enum(PRODUCT_TYPE_CODES),
-    });
+  it("每个 code 都能通过 transform 的入参校验（真 schema，不是重写的）", () => {
     for (const code of PRODUCT_TYPE_CODES) {
-      const res = schema.safeParse({
+      const res = aiTransformInputSchema.safeParse({
         imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
         aiStyleId: `sty_mx_${code}RNS`,
         productTypeCode: code,
@@ -77,9 +81,33 @@ describe("AI transform 入参 —— 型号白名单", () => {
   });
 
   it("非法 code 要被拒（不能放行未知型号）", () => {
-    const schema = z.object({ productTypeCode: z.enum(PRODUCT_TYPE_CODES) });
-    expect(schema.safeParse({ productTypeCode: "ZZ" }).success).toBe(false);
-    expect(schema.safeParse({ productTypeCode: "M" }).success).toBe(true);
+    const res = aiTransformInputSchema.safeParse({
+      imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      aiStyleId: "x",
+      productTypeCode: "ZZ",
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("非 data URL 的图片要被拒（这是另一个 400 来源）", () => {
+    const res = aiTransformInputSchema.safeParse({
+      imageDataUrl: "https://example.com/a.png",
+      aiStyleId: "x",
+      productTypeCode: "M",
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("服务端只认 png/jpeg/jpg/webp 四种 data URL 格式", () => {
+    expect(TRANSFORM_IMAGE_DATA_URL_REGEX.test("data:image/png;base64,x")).toBe(
+      true
+    );
+    expect(
+      TRANSFORM_IMAGE_DATA_URL_REGEX.test("data:image/webp;base64,x")
+    ).toBe(true);
+    expect(
+      TRANSFORM_IMAGE_DATA_URL_REGEX.test("data:image/heic;base64,x")
+    ).toBe(false);
   });
 });
 
@@ -115,14 +143,13 @@ describe("上传图片格式归一化（HEIC / GIF / AVIF 不再被服务端拒�
     expect(normalize).toContain("另存为 JPG 或 PNG");
   });
 
-  it("服务端接受的 MIME 格式与客户端归一化后的输出一致（jpeg）", () => {
+  it("客户端归一化后的输出格式（jpeg）在服务端白名单里", () => {
     const normalize = read(NORMALIZE_PATH);
-    // 服务端正则：png|jpeg|jpg|webp
-    expect(TRANSFORM_ROUTE).toContain(
-      "z.string().regex(/^data:image\\/(png|jpeg|jpg|webp);base64,/)"
-    );
-    // 客户端兜底编码成 image/jpeg —— 在服务端白名单里
     expect(normalize).toContain('"image/jpeg"');
     expect(normalize).toMatch(/"image\/jpeg",\s*0\.92/);
+    // 服务端白名单必须含 jpeg
+    expect(
+      TRANSFORM_IMAGE_DATA_URL_REGEX.test("data:image/jpeg;base64,x")
+    ).toBe(true);
   });
 });
