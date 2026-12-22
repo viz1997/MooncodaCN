@@ -133,6 +133,7 @@ import { getAvatarUrl } from "@/features/storage/utils";
 import { useAtelierContainer } from "@/features/storefront/hooks/use-atelier-container";
 import { useCart, useCartUi } from "@/features/storefront/hooks/use-cart";
 import { useProducts } from "@/features/storefront/hooks/use-products";
+import { useShopFilter } from "@/features/storefront/hooks/use-shop-filter";
 import { useStorefrontModal } from "@/features/storefront/hooks/use-storefront-modal";
 import { Link, usePathname, useRouter } from "@/i18n/routing";
 import { signOut, useSession } from "@/lib/auth/client";
@@ -217,6 +218,7 @@ export function WjpStoreHeader({
   const { itemCount } = useCart();
   const openCart = useCartUi((s) => s.openCart);
   const setQuickView = useStorefrontModal((s) => s.setQuickView);
+  const resetShopFilter = useShopFilter((s) => s.resetAll);
   // 弹层的 portal 挂载点 —— 指回 `.atelier-root`,下拉菜单 / 移动端菜单才
   // 拿得到 atelier 的配色和圆角(见 use-atelier-container.ts)
   const atelierContainer = useAtelierContainer();
@@ -316,23 +318,8 @@ export function WjpStoreHeader({
     >
       <div className="atelier-container">
         <div className="relative flex h-16 items-center justify-between gap-3">
-          {/* Left: mobile menu + desktop brand + desktop nav */}
+          {/* Left: mobile menu + desktop nav */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
-            <Link
-              href="/"
-              className="hidden shrink-0 select-none items-baseline gap-1.5 lg:flex"
-              style={{
-                fontFamily:
-                  "var(--font-atelier-serif), var(--font-atelier-serif-sc), Georgia, serif",
-              }}
-            >
-              <span className="text-xl font-medium tracking-tight">
-                Mooncoda
-              </span>
-              <span className="hidden text-[10px] uppercase tracking-[0.18em] text-muted-foreground xl:inline">
-                梦可达
-              </span>
-            </Link>
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
                 <Button
@@ -394,7 +381,10 @@ export function WjpStoreHeader({
                       <Link
                         key={link.id}
                         href={link.href}
-                        onClick={() => setMobileOpen(false)}
+                        onClick={() => {
+                          if (link.id === "works") resetShopFilter();
+                          setMobileOpen(false);
+                        }}
                         className="px-4 py-3 text-sm font-medium hover:bg-muted transition-colors rounded-md"
                       >
                         {navLabel(link, isZh)}
@@ -552,6 +542,9 @@ export function WjpStoreHeader({
                   <Link
                     key={link.id}
                     href={link.href}
+                    onClick={() => {
+                      if (link.id === "works") resetShopFilter();
+                    }}
                     className="whitespace-nowrap text-[13px] font-medium text-foreground/70 transition-colors hover:text-[var(--primary)] xl:text-sm"
                   >
                     {navLabel(link, isZh)}
@@ -561,10 +554,10 @@ export function WjpStoreHeader({
             </nav>
           </div>
 
-          {/* Mobile: brand centered */}
+          {/* Center: brand —— 全端居中 */}
           <Link
             href="/"
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 select-none lg:hidden"
+            className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 select-none items-baseline gap-1.5"
             style={{
               fontFamily:
                 "var(--font-atelier-serif), var(--font-atelier-serif-sc), Georgia, serif",
@@ -572,6 +565,9 @@ export function WjpStoreHeader({
           >
             <span className="text-lg font-medium tracking-tight sm:text-xl">
               Mooncoda
+            </span>
+            <span className="hidden text-[10px] uppercase tracking-[0.18em] text-muted-foreground sm:inline">
+              梦可达
             </span>
           </Link>
 

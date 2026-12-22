@@ -76,7 +76,7 @@ describe("product-style —— 字典与标签", () => {
     ]);
   });
 
-  it("主题含常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪", () => {
+  it("主题含常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 / 中国古装", () => {
     expect(PRODUCT_THEME_OPTIONS.map((o) => o.label)).toEqual([
       "常规",
       "生日",
@@ -86,6 +86,7 @@ describe("product-style —— 字典与标签", () => {
       "新年",
       "圣诞节",
       "搞怪",
+      "中国古装",
     ]);
     expect(DEFAULT_PRODUCT_THEME).toBe("normal");
   });
@@ -104,6 +105,7 @@ describe("product-style —— 字典与标签", () => {
     expect(productStyleKindLabel("half_bust")).toBe("半身胸像");
     expect(productArtStyleLabel("chibi")).toBe("Q版");
     expect(productThemeLabel("christmas")).toBe("圣诞节");
+    expect(productThemeLabel("chinese_ancient")).toBe("中国古装");
     expect(productCompositionLabel("human_pet")).toBe("人宠");
   });
 

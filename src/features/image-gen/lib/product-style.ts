@@ -30,7 +30,7 @@ export const PRODUCT_STYLE_KIND_VALUES = [
 /** 画风 code：写实 / Q版 */
 export const PRODUCT_ART_STYLE_VALUES = ["realistic", "chibi"] as const;
 
-/** 主题 code：常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 */
+/** 主题 code：常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 / 中国古装 */
 export const PRODUCT_THEME_VALUES = [
   "normal",
   "birthday",
@@ -40,6 +40,7 @@ export const PRODUCT_THEME_VALUES = [
   "new_year",
   "christmas",
   "funny",
+  "chinese_ancient",
 ] as const;
 
 /** 构图 code：单人（默认）/ 双人 / 人宠 / 宠物 */
@@ -86,6 +87,7 @@ export const PRODUCT_THEME_OPTIONS: ProductStyleOption[] = [
   { value: "new_year", label: "新年" },
   { value: "christmas", label: "圣诞节" },
   { value: "funny", label: "搞怪" },
+  { value: "chinese_ancient", label: "中国古装" },
 ];
 
 /** 构图下拉选项 */

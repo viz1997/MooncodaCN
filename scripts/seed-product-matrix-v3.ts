@@ -15,19 +15,19 @@
  * | `figure-bust`   | 半身胸像   | `H`  | 14900  |
  * | `figure-keychain` | 钥匙扣手办 | `K`  | 5900  |
  *
- * 每个商品 **64 个风格**（4 类型 × 2 画风 × 8 主题），风格带**类型归属**
+ * 每个商品 **72 个风格**（4 类型 × 2 画风 × 9 主题），风格带**类型归属**
  * （`figureType`）⇒ 前端按类型分组显示。
  *
  * ## 这一轮**只重新分组**，不新建效果
  *
- * - 192 个 `MASK_MX_<4位码>` 效果模板 v2 已全部 active ⇒ 一行不动。
+ * - `MASK_MX_<4位码>` 效果模板（v2 + 中国古装主题）已全部 active ⇒ 一行不动。
  * - 96 个矩阵商品行（inactive）不动。
  * - 241 个提示词模板不动。
  *
  * ## 写什么
  *
  * 1. `storefront_design` upsert **3 行**（`figure-full` / `figure-bust` /
- *    `figure-keychain`），每行 `styles` = 64 条：
+ *    `figure-keychain`），每行 `styles` 由 code 里的矩阵生成（当前 72 条）：
  *    `{ id: "sty_mx_<4位码>", name, nameEn, surchargeCents: 0, maskId: "MASK_MX_<4位码>", figureType }`
  * 2. 旧的 12 行（`figure-{full,bust,keychain}-{single,couple,human-pet,pet}`）**下线**。
  *
@@ -231,11 +231,16 @@ async function verify(c: Client, plans: DesignPlanFull[]): Promise<string[]> {
       errors.push(`效果模板不存在或未上架: ${id}`);
     }
   }
-  if (allMaskIds.length !== 192) {
-    errors.push(`引用的效果模板应为 192 个，实际 ${allMaskIds.length}`);
+  const expectedMaskCount = new Set(
+    plans.flatMap((p) => p.styles.map((s) => s.maskId))
+  ).size;
+  if (new Set(allMaskIds).size !== expectedMaskCount) {
+    errors.push(
+      `引用的效果模板应为 ${expectedMaskCount} 个，实际 ${new Set(allMaskIds).size}`
+    );
   }
 
-  // 4. 风格 id 全局唯一（3 个商品合起来 192 个）
+  // 4. 风格 id 全局唯一（3 个商品合起来 72 × 3）
   const allStyleIds = plans.flatMap((p) => p.styles.map((s) => s.id));
   if (new Set(allStyleIds).size !== allStyleIds.length) {
     errors.push("风格 id 有重复");

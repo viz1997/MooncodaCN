@@ -40,17 +40,15 @@ describe("左上角导航:场景商品 / 全部", () => {
   });
 });
 
-describe("Header: 桌面品牌靠左 + 移动端品牌居中", () => {
-  it("品牌 Mooncoda 在(≧lg 靠左 / <lg 居中)", () => {
+describe("Header: 品牌全端居中", () => {
+  it("品牌 Mooncoda 居中(不再在左侧重复一份)", () => {
     const src = read(HEADER);
     expect(src).toContain("Mooncoda");
-    // 桌面品牌在左侧、lg 以下隐藏
-    expect(src).toMatch(
-      /hidden shrink-0 select-none items-baseline[^"]*lg:flex/
-    );
-    // 移动端品牌绝对居中、lg 以上隐藏
     expect(src).toContain(
-      "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 select-none lg:hidden"
+      "absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2"
+    );
+    expect(src).not.toMatch(
+      /hidden shrink-0 select-none items-baseline[^"]*lg:flex/
     );
   });
 
@@ -60,6 +58,27 @@ describe("Header: 桌面品牌靠左 + 移动端品牌居中", () => {
     expect(src).toContain("setMobileSearchOpen");
     // 移动端面板在 xl 以下可见
     expect(src).toContain("xl:hidden");
+  });
+});
+
+describe("全部商品页 /products —— 直接展示全部商品", () => {
+  const PRODUCTS_PAGE =
+    "src/app/[locale]/(marketing-atelier)/products/page.tsx";
+
+  it("用完整商品网格 ShopGrid 渲染(不再挂首页那套 StoreHero)", () => {
+    const src = read(PRODUCTS_PAGE);
+    expect(src).toContain("ShopGrid");
+    expect(src).toContain('sectionId="all"');
+    expect(src).toContain("syncUrl");
+    expect(src).not.toContain("<StoreHero");
+    expect(src).not.toContain("<FeaturedProducts");
+  });
+
+  it("点顶部导航「全部」时会清掉筛选,保证看到全部商品", () => {
+    const src = read(HEADER);
+    expect(src).toContain("resetShopFilter");
+    expect(src).toContain('link.id === "works"');
+    expect(src).toContain("resetAll");
   });
 });
 

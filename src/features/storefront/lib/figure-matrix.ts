@@ -58,7 +58,7 @@ export const FIGURE_ARTS = [
 export type FigureArtKey = (typeof FIGURE_ARTS)[number]["key"];
 export type FigureArtDef = (typeof FIGURE_ARTS)[number];
 
-/** 主题 —— 8 个大主题 */
+/** 主题（款式） —— 9 个大主题 */
 export const FIGURE_THEMES = [
   { key: "normal", code: "N", zh: "常规", en: "Normal" },
   { key: "birthday", code: "B", zh: "生日", en: "Birthday" },
@@ -68,6 +68,12 @@ export const FIGURE_THEMES = [
   { key: "new_year", code: "Y", zh: "新年", en: "New Year" },
   { key: "christmas", code: "X", zh: "圣诞", en: "Christmas" },
   { key: "funny", code: "F", zh: "搞怪", en: "Funny" },
+  {
+    key: "chinese_ancient",
+    code: "A",
+    zh: "中国古装",
+    en: "Ancient Chinese",
+  },
 ] as const;
 export type FigureThemeKey = (typeof FIGURE_THEMES)[number]["key"];
 export type FigureThemeDef = (typeof FIGURE_THEMES)[number];
@@ -172,7 +178,7 @@ export function figureStyleId(code: string): string {
 }
 
 /**
- * 一个款式的**全部风格** —— 4 类型 × 2 画风 × 8 主题 = 64 个
+ * 一个款式的**全部风格** —— 4 类型 × 2 画风 × 9 主题 = 72 个
  *
  * 顺序:类型 → 主题 → 画风 ⇒ 同一类型的主题挨在一起,
  * 切换类型时列表整体替换,不会「跳来跳去」。
@@ -208,7 +214,7 @@ export function buildFigureStyles(kind: FigureKindKey): FigureStyleEntry[] {
  * 用户要在里面「找」自己要的组合 ⇒ 改成两层选择器:
  *
  * - **风格** = 画风(写实 / Q版) —— 2 个
- * - **款式** = 主题(常规 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪) —— 8 个
+ * - **款式** = 主题(常规 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪 / 中国古装) —— 9 个
  *
  * 加上商品内的**类型**(单人 / 双人 / 一人一宠 / 宠物)三层一起定位到唯一的
  * 效果模板(`MASK_MX_<4位码>`) ⇒ **不需要新写任何 AI 风格/提示词**,
@@ -227,7 +233,7 @@ export interface FigureStyleAxes {
 }
 
 /** 风格 id 的形状 —— `sty_mx_` + 4 位矩阵码(款式+画风+主题+类型) */
-const FIGURE_STYLE_ID_REGEX = /^sty_mx_([FHK])([RC])([NBJGMYXF])([SDPT])$/;
+const FIGURE_STYLE_ID_REGEX = /^sty_mx_([FHK])([RC])([NBJGMYXFA])([SDPT])$/;
 
 /**
  * 从风格 id 里解出它的三层归属 —— 解不出(老 id / 自定义 id)返回 `null`

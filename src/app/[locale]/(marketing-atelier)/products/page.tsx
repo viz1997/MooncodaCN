@@ -2,12 +2,8 @@ import type { Metadata } from "next";
 import { BreadcrumbJsonLd } from "@/components/seo/json-ld";
 import { siteConfig } from "@/config";
 import { CommunityWall } from "@/features/marketing/components/storefront/community-wall";
-import { CraftStory } from "@/features/marketing/components/storefront/craft-story";
-import { FeaturedProducts } from "@/features/marketing/components/storefront/featured-products";
-import { HowItWorks } from "@/features/marketing/components/storefront/how-it-works";
-import { SeriesShowcase } from "@/features/marketing/components/storefront/series-showcase";
 import { ShopFilterSync } from "@/features/marketing/components/storefront/shop-filter-sync";
-import { StoreHero } from "@/features/marketing/components/storefront/store-hero";
+import { ShopGrid } from "@/features/marketing/components/storefront/shop-grid";
 import { getShowcaseCases } from "@/features/showcase/lib/showcase-catalog";
 import { getStorefrontProducts } from "@/features/storefront/lib/storefront-catalog";
 import { parseStorefrontFilters } from "@/features/storefront/lib/storefront-filters";
@@ -114,12 +110,31 @@ export default async function MarketingProductsPage({
         ]}
       />
 
-      {/* atelier-style 品牌 store 页面 (5 段拼装) */}
-      <StoreHero locale={isZh ? "zh" : "en"} products={products} />
-      <SeriesShowcase products={products} />
-      <HowItWorks />
-      <FeaturedProducts locale={isZh ? "zh" : "en"} products={products} />
-      <CraftStory />
+      {/* 全部商品 —— 顶部直接是目录(full grid),不再重复首页那套 hero。
+          顶部导航「全部」和页脚「全部作品」都落在这里(2026-12-22)。 */}
+      <section className="bg-background pb-2 pt-10 lg:pt-14">
+        <div className="atelier-container">
+          <div className="max-w-2xl">
+            <p className="eyebrow mb-3 text-[var(--accent)]">
+              {isZh ? "全部商品" : "All Products"}
+            </p>
+            <h1 className="font-serif text-3xl font-medium tracking-tight text-balance sm:text-4xl lg:text-5xl">
+              {isZh ? "全部商品" : "All Products"}
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground text-pretty sm:text-base">
+              {isZh
+                ? `${products.length} 件作品都能换成你自己的照片定制 —— 选一款,上传照片,就能做成你的。`
+                : `All ${products.length} pieces can be customized with your own photo — pick one and make it yours.`}
+            </p>
+          </div>
+        </div>
+      </section>
+      <ShopGrid
+        locale={isZh ? "zh" : "en"}
+        products={products}
+        sectionId="all"
+        syncUrl
+      />
       <CommunityWall cases={showcaseCases} />
     </>
   );

@@ -30,9 +30,11 @@
  */
 
 import { X } from "lucide-react";
+import * as React from "react";
 
 import { useShopFilter } from "@/features/storefront/hooks/use-shop-filter";
 import type { StorefrontProduct } from "@/features/storefront/types";
+import { usePathname, useRouter } from "@/i18n/routing";
 
 import { OCCASIONS } from "./occasion-data";
 import { ProductCard } from "./product-card";
@@ -41,15 +43,34 @@ import { WJP_SERIES } from "./wjp-store-data";
 export function ShopGrid({
   locale,
   products,
+  sectionId = "works",
+  syncUrl = false,
 }: {
   locale: "zh" | "en";
   products: StorefrontProduct[];
+  /** section 的锚点 id —— 首页是 `works`,`/products` 用 `all` */
+  sectionId?: string;
+  /** 是否把筛选写进 URL(只在 `/products` 开,首页筛选不改地址栏) */
+  syncUrl?: boolean;
 }) {
   const isZh = locale === "zh";
   const series = useShopFilter((s) => s.series);
   const occasion = useShopFilter((s) => s.occasion);
   const selectSeries = useShopFilter((s) => s.selectSeries);
   const clearOccasion = useShopFilter((s) => s.clearOccasion);
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const updateUrl = React.useCallback(
+    (nextSeries: string, nextOccasion: string | null) => {
+      if (!syncUrl) return;
+      const query: Record<string, string> = {};
+      if (nextSeries !== "all") query.series = nextSeries;
+      if (nextOccasion) query.occasion = nextOccasion;
+      router.replace({ pathname, query }, { scroll: false });
+    },
+    [pathname, router, syncUrl]
+  );
 
   const occasionDef = occasion
     ? (OCCASIONS.find((o) => o.id === occasion) ?? null)
@@ -78,7 +99,7 @@ export function ShopGrid({
     // 落这儿的是 hero 的「看全部商品」按钮(`store-hero.tsx` 的 `href="#works"`)。
     // footer 的「全部作品」落的也是 `/products`。
     <section
-      id="works"
+      id={sectionId}
       className="scroll-mt-16 bg-background py-12 sm:py-16 lg:py-24"
     >
       <div className="atelier-container">
@@ -103,7 +124,10 @@ export function ShopGrid({
               <button
                 key={c.id}
                 type="button"
-                onClick={() => selectSeries(c.id)}
+                onClick={() => {
+                  selectSeries(c.id);
+                  updateUrl(c.id, occasion);
+                }}
                 aria-pressed={series === c.id}
                 className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
                   series === c.id
@@ -122,7 +146,10 @@ export function ShopGrid({
           <div className="mb-7 flex items-center gap-3">
             <button
               type="button"
-              onClick={clearOccasion}
+              onClick={() => {
+                clearOccasion();
+                updateUrl(series, null);
+              }}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
             >
               {isZh ? "场合" : "Occasion"}:{" "}

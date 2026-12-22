@@ -583,7 +583,7 @@ function buildTypeLabel(code: ProductTypeCode, lang: "zh" | "en"): string {
 /**
  * 手办商品的风格清单(2026-12-22)
  *
- * 4 类型 × 2 画风 × 8 主题 = 64 个 —— 每个风格带**类型归属**
+ * 4 类型 × 2 画风 × 9 主题 = 72 个 —— 每个风格带**类型归属**
  * (`figureType`),前端按它把风格切成 4 组。
  *
  * ⚠️ 这里的**风格 id / maskId** 必须跟 DB `storefront_design.styles`

@@ -36,9 +36,16 @@ describe("figure-matrix —— 四个维度", () => {
     expect(FIGURE_KINDS.map((k) => k.code)).toEqual(["F", "H", "K"]);
   });
 
-  it("画风 2 个（写实 / Q版）× 主题 8 个", () => {
+  it("画风 2 个（写实 / Q版）× 主题 9 个（含中国古装）", () => {
     expect(FIGURE_ARTS.map((a) => a.code)).toEqual(["R", "C"]);
-    expect(FIGURE_THEMES.length).toBe(8);
+    expect(FIGURE_THEMES.length).toBe(9);
+    expect(FIGURE_THEMES.map((t) => t.zh)).toContain("中国古装");
+    expect(FIGURE_THEMES.find((t) => t.key === "chinese_ancient")).toEqual({
+      key: "chinese_ancient",
+      code: "A",
+      zh: "中国古装",
+      en: "Ancient Chinese",
+    });
   });
 
   it("类型 4 个，用户点名的三个排前面，宠物排最后", () => {
@@ -65,6 +72,9 @@ describe("figure-matrix —— 四个维度", () => {
     expect(
       figureMatrixCode("keychain_figure", "realistic", "funny", "human_pet")
     ).toBe("KRFP");
+    expect(
+      figureMatrixCode("full_figure", "realistic", "chinese_ancient", "single")
+    ).toBe("FRAS");
   });
 
   it("效果模板 id / 风格 id 纯代码推导（mock 与 DB 完全一致）", () => {
@@ -73,30 +83,30 @@ describe("figure-matrix —— 四个维度", () => {
   });
 });
 
-describe("figure-matrix —— 每个款式 64 个风格", () => {
-  it("4 类型 × 2 画风 × 8 主题 = 64", () => {
+describe("figure-matrix —— 每个款式 72 个风格", () => {
+  it("4 类型 × 2 画风 × 9 主题 = 72", () => {
     for (const kind of FIGURE_KINDS) {
       const styles = buildFigureStyles(kind.key);
-      expect(styles.length).toBe(64);
-      expect(new Set(styles.map((s) => s.id)).size).toBe(64);
-      expect(new Set(styles.map((s) => s.maskId)).size).toBe(64);
+      expect(styles.length).toBe(72);
+      expect(new Set(styles.map((s) => s.id)).size).toBe(72);
+      expect(new Set(styles.map((s) => s.maskId)).size).toBe(72);
     }
   });
 
-  it("每个风格都带类型归属，且每个类型 16 个", () => {
+  it("每个风格都带类型归属，且每个类型 18 个", () => {
     const styles = buildFigureStyles("full_figure");
     for (const type of FIGURE_TYPES) {
       const inType = styles.filter((s) => s.figureType === type.key);
-      expect(inType.length).toBe(16);
+      expect(inType.length).toBe(18);
     }
   });
 
-  it("三个款式的风格 id 互不重叠（192 个全局唯一）", () => {
+  it("三个款式的风格 id 互不重叠（216 个全局唯一）", () => {
     const all = FIGURE_KINDS.flatMap((k) =>
       buildFigureStyles(k.key).map((s) => s.id)
     );
-    expect(all.length).toBe(192);
-    expect(new Set(all).size).toBe(192);
+    expect(all.length).toBe(216);
+    expect(new Set(all).size).toBe(216);
   });
 });
 
@@ -115,7 +125,7 @@ describe("figure-matrix —— 类型分组", () => {
   it("filterStylesByType 按类型过滤", () => {
     const styles = buildFigureStyles("full_figure");
     const couple = filterStylesByType(styles, "couple");
-    expect(couple.length).toBe(16);
+    expect(couple.length).toBe(18);
     expect(couple.every((s) => s.figureType === "couple")).toBe(true);
   });
 
@@ -168,7 +178,7 @@ describe("商城目录 —— 手办是 3 个商品，类型在商品内", () =>
     }
   });
 
-  it("每个手办商品都带 4 个类型选择项 + 64 个风格", () => {
+  it("每个手办商品都带 4 个类型选择项 + 72 个风格", () => {
     for (const product of figures) {
       expect(product.figureTypes?.map((t) => t.key)).toEqual([
         "single",
@@ -176,7 +186,7 @@ describe("商城目录 —— 手办是 3 个商品，类型在商品内", () =>
         "human_pet",
         "pet_only",
       ]);
-      expect(product.aiStyles.length).toBe(64);
+      expect(product.aiStyles.length).toBe(72);
     }
   });
 
@@ -277,6 +287,11 @@ describe("figure-matrix —— 风格 / 款式 两层", () => {
       theme: "birthday",
       type: "couple",
     });
+    expect(parseFigureStyleAxes("sty_mx_KRAS")).toEqual({
+      art: "realistic",
+      theme: "chinese_ancient",
+      type: "single",
+    });
   });
 
   it("解不出来的 id（老的字典风格）返回 null，不会炸", () => {
@@ -285,19 +300,20 @@ describe("figure-matrix —— 风格 / 款式 两层", () => {
     expect(parseFigureStyleAxes("")).toBeNull();
   });
 
-  it("两层可选项 = 2 种风格 × 8 款款式", () => {
+  it("两层可选项 = 2 种风格 × 9 款款式", () => {
     const axes = figureAxisOptions(full.aiStyles);
     expect(axes.arts.map((a) => a.key)).toEqual(["realistic", "chibi"]);
     expect(axes.arts.map((a) => a.name)).toEqual(["写实", "Q版"]);
-    expect(axes.themes.length).toBe(8);
+    expect(axes.themes.length).toBe(9);
     expect(axes.themes.map((t) => t.name)).toContain("生日");
+    expect(axes.themes.map((t) => t.name)).toContain("中国古装");
   });
 
   it("按类型过滤后，两层选项仍然是全的（矩阵是完整的）", () => {
     for (const type of FIGURE_TYPES) {
       const axes = figureAxisOptions(full.aiStyles, type.key);
       expect(axes.arts.length).toBe(2);
-      expect(axes.themes.length).toBe(8);
+      expect(axes.themes.length).toBe(9);
     }
   });
 
@@ -322,7 +338,7 @@ describe("figure-matrix —— 风格 / 款式 两层", () => {
     }
   });
 
-  it("两层合起来刚好覆盖 64 个风格，一个不多一个不少", () => {
+  it("两层合起来刚好覆盖 72 个风格，一个不多一个不少", () => {
     const seen = new Set<string>();
     for (const type of FIGURE_TYPES) {
       for (const art of FIGURE_ARTS) {
@@ -336,7 +352,7 @@ describe("figure-matrix —— 风格 / 款式 两层", () => {
         }
       }
     }
-    expect(seen.size).toBe(64);
+    expect(seen.size).toBe(72);
   });
 
   it("没有风格 / 款式两层的商品（钥匙扣 / 冰箱贴）不受影响", () => {
