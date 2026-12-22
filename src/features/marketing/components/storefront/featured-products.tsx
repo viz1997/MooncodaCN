@@ -32,12 +32,14 @@
  * 都不算**。
  */
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import * as React from "react";
 
 import { useShopFilter } from "@/features/storefront/hooks/use-shop-filter";
 import type { StorefrontProduct } from "@/features/storefront/types";
+import { usePathname, useRouter } from "@/i18n/routing";
 
+import { OCCASIONS } from "./occasion-data";
 import { ProductCard } from "./product-card";
 import { WJP_SERIES } from "./wjp-store-data";
 
@@ -52,13 +54,39 @@ export function FeaturedProducts({
 }) {
   const isZh = locale === "zh";
   const series = useShopFilter((s) => s.series);
+  const occasion = useShopFilter((s) => s.occasion);
   const selectSeries = useShopFilter((s) => s.selectSeries);
+  const clearOccasion = useShopFilter((s) => s.clearOccasion);
+  const router = useRouter();
+  const pathname = usePathname();
   const railRef = React.useRef<HTMLDivElement>(null);
   const [atStart, setAtStart] = React.useState(true);
   const [atEnd, setAtEnd] = React.useState(false);
 
-  const shown: StorefrontProduct[] =
+  const occasionDef = occasion
+    ? (OCCASIONS.find((o) => o.id === occasion) ?? null)
+    : null;
+  const occasionHandles = new Set(occasionDef?.handles ?? []);
+
+  const bySeries =
     series === "all" ? products : products.filter((p) => p.seriesId === series);
+  const shown: StorefrontProduct[] = occasionDef
+    ? bySeries.filter((p) => occasionHandles.has(p.handle))
+    : bySeries;
+
+  /**
+   * 把筛选写进 URL(`/products?series=…&occasion=…`)—— 可分享 / 可刷新还原。
+   * 改了 chip 之后 URL 跟着变,不然刷新会回到进来时带的那组参数。
+   */
+  const updateUrl = React.useCallback(
+    (nextSeries: string, nextOccasion: string | null) => {
+      const query: Record<string, string> = {};
+      if (nextSeries !== "all") query.series = nextSeries;
+      if (nextOccasion) query.occasion = nextOccasion;
+      router.replace({ pathname, query }, { scroll: false });
+    },
+    [pathname, router]
+  );
 
   // 滚动位置 → 两端按钮的禁用态
   const syncEdges = React.useCallback(() => {
@@ -69,12 +97,12 @@ export function FeaturedProducts({
   }, []);
 
   // 换筛选后卡片数量变、rail 的 scrollWidth 跟着变,atStart / atEnd 必须重算,
-  // 否则「下一屏」按钮会带着上一轮的禁用态。effect 体内读不到 series,biome
-  // 判它多余,属误报 —— 所以必须显式列入依赖。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 见上,series 是必要的
+  // 否则「下一屏」按钮会带着上一轮的禁用态。effect 体内读不到 series/occasion,
+  // biome 判它多余,属误报 —— 所以必须显式列入依赖。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 见上,series/occasion 是必要的
   React.useEffect(() => {
     syncEdges();
-  }, [syncEdges, series]);
+  }, [syncEdges, series, occasion]);
 
   const nudge = (dir: 1 | -1) => {
     const el = railRef.current;
@@ -146,7 +174,10 @@ export function FeaturedProducts({
             <button
               key={c.id}
               type="button"
-              onClick={() => selectSeries(c.id)}
+              onClick={() => {
+                selectSeries(c.id);
+                updateUrl(c.id, occasion);
+              }}
               aria-pressed={series === c.id}
               className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
                 series === c.id
@@ -157,6 +188,20 @@ export function FeaturedProducts({
               {c.label}
             </button>
           ))}
+          {occasionDef ? (
+            <button
+              type="button"
+              onClick={() => {
+                clearOccasion();
+                updateUrl(series, null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
+            >
+              {isZh ? "场合" : "Occasion"}:{" "}
+              {isZh ? occasionDef.label : occasionDef.labelEn}
+              <X className="size-3" />
+            </button>
+          ) : null}
           <span className="ml-1 text-xs text-muted-foreground tabular-nums">
             {shown.length}
           </span>

@@ -6,9 +6,11 @@ import { CraftStory } from "@/features/marketing/components/storefront/craft-sto
 import { FeaturedProducts } from "@/features/marketing/components/storefront/featured-products";
 import { HowItWorks } from "@/features/marketing/components/storefront/how-it-works";
 import { SeriesShowcase } from "@/features/marketing/components/storefront/series-showcase";
+import { ShopFilterSync } from "@/features/marketing/components/storefront/shop-filter-sync";
 import { StoreHero } from "@/features/marketing/components/storefront/store-hero";
 import { getShowcaseCases } from "@/features/showcase/lib/showcase-catalog";
 import { getStorefrontProducts } from "@/features/storefront/lib/storefront-catalog";
+import { parseStorefrontFilters } from "@/features/storefront/lib/storefront-filters";
 
 /**
  * 这一页**不能静态预渲染** —— 价必须是当下的。
@@ -76,11 +78,19 @@ export async function generateMetadata({
 
 export default async function MarketingProductsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{
+    series?: string | string[];
+    occasion?: string | string[];
+  }>;
 }) {
-  const { locale } = await params;
+  const [{ locale }, rawSearch] = await Promise.all([params, searchParams]);
   const isZh = locale === "zh";
+
+  // URL 筛选参数(`?series=s_figure` / `?occasion=birthday`)—— 认不出来的忽略
+  const filters = parseStorefrontFilters(rawSearch);
 
   // 商品(价来自 DB)—— 服务端取一次,传给三个客户端组件。
   // `getStorefrontProducts()` 内部有 `await connection()`,所以这一页
@@ -93,6 +103,7 @@ export default async function MarketingProductsPage({
 
   return (
     <>
+      <ShopFilterSync series={filters.series} occasion={filters.occasion} />
       <BreadcrumbJsonLd
         items={[
           { name: isZh ? "首页" : "Home", url: `/${locale}` },

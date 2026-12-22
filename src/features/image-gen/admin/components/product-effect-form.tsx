@@ -391,7 +391,7 @@ export function ProductEffectForm({
             value={theme}
             onChange={(v) => setTheme(v)}
             options={PRODUCT_THEME_OPTIONS}
-            placeholder="普通"
+            placeholder="常规"
           />
         </Form.Item>
         <Form.Item label="类型">

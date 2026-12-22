@@ -60,7 +60,7 @@ export type FigureArtDef = (typeof FIGURE_ARTS)[number];
 
 /** 主题 —— 8 个大主题 */
 export const FIGURE_THEMES = [
-  { key: "normal", code: "N", zh: "普通", en: "Normal" },
+  { key: "normal", code: "N", zh: "常规", en: "Normal" },
   { key: "birthday", code: "B", zh: "生日", en: "Birthday" },
   { key: "career", code: "J", zh: "职业", en: "Career" },
   { key: "graduation", code: "G", zh: "毕业", en: "Graduation" },
@@ -208,7 +208,7 @@ export function buildFigureStyles(kind: FigureKindKey): FigureStyleEntry[] {
  * 用户要在里面「找」自己要的组合 ⇒ 改成两层选择器:
  *
  * - **风格** = 画风(写实 / Q版) —— 2 个
- * - **款式** = 主题(普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪) —— 8 个
+ * - **款式** = 主题(常规 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞 / 搞怪) —— 8 个
  *
  * 加上商品内的**类型**(单人 / 双人 / 一人一宠 / 宠物)三层一起定位到唯一的
  * 效果模板(`MASK_MX_<4位码>`) ⇒ **不需要新写任何 AI 风格/提示词**,

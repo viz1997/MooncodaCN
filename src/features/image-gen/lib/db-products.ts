@@ -73,7 +73,7 @@ export interface AdminProduct {
   styleKind: ProductStyleKind | "";
   /** 画风（写实 / Q版）；空串 = 未设置 */
   artStyle: ProductArtStyle | "";
-  /** 主题（普通 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪） */
+  /** 主题（常规 / 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪） */
   theme: ProductTheme;
   /** 构图类型（单人 / 双人 / 人宠） */
   composition: ProductComposition;
@@ -310,7 +310,7 @@ export interface ProductInput {
   styleKind?: ProductStyleKind | "" | undefined;
   /** 画风（写实 / Q版）；空串 = 未设置 */
   artStyle?: ProductArtStyle | "" | undefined;
-  /** 主题（普通 / 生日 / …） */
+  /** 主题（常规 / 生日 / …） */
   theme?: ProductTheme | undefined;
   /** 构图类型（单人 / 双人 / 人宠） */
   composition?: ProductComposition | undefined;

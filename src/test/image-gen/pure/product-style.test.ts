@@ -76,9 +76,9 @@ describe("product-style —— 字典与标签", () => {
     ]);
   });
 
-  it("主题含普通（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪", () => {
+  it("主题含常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪", () => {
     expect(PRODUCT_THEME_OPTIONS.map((o) => o.label)).toEqual([
-      "普通",
+      "常规",
       "生日",
       "职业",
       "毕业",
@@ -157,7 +157,7 @@ describe("productFormSchema —— admin action 的 zod 校验", () => {
     coverUrl: "",
   };
 
-  it("缺省时四个维度取默认值（主题=普通 / 类型=单人 / 款式与画风=未设置）", () => {
+  it("缺省时四个维度取默认值（主题=常规 / 类型=单人 / 款式与画风=未设置）", () => {
     const parsed = productFormSchema.parse(minimal);
     expect(parsed.styleKind).toBe("");
     expect(parsed.artStyle).toBe("");

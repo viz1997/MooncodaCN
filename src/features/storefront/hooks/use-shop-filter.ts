@@ -50,6 +50,15 @@ interface ShopFilterState {
   clearOccasion: () => void;
   /** 两条轴都清掉 —— 「全部商品」入口 */
   resetAll: () => void;
+  /**
+   * 一次性设置两条轴(给 `/products?series=…&occasion=…` 用)
+   *
+   * `series` 传 null ⇒ `"all"`;`occasion` 传 null ⇒ 清掉场合。
+   */
+  applyFilter: (filter: {
+    series?: string | null;
+    occasion?: string | null;
+  }) => void;
 }
 
 export const useShopFilter = create<ShopFilterState>((set) => ({
@@ -69,4 +78,10 @@ export const useShopFilter = create<ShopFilterState>((set) => ({
   clearOccasion: () => set({ occasion: null }),
 
   resetAll: () => set({ series: "all", occasion: null }),
+
+  applyFilter: (filter) =>
+    set({
+      series: filter.series ?? "all",
+      occasion: filter.occasion ?? null,
+    }),
 }));

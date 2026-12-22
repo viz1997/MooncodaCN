@@ -82,7 +82,7 @@ const ART_DEFS = [
 type ArtKey = (typeof ART_DEFS)[number]["key"];
 
 const THEME_DEFS = [
-  { key: "normal", zh: "普通", en: "Normal", code: "N" },
+  { key: "normal", zh: "常规", en: "Normal", code: "N" },
   { key: "birthday", zh: "生日", en: "Birthday", code: "B" },
   { key: "career", zh: "职业", en: "Career", code: "J" },
   { key: "graduation", zh: "毕业", en: "Graduation", code: "G" },

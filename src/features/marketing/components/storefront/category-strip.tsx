@@ -35,6 +35,7 @@ import {
   resolveSeriesFromPrices,
 } from "@/features/storefront/lib/series-pricing";
 import type { StorefrontProduct } from "@/features/storefront/types";
+import { Link } from "@/i18n/routing";
 import { formatCents } from "@/lib/money";
 
 import { WJP_SERIES } from "./wjp-store-data";
@@ -68,7 +69,6 @@ export function CategoryStrip({
 }) {
   const isZh = locale === "zh";
   const series = useShopFilter((s) => s.series);
-  const selectSeries = useShopFilter((s) => s.selectSeries);
   const resetAll = useShopFilter((s) => s.resetAll);
 
   const preview = useMemo(
@@ -87,14 +87,6 @@ export function CategoryStrip({
       .getElementById(SHOP_ANCHOR)
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
-
-  const pick = useCallback(
-    (id: string) => {
-      selectSeries(id);
-      scrollToShop();
-    },
-    [selectSeries, scrollToShop]
-  );
 
   // 「全部商品」= 两条轴都清掉 —— 场合筛选是从网格下面的色带带过来的,
   // 只清品类的话点「全部」还是只看到 3 件。
@@ -164,11 +156,9 @@ export function CategoryStrip({
           </button>
 
           {WJP_SERIES.map((s) => (
-            <button
+            <Link
               key={s.id}
-              type="button"
-              onClick={() => pick(s.id)}
-              aria-pressed={series === s.id}
+              href={`/products?series=${encodeURIComponent(s.id)}#all`}
               className={`group overflow-hidden rounded-lg border text-left transition-colors ${
                 series === s.id
                   ? "border-[var(--accent)]"
@@ -197,7 +187,7 @@ export function CategoryStrip({
                   {isZh ? `${s.count} 款` : `${s.count} designs`}
                 </span>
               </span>
-            </button>
+            </Link>
           ))}
         </div>
       </div>

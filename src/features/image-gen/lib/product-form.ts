@@ -58,7 +58,7 @@ export const productFormSchema = z.object({
   styleKind: z.enum(PRODUCT_STYLE_KIND_VALUES).or(z.literal("")).default(""),
   /** 画风（2026-12-21）：写实 / Q版；空串 = 未设置 */
   artStyle: z.enum(PRODUCT_ART_STYLE_VALUES).or(z.literal("")).default(""),
-  /** 主题（2026-12-21）：普通（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 */
+  /** 主题（2026-12-21）：常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 */
   theme: z.enum(PRODUCT_THEME_VALUES).default("normal"),
   /** 构图类型（2026-12-21）：单人（默认）/ 双人 / 人宠 */
   composition: z.enum(PRODUCT_COMPOSITION_VALUES).default("single"),
@@ -92,7 +92,7 @@ export interface ProductFormValues {
   styleKind: ProductStyleKind | "";
   /** 画风（写实 / Q版）；"" = 未设置 */
   artStyle: ProductArtStyle | "";
-  /** 主题（普通 / 生日 / …） */
+  /** 主题（常规 / 生日 / …） */
   theme: ProductTheme;
   /** 构图类型（单人 / 双人 / 人宠） */
   composition: ProductComposition;

@@ -199,18 +199,7 @@ export const PRODUCT_ACCESSORY_VARIANTS: readonly ProductAccessoryVariant[] = [
     appliesToSizesCm: [],
   },
 
-  // ── M + stand:3 种 ──
-  {
-    productTypeCode: "M",
-    accessoryCode: "stand",
-    variantCode: "stand_magnetic",
-    name: "磁性底座",
-    nameEn: "Magnetic",
-    swatch: null,
-    priceDeltaCents: 500, // +¥5
-    sortOrder: 10,
-    appliesToSizesCm: [],
-  },
+  // ── M + stand:2 种(磁性底座 2026-12-22 去掉)──
   {
     productTypeCode: "M",
     accessoryCode: "stand",
@@ -269,20 +258,9 @@ export const PRODUCT_ACCESSORY_VARIANTS: readonly ProductAccessoryVariant[] = [
     appliesToSizesCm: [8],
   },
 
-  // ── H + stand：3 种（2026-12-22，半身胸像，与 M 同价）──
+  // ── H + stand：2 种（2026-12-22，半身胸像，与 M 同价；磁性底座已去掉）──
   // ⚠️ variantCode 必须全局唯一（商城按 acc_<variantCode> 查加价），
   // 所以 H 用 `h_` 前缀，不能复用 M 的 stand_* / glass_*。
-  {
-    productTypeCode: "H",
-    accessoryCode: "stand",
-    variantCode: "h_stand_magnetic",
-    name: "磁性底座",
-    nameEn: "Magnetic",
-    swatch: null,
-    priceDeltaCents: 500, // +¥5
-    sortOrder: 10,
-    appliesToSizesCm: [],
-  },
   {
     productTypeCode: "H",
     accessoryCode: "stand",

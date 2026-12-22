@@ -30,6 +30,10 @@
  *  - 刻字输入框按 product.canEngrave 开合(手办 / 冰箱贴不刻字)
  *  - 数量 / 单价 / 合计 / CTA 收进底部固定条,规格区独立滚动
  *
+ * ── 2026-12-22 尺寸移回规格步骤 ──────────────────────────────────────
+ * 第 2 步改名「风格」并去掉尺寸选择与「当前组合」卡片;尺寸选择放进
+ * 第 3 步「规格」。规格步骤顶部仍保留风格摘要 + 「修改」回跳第 2 步。
+ *
  * ── 2026-11-02 尺寸与风格前置 ──────────────────────────────────────
  * 用户诉求:「上传图片后选择尺寸和风格,风格不应该和原图放在一起」。
  *
@@ -172,7 +176,7 @@ interface PricingResponse {
 
 const STEPS: { id: Phase; label: string; num: string }[] = [
   { id: "upload", label: "上传", num: "01" },
-  { id: "style", label: "尺寸与风格", num: "02" },
+  { id: "style", label: "风格", num: "02" },
   { id: "configure", label: "规格", num: "03" },
   { id: "review", label: "确认", num: "04" },
 ];
@@ -737,7 +741,8 @@ export function CustomWorkshop() {
           // 非 JSON（504/502 的 HTML 页）或 5xx —— 本轮当没问到，下一轮继续；
           // 以前 await res.json() 直接抛 Unexpected token '<' 把轮询打断
           if (!pollData) {
-            if (pollRes.status === 401) throw new Error("登录状态已失效，请重新登录");
+            if (pollRes.status === 401)
+              throw new Error("登录状态已失效，请重新登录");
             continue;
           }
           if (pollData.status === "completed" && pollData.previewImageUrl) {
@@ -954,8 +959,8 @@ export function CustomWorkshop() {
                     type="button"
                     onClick={() => {
                       if (active || !reachable) return;
-                      // 只允许往回点;往前只放行到「尺寸与风格」——
-                      // 第 1 步已经有图了就能直接跳过去选尺寸和风格
+                      // 只允许往回点;往前只放行到「风格」——
+                      // 第 1 步已经有图了就能直接跳过去选风格
                       const idx = STEPS.findIndex((x) => x.id === phase);
                       if (idx > i || s.id === "style") setPhase(s.id);
                     }}
@@ -1086,43 +1091,6 @@ export function CustomWorkshop() {
                 </Button>
               </div>
 
-              {/* ---------- 尺寸 ---------- */}
-              {/* 尺寸从第 3 步搬上来 —— 上传完最想先定的是尺寸 */}
-              <div>
-                <SpecLabel>尺寸</SpecLabel>
-                <div className="flex flex-wrap gap-2">
-                  {product.sizes.map((size) => {
-                    const active = selectedSizeId === size.id;
-                    return (
-                      <button
-                        key={size.id}
-                        type="button"
-                        onClick={() => setSelectedSizeId(size.id)}
-                        aria-pressed={active}
-                        className={`min-w-[4.5rem] px-3 py-2 rounded-sm border text-sm transition-colors ${
-                          active
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border hover:border-foreground/40"
-                        }`}
-                      >
-                        <span className="block font-medium leading-tight">
-                          {size.cm}cm
-                        </span>
-                        <span
-                          className={`block text-[10px] leading-tight mt-0.5 ${
-                            active
-                              ? "text-background/70"
-                              : "text-muted-foreground"
-                          }`}
-                        >
-                          {formatInches(size.cm)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
               {/* 类型不再单独当商品 —— 手办商品里给一个下拉让用户选
                   「单人 / 双人 / 一人一宠」,切类型即换一组风格。 */}
@@ -1232,15 +1200,6 @@ export function CustomWorkshop() {
                         })}
                       </div>
                     </div>
-                    {/* 当前组合 —— 类型 × 风格 × 款式 */}
-                    <div className="p-3 rounded-sm border border-border/60 bg-secondary/40">
-                      <p className="text-[11px] text-muted-foreground">
-                        当前组合
-                      </p>
-                      <p className="text-sm font-medium mt-1">
-                        {aiStyle?.name ?? "—"}
-                      </p>
-                    </div>
                   </div>
                 ) : (
                   /* 点风格**只选中**,不发请求 —— 底栏 CTA 统一提交。
@@ -1330,15 +1289,44 @@ export function CustomWorkshop() {
 
                 {/* 右:规格 */}
                 <div className="space-y-5">
-                  {/* 尺寸和风格在第 2 步就选好了 —— 这儿只做摘要 + 改回去的入口 */}
-                  <div className="flex items-center gap-3 flex-wrap rounded-sm border border-border bg-secondary/30 px-3.5 py-3">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-muted-foreground">尺寸</span>
-                      <span className="font-medium">
-                        {formatSizeWithInches(selectedSizeCm)}
-                      </span>
+                  {/* 尺寸 —— 2026-12-22:从第 2 步搬进规格步骤 */}
+                  <div>
+                    <SpecLabel>尺寸</SpecLabel>
+                    <div className="flex flex-wrap gap-2">
+                      {product.sizes.map((size) => {
+                        const active = selectedSizeId === size.id;
+                        return (
+                          <button
+                            key={size.id}
+                            type="button"
+                            onClick={() => setSelectedSizeId(size.id)}
+                            aria-pressed={active}
+                            className={`min-w-[4.5rem] px-3 py-2 rounded-sm border text-sm transition-colors ${
+                              active
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border hover:border-foreground/40"
+                            }`}
+                          >
+                            <span className="block font-medium leading-tight">
+                              {size.cm}cm
+                            </span>
+                            <span
+                              className={`block text-[10px] leading-tight mt-0.5 ${
+                                active
+                                  ? "text-background/70"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {formatInches(size.cm)}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                    <span className="h-4 w-px bg-border" aria-hidden />
+                  </div>
+
+                  {/* 风格摘要 —— 改风格回第 2 步 */}
+                  <div className="flex items-center gap-3 flex-wrap rounded-sm border border-border bg-secondary/30 px-3.5 py-3">
                     <div className="flex items-center gap-2 text-sm">
                       <span className="text-muted-foreground">风格</span>
                       <span className="font-medium">{aiStyle?.name}</span>

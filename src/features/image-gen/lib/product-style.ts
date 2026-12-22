@@ -30,7 +30,7 @@ export const PRODUCT_STYLE_KIND_VALUES = [
 /** 画风 code：写实 / Q版 */
 export const PRODUCT_ART_STYLE_VALUES = ["realistic", "chibi"] as const;
 
-/** 主题 code：普通（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 */
+/** 主题 code：常规（默认）/ 生日 / 职业 / 毕业 / 婚礼 / 新年 / 圣诞节 / 搞怪 */
 export const PRODUCT_THEME_VALUES = [
   "normal",
   "birthday",
@@ -78,7 +78,7 @@ export const PRODUCT_ART_STYLE_OPTIONS: ProductStyleOption[] = [
 
 /** 主题下拉选项 */
 export const PRODUCT_THEME_OPTIONS: ProductStyleOption[] = [
-  { value: "normal", label: "普通" },
+  { value: "normal", label: "常规" },
   { value: "birthday", label: "生日" },
   { value: "career", label: "职业" },
   { value: "graduation", label: "毕业" },
@@ -100,7 +100,7 @@ export const PRODUCT_COMPOSITION_OPTIONS: ProductStyleOption[] = [
 export const DEFAULT_PRODUCT_STYLE_KIND = "";
 /** 画风默认值 —— 空串 =「未设置」 */
 export const DEFAULT_PRODUCT_ART_STYLE = "";
-/** 主题默认值 —— 普通 */
+/** 主题默认值 —— 常规 */
 export const DEFAULT_PRODUCT_THEME = "normal";
 /** 构图默认值 —— 单人 */
 export const DEFAULT_PRODUCT_COMPOSITION = "single";
@@ -145,7 +145,7 @@ export function productCompositionLabel(
  * 商品的「风格摘要」—— 列表卡片上的一行小字
  *
  * 没配的维度直接跳过（不显示「未设置」四个字，噪音大）。
- * 主题/构图的默认值（普通 / 单人）也不占位。
+ * 主题/构图的默认值（常规 / 单人）也不占位。
  * 一个都没配 → 返回空串，调用方据此不渲染这一行。
  */
 export function productStyleSummary(product: {
@@ -160,7 +160,7 @@ export function productStyleSummary(product: {
   const art = productArtStyleLabel(product.artStyle);
   if (art) parts.push(art);
   const theme = productThemeLabel(product.theme);
-  if (theme && theme !== "普通") parts.push(theme);
+  if (theme && theme !== "常规") parts.push(theme);
   const composition = productCompositionLabel(product.composition);
   if (composition && composition !== "单人") parts.push(composition);
   return parts.join(" · ");
@@ -175,7 +175,7 @@ export interface ProductStyleTag {
   /** 维度值的中文（全身手办 / 写实 / 生日 / 双人 …） */
   value: string;
   /**
-   * 是不是默认值（主题=普通 / 类型=单人）
+   * 是不是默认值（主题=常规 / 类型=单人）
    *
    * 默认值照样显示 —— 但用弱一点的颜色，别跟运营特意配的值混在一起。
    */
@@ -191,11 +191,11 @@ export interface ProductStyleTag {
  * - `productStyleTags`：**逐个维度带名字的标签**（给宽的地方用）
  *
  * 两者都不显示「未设置」—— 没配就是没配，写出来只是噪音。
- * 但主题/类型的默认值要显示（普通 / 单人），否则运营会以为这俩没得选。
+ * 但主题/类型的默认值要显示（常规 / 单人），否则运营会以为这俩没得选。
  */
 
 /** 主题默认值的**中文**标签（用于判断「是不是默认值」） */
-const DEFAULT_PRODUCT_THEME_LABEL = "普通";
+const DEFAULT_PRODUCT_THEME_LABEL = "常规";
 /** 类型默认值的**中文**标签 */
 const DEFAULT_PRODUCT_COMPOSITION_LABEL = "单人";
 

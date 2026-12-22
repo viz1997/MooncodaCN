@@ -19,9 +19,9 @@ import { WJP_SERIES } from "./wjp-store-data";
  * 锚点说明:每张卡的 `id={s.handle}`(#keychain / #figure / #magnet)是
  * header 移动端「按形态」二级列表的落点,不能删。
  *
- * 链接说明:原来链 `/products?s=${handle}`,但 `/products` 的 page.tsx 从来
- * 不读 searchParams —— 点了不会过滤。现改指 `/#all` 网格,品类信息以卡片上
- * 的色点呈现,不再假装能筛选。
+ * 链接说明:2026-12-22 起 `/products` 读 `?series=<id>` 并能筛好作品集网格
+ * (`ShopFilterSync`)⇒ 系列卡直接链 `/products?series=s_xxx#all`,点完落到
+ * 本页的「全部作品」并自动筛成该系列。
  *
  * ## `products` 从 props 来(2026-11-08)
  *
@@ -63,7 +63,7 @@ export function SeriesShowcase({
               className="group relative scroll-mt-20"
             >
               <Link
-                href="/#all"
+                href={`/products?series=${encodeURIComponent(s.id)}#all`}
                 className="flex items-center gap-4 p-3 rounded-lg bg-background border border-border/60 hover:border-[var(--primary)]/40 transition-colors"
               >
                 <img

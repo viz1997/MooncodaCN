@@ -10,10 +10,14 @@
  *
  * 现在商品目录只有一个 —— `ShopGrid`(#works)的 12 件网格,首屏就能看到
  * 价格和「同款定制」。这四段退成商场的**促销位**:一张海报图 + 场合名 +
- * 一句文案 + 一个 CTA,点 CTA 设场合筛选并滚回商品网格。
+ * 一句文案 + 一个 CTA。
  *
- * 场合仍然是首页的一条真实信息轴 —— 「送什么场合」是定制礼品最常见的
- * 入口 —— 只是不再用它重复陈列商品。
+ * ## 2026-12-22:整块可点,落到 `/products?occasion=…`
+ *
+ * 之前只有 CTA 是个 `<button>` —— 点完只设前端筛选并滚回首页网格,点海报/
+ * 标题没反应,也没有可分享的地址。现在整段是 `<Link>` 指到
+ * `/products?occasion=<id>#all`:`/products` 的 `ShopFilterSync` 会把
+ * 场合筛选同步进 `useShopFilter`,作品集网格自动筛成那 3 件。
  *
  * ## 版式
  *
@@ -24,13 +28,9 @@
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 
-import { useShopFilter } from "@/features/storefront/hooks/use-shop-filter";
+import { Link } from "@/i18n/routing";
 
-import type { Occasion } from "./occasion-data";
 import { OCCASIONS } from "./occasion-data";
-
-/** 商品网格的锚点 —— 场合筛选完滚回去 */
-const SHOP_ANCHOR = "works";
 
 /** 滚动入场 —— 与页面其余 section 同一套配方 */
 const reveal = (delay = 0) => ({
@@ -43,14 +43,6 @@ const reveal = (delay = 0) => ({
 
 export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
   const isZh = locale === "zh";
-  const selectOccasion = useShopFilter((s) => s.selectOccasion);
-
-  const goToShop = (occasion: Occasion) => {
-    selectOccasion(occasion.id);
-    document
-      .getElementById(SHOP_ANCHOR)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
 
   return (
     <div id="occasions">
@@ -63,7 +55,13 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
           style={{ backgroundColor: occasion.wash }}
           {...reveal(bandIndex * 0.02)}
         >
-          <div className="atelier-container grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+          <Link
+            href={`/products?occasion=${encodeURIComponent(occasion.id)}#all`}
+            aria-label={
+              isZh ? `查看${occasion.label}` : `View ${occasion.labelEn}`
+            }
+            className="atelier-container grid items-center gap-8 lg:grid-cols-12 lg:gap-10 group"
+          >
             {/* 海报 */}
             <div className="lg:col-span-5">
               <div className="overflow-hidden rounded-lg bg-muted/40">
@@ -87,18 +85,14 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
               <p className="mt-4 text-base text-foreground/65 leading-relaxed text-pretty max-w-xl">
                 {isZh ? occasion.tagline : occasion.taglineEn}
               </p>
-              <button
-                type="button"
-                onClick={() => goToShop(occasion)}
-                className="mt-7 inline-flex items-center gap-2 text-sm font-medium text-[var(--accent)] hover:opacity-80 transition-opacity group"
-              >
+              <span className="mt-7 inline-flex items-center gap-2 text-sm font-medium text-[var(--accent)] hover:opacity-80 transition-opacity">
                 {isZh
                   ? `看${occasion.label}的 ${occasion.handles.length} 款`
                   : `See the ${occasion.handles.length} ${occasion.labelEn.toLowerCase()} pieces`}
                 <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-              </button>
+              </span>
             </div>
-          </div>
+          </Link>
         </motion.section>
       ))}
     </div>

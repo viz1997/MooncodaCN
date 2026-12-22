@@ -843,12 +843,11 @@ export const BRAIDED_ROPE_COLORS: Array<{
   },
 ];
 
-/** M 手办 + 底座 3 种材质 mock(与 DB seed 一致) */
+/** M 手办 + 底座 2 种材质 mock(与 DB seed 一致;磁性底座 2026-12-22 去掉) */
 export const STAND_TYPES: Array<{
   code: string;
   name: { zh: string; en: string };
 }> = [
-  { code: "stand_magnetic", name: { zh: "磁性底座", en: "Magnetic" } },
   { code: "stand_wooden", name: { zh: "木质底座", en: "Wooden" } },
   { code: "stand_clear", name: { zh: "透明亚克力底座", en: "Clear Acrylic" } },
 ];
