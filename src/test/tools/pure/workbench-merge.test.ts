@@ -83,6 +83,7 @@ const SETTINGS_PANEL =
   "src/features/pricing/components/model-settings-panel.tsx";
 const CALCULATOR = "src/features/pricing/components/pricing-calculator.tsx";
 const BATCH_SECTION = "src/features/pricing/components/batch-mode-section.tsx";
+const INFO_DIALOGS = "src/features/pricing/components/pricing-info-dialogs.tsx";
 const SHARED = "src/features/pricing/components/shared.tsx";
 /** 打印工作台那一层 —— `PricingCalculator` 的唯一消费者 */
 const WEIGHT_TOOL =
@@ -532,6 +533,83 @@ describe("工作台 —— 三个模式标签(2026-11-14)", () => {
     const shared = read(SHARED);
     expect(shared).toContain("bg-zinc-950");
     expect(shared).not.toContain("bg-stone-");
+  });
+});
+
+describe("工作台 —— 批量模式与说明弹窗统一深色(2026-12-24)", () => {
+  it("批量区块的 Card / Slider / Switch / Tooltip / Badge 都显式覆盖成深色", () => {
+    const code = stripComments(read(BATCH_SECTION));
+
+    // 卡片与文字
+    expect(code).toContain('className="border-zinc-800 bg-zinc-900"');
+    expect(code).toContain("text-zinc-100");
+
+    // Slider:轨道 / 已选区间 / 滑块
+    expect(code).toContain("[&_[data-slot=slider-track]]:bg-zinc-800");
+    expect(code).toContain("[&_[data-slot=slider-range]]:bg-amber-500");
+    expect(code).toContain("[&_[data-slot=slider-thumb]]:border-amber-500");
+    expect(code).toContain("[&_[data-slot=slider-thumb]]:bg-zinc-100");
+
+    // Switch
+    expect(code).toContain("data-[state=checked]:bg-amber-500");
+    expect(code).toContain("data-[state=unchecked]:bg-zinc-700");
+    expect(code).toContain("[&_[data-slot=switch-thumb]]:bg-zinc-100");
+
+    // Tooltip 的箭头(svg)默认是 primary 色,必须一起覆盖
+    expect(code).toContain("[&>svg]:bg-zinc-900");
+    expect(code).toContain("[&>svg]:fill-zinc-900");
+
+    // 状态徽章深色配色
+    expect(code).toContain(
+      'done: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"'
+    );
+    expect(code).toContain(
+      'error: "bg-red-500/15 text-red-300 border-red-500/30"'
+    );
+
+    // 不留浅色 token
+    expect(code).not.toContain("stone-");
+    expect(code).not.toContain("bg-white");
+  });
+
+  it("三个说明弹窗的 DialogContent 是深色的,不留浅色 stone", () => {
+    const code = stripComments(read(INFO_DIALOGS));
+
+    expect(code).toContain("DialogContent");
+    expect(code).toContain("border-zinc-800 bg-zinc-950 text-zinc-100");
+    expect(code).toContain("border-zinc-800 bg-zinc-900");
+    expect(code).toContain("text-amber-400");
+    expect(code).not.toContain("stone-");
+    expect(code).not.toContain("bg-white");
+  });
+
+  it("工作台外壳 / 顶栏 / 页脚(showChrome)与页脚提示都是深色", () => {
+    const code = stripComments(read(CALCULATOR));
+
+    expect(code).toContain('className="bg-zinc-950 text-zinc-100 min-h-full"');
+
+    const headerStart = code.indexOf("<header");
+    const headerEnd = code.indexOf("</header>", headerStart);
+    expect(headerStart).toBeGreaterThan(-1);
+    expect(headerEnd).toBeGreaterThan(headerStart);
+    const header = code.slice(headerStart, headerEnd);
+    expect(header).toContain("bg-zinc-950/80");
+    expect(header).toContain("border-zinc-800");
+
+    // showChrome={false} 时单独摆的「本地浏览器完成」提示也要深色
+    const taglineStart = code.indexOf("{!showChrome && (");
+    expect(taglineStart).toBeGreaterThan(-1);
+    const tagline = code.slice(taglineStart, taglineStart + 400);
+    expect(tagline).toContain("text-zinc-500");
+
+    const footerStart = code.indexOf("<footer");
+    expect(footerStart).toBeGreaterThan(-1);
+    const footer = code.slice(footerStart);
+    expect(footer).toContain("bg-zinc-950/60");
+    expect(footer).toContain("border-zinc-800");
+
+    // 整个克重计算器不再混入浅色 stone
+    expect(code).not.toContain("stone-");
   });
 });
 

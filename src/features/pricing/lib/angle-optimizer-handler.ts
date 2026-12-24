@@ -9,6 +9,12 @@
  * Worker 内部持有焊接好的模型(按 `modelId` 分),主线程只发「算这个姿态」
  * 「搜最优姿态」这类指令 —— 几何不用来回搬。
  */
+
+import {
+  prepareSupportModel,
+  type SupportModel,
+  scaleSupportModel,
+} from "@mooncoda/print-tool-core/mesh/support-shell";
 import {
   computeSupportAtPose,
   findOptimalAngle,
@@ -17,11 +23,6 @@ import type {
   AngleWorkerIn,
   AngleWorkerOut,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer-protocol";
-import {
-  prepareSupportModel,
-  type SupportModel,
-  scaleSupportModel,
-} from "@mooncoda/print-tool-core/mesh/support-shell";
 
 /** 焊接好的模型 —— 按 modelId 存,主线程换模型时换 id */
 const models = new Map<string, SupportModel>();
@@ -50,6 +51,13 @@ export function handleAngleWorkerMessage(
         modelId: msg.modelId,
         summary: model.summary,
       });
+      return;
+    }
+
+    // 释放模型:必须在查 models 之前处理 —— 卸载之后模型「不在」是预期结果,
+    // 不能回 "先发 load"。单向通知,不回包。
+    if (msg.type === "unload") {
+      models.delete(msg.modelId);
       return;
     }
 

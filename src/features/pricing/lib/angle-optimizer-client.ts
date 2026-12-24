@@ -1,5 +1,12 @@
 "use client";
 
+import { SUPPORT_APPROX_SAFETY } from "@mooncoda/print-tool-core/mesh/decimate";
+import type { MeshCheckSummary } from "@mooncoda/print-tool-core/mesh/summary";
+import {
+  prepareSupportModel,
+  type SupportModel,
+  scaleSupportModel,
+} from "@mooncoda/print-tool-core/mesh/support-shell";
 /**
  * 智能摆盘 Worker 客户端
  *
@@ -20,13 +27,6 @@ import type {
   AngleWorkerIn,
   AngleWorkerOut,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer-protocol";
-import type { MeshCheckSummary } from "@mooncoda/print-tool-core/mesh/summary";
-import { SUPPORT_APPROX_SAFETY } from "@mooncoda/print-tool-core/mesh/decimate";
-import {
-  prepareSupportModel,
-  type SupportModel,
-  scaleSupportModel,
-} from "@mooncoda/print-tool-core/mesh/support-shell";
 
 type Pending = {
   resolve: (value: never) => void;
@@ -106,6 +106,8 @@ export class AngleOptimizerClient {
   private disposed = false;
   private seq = 0;
   private readonly pending = new Map<number, Pending>();
+  /** 已经成功交给 Worker 的 modelId —— dispose 前逐个发 unload */
+  private readonly loadedModelIds = new Set<string>();
   /** 各条指令的超时 */
   private readonly timeouts: AngleTimeoutMs;
   /** 降级(主线程)时用的模型 */
@@ -226,6 +228,9 @@ export class AngleOptimizerClient {
     onProgress?: (percent: number) => void,
     timeoutMs: number = this.timeouts.pose
   ): Promise<never> {
+    if (this.disposed) {
+      return Promise.reject(new Error("摆盘客户端已释放"));
+    }
     const worker = this.worker;
     if (!worker || this.workerBroken) {
       return Promise.reject(new Error("Worker 不可用"));
@@ -306,11 +311,13 @@ export class AngleOptimizerClient {
     this.localFileName = fileName;
     if (this.worker && !this.workerBroken) {
       try {
-        return await this.send(
+        const summary: MeshCheckSummary = await this.send(
           { type: "load", modelId, positions, fileName },
           undefined,
           this.timeouts.load
         );
+        this.loadedModelIds.add(modelId);
+        return summary;
       } catch (err) {
         // 已经释放了 → 别再退回主线程白焊一遍(大模型要卡好几秒)
         if (this.disposed) throw err;
@@ -319,9 +326,32 @@ export class AngleOptimizerClient {
         this.workerBroken = true;
       }
     }
+    if (this.disposed) throw new Error("摆盘客户端已释放");
     // 降级:主线程焊接(会卡一下,只在没有 Worker 的环境里发生)
     this.localModel = prepareSupportModel(positions, { fileName });
     return this.localModel.summary;
+  }
+
+  /**
+   * 通知 Worker 释放某个 modelId 的焊接模型
+   *
+   * 单向 fire-and-forget:不占 `pending`、不回包。批量流水线每个文件处理完
+   * 就调一次(或者依赖 dispose),避免 Worker 里同时留着几十份大模型。
+   */
+  unload(modelId: string): void {
+    this.loadedModelIds.delete(modelId);
+    if (this.disposed) return;
+    const worker = this.worker;
+    if (!worker || this.workerBroken) return;
+    try {
+      worker.postMessage({
+        type: "unload",
+        seq: ++this.seq,
+        modelId,
+      } satisfies AngleWorkerIn);
+    } catch {
+      // Worker 已经不可用 —— 没别的要做的
+    }
   }
 
   /** 算单个姿态的包裹支撑(初始角度 / 拖滑块都用它) */
@@ -329,6 +359,7 @@ export class AngleOptimizerClient {
     modelId: string,
     query: AnglePoseQuery
   ): Promise<SupportPoseResult> {
+    if (this.disposed) throw new Error("摆盘客户端已释放");
     if (this.worker && !this.workerBroken) {
       try {
         const result = await this.send(
@@ -347,11 +378,13 @@ export class AngleOptimizerClient {
         );
         return this.scalePoseApprox(result as SupportPoseResult);
       } catch (err) {
+        if (this.disposed) throw err;
         // Worker 半路挂了 → 退回主线程算,数字照样出得来
         console.warn("摆盘 Worker 姿态计算失败,退回主线程:", err);
         this.workerBroken = true;
       }
     }
+    if (this.disposed) throw new Error("摆盘客户端已释放");
     const base = this.getLocalModel();
     const scaled = scaleSupportModel(
       base,
@@ -381,6 +414,7 @@ export class AngleOptimizerClient {
     query: AngleSearchQuery,
     onProgress?: (percent: number) => void
   ): Promise<OptimalAngle> {
+    if (this.disposed) throw new Error("摆盘客户端已释放");
     if (this.worker && !this.workerBroken) {
       try {
         const result = await this.send(
@@ -397,10 +431,12 @@ export class AngleOptimizerClient {
         );
         return this.scaleOptimalApprox(result as OptimalAngle);
       } catch (err) {
+        if (this.disposed) throw err;
         console.warn("摆盘 Worker 搜索失败,退回主线程:", err);
         this.workerBroken = true;
       }
     }
+    if (this.disposed) throw new Error("摆盘客户端已释放");
     const base = this.getLocalModel();
     const scaled = scaleSupportModel(
       base,
@@ -422,8 +458,25 @@ export class AngleOptimizerClient {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
-    this.worker?.terminate();
+    const worker = this.worker;
+    if (worker) {
+      // 先让 Worker 把缓存里的焊接模型删掉,再终止它 —— 单向通知,不等回包
+      for (const modelId of this.loadedModelIds) {
+        try {
+          worker.postMessage({
+            type: "unload",
+            seq: ++this.seq,
+            modelId,
+          } satisfies AngleWorkerIn);
+        } catch {
+          // 已经断了 —— 后面照样 terminate
+        }
+      }
+      worker.terminate();
+    }
+    this.loadedModelIds.clear();
     this.worker = null;
     this.workerBroken = true;
     // 在途的请求要拒掉 —— 不拒的话这些 Promise 永远不返回,

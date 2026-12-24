@@ -9,12 +9,12 @@
  * 多个请求排队)。
  */
 
+import type { MeshCheckSummary } from "../mesh/summary";
 import type {
   OptimalAngle,
   SupportParams,
   SupportPoseResult,
 } from "./angle-optimizer";
-import type { MeshCheckSummary } from "../mesh/summary";
 
 /** 主线程 → Worker */
 export type AngleWorkerIn =
@@ -55,6 +55,16 @@ export type AngleWorkerIn =
       maxHeightMM: number;
       modelWeightG: number;
       params: SupportParams;
+    }
+  /**
+   * 释放 Worker 里缓存的焊接模型 —— 批量跑完一个文件就告诉 Worker 别留着
+   *
+   * 单向通知,Worker 不回包(大模型焊出来的 `SupportModel` 很占内存)。
+   */
+  | {
+      type: "unload";
+      seq: number;
+      modelId: string;
     };
 
 /** Worker → 主线程 */

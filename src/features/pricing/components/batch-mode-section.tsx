@@ -175,7 +175,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
                   step={1}
                   onValueChange={(v) => onConcurrencyChange(v[0] ?? 4)}
                   disabled={batchRunning}
-                  className="flex-1 [&_[data-slot=slider-range]]:bg-amber-500 [&_[data-slot=slider-thumb]]:border-amber-500"
+                  className="flex-1 [&_[data-slot=slider-track]]:bg-zinc-800 [&_[data-slot=slider-range]]:bg-amber-500 [&_[data-slot=slider-thumb]]:border-amber-500 [&_[data-slot=slider-thumb]]:bg-zinc-100"
                 />
                 <span className="text-xs font-mono text-zinc-100 w-6 text-right">
                   {batchConcurrency}
@@ -189,6 +189,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
                   checked={batchApplyAngle}
                   onCheckedChange={onApplyAngleChange}
                   disabled={batchRunning}
+                  className="data-[state=checked]:bg-amber-500 data-[state=unchecked]:bg-zinc-700 [&_[data-slot=switch-thumb]]:bg-zinc-100"
                 />
                 <span className="text-xs text-zinc-400">
                   {batchApplyAngle ? t("enabled") : t("disabled")}
@@ -263,7 +264,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
                     variant="outline"
                     size="sm"
                     onClick={onCancel}
-                    className="border-red-500/40 text-red-300 hover:bg-red-500/15"
+                    className="border-red-500/40 bg-zinc-900 text-red-300 hover:bg-red-500/15 hover:text-red-200"
                   >
                     <X className="size-4" />
                     {t("cancel")}
@@ -337,7 +338,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
 
       {/* 明细列表 */}
       {hasItems && (
-        <Card className="border-zinc-800">
+        <Card className="border-zinc-800 bg-zinc-900">
           <CardContent className="p-0 overflow-hidden">
             <div className="divide-y divide-zinc-800">
               {batchItems.map((item) => (
@@ -395,7 +396,7 @@ function BatchItemRow({
     item.status !== "skipped";
 
   return (
-    <div className="p-3 sm:p-4 flex items-start gap-3 hover:bg-zinc-900/60 transition-colors">
+    <div className="p-3 sm:p-4 flex items-start gap-3 hover:bg-zinc-800/60 transition-colors">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <FileBox className="size-4 text-zinc-500 shrink-0" />
@@ -411,7 +412,7 @@ function BatchItemRow({
           {duration !== null && item.status === "done" && (
             <Badge
               variant="outline"
-              className="text-[10px] font-mono border-zinc-700 text-zinc-400"
+              className="text-[10px] font-mono border-zinc-700 bg-zinc-900 text-zinc-400"
             >
               {duration.toFixed(1)}s
             </Badge>
@@ -449,19 +450,19 @@ function BatchItemRow({
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <Badge
               variant="outline"
-              className="font-mono border-zinc-700 text-zinc-400"
+              className="font-mono border-zinc-700 bg-zinc-900 text-zinc-400"
             >
               {fmt(r.metrics.volumeCM3, 2)} cm³
             </Badge>
             <Badge
               variant="outline"
-              className="font-mono border-zinc-700 text-zinc-400"
+              className="font-mono border-zinc-700 bg-zinc-900 text-zinc-400"
             >
               {Math.ceil(r.metrics.materialWeight)} g
             </Badge>
             <Badge
               variant="outline"
-              className="font-mono border-zinc-700 text-zinc-400"
+              className="font-mono border-zinc-700 bg-zinc-900 text-zinc-400"
             >
               {fmt(r.metrics.dims[0], 0)}×{fmt(r.metrics.dims[1], 0)}×
               {fmt(r.metrics.dims[2], 0)} mm
@@ -514,7 +515,9 @@ function BatchItemRow({
                 <Download className="size-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t("exportRotated")}</TooltipContent>
+            <TooltipContent className="border-zinc-700 bg-zinc-900 text-zinc-100 [&>svg]:bg-zinc-900 [&>svg]:fill-zinc-900">
+              {t("exportRotated")}
+            </TooltipContent>
           </Tooltip>
         )}
         {!isProcessing && (

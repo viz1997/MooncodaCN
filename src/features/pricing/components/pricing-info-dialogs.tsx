@@ -79,25 +79,25 @@ export function PricingInfoDialogs({
       <DialogContent
         // 三个说明弹窗的正文第一段就是概述,没有单独的 Description 节点。
         aria-describedby={undefined}
-        className="sm:max-w-2xl max-h-[85vh] overflow-y-auto"
+        className="sm:max-w-2xl max-h-[85vh] overflow-y-auto border-zinc-800 bg-zinc-950 text-zinc-100"
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {infoDialog === "algorithm" && (
               <>
-                <Calculator className="size-5 text-amber-600" />
+                <Calculator className="size-5 text-amber-400" />
                 {t("info.algorithm.title")}
               </>
             )}
             {infoDialog === "products" && (
               <>
-                <Box className="size-5 text-amber-600" />
+                <Box className="size-5 text-amber-400" />
                 {t("info.products.title")}
               </>
             )}
             {infoDialog === "materials" && (
               <>
-                <Beaker className="size-5 text-amber-600" />
+                <Beaker className="size-5 text-amber-400" />
                 {t("info.materials.title")}
               </>
             )}
@@ -106,20 +106,20 @@ export function PricingInfoDialogs({
 
         {/* ---- 算法说明 ---- */}
         {infoDialog === "algorithm" && (
-          <div className="space-y-4 text-sm text-stone-700">
+          <div className="space-y-4 text-sm text-zinc-300">
             <p>{t("info.algorithm.p1")}</p>
-            <div className="rounded-md bg-stone-50 border border-stone-200 p-2.5 font-mono text-xs">
+            <div className="rounded-md bg-zinc-900 border border-zinc-800 p-2.5 font-mono text-xs text-zinc-100">
               {t("info.algorithm.formula")}
             </div>
-            <p className="text-xs text-stone-500">{t("info.algorithm.p2")}</p>
+            <p className="text-xs text-zinc-400">{t("info.algorithm.p2")}</p>
             {/* 口径与边界:内腔算支撑、5mm 托底算支撑、逐列配对是近似、
                 页面上的数是取整后相加 —— 别让「全包裹 × 单一密度」的说法
                 混进这页。 */}
-            <div className="rounded-md border border-stone-200 bg-stone-50/70 p-3">
-              <h4 className="text-xs font-semibold text-stone-700 mb-2">
+            <div className="rounded-md border border-zinc-800 bg-zinc-900/70 p-3">
+              <h4 className="text-xs font-semibold text-zinc-100 mb-2">
                 {t("info.algorithm.boundariesTitle")}
               </h4>
-              <ul className="space-y-1.5 list-disc list-inside text-[11px] leading-relaxed text-stone-500">
+              <ul className="space-y-1.5 list-disc list-inside text-[11px] leading-relaxed text-zinc-400">
                 {(t.raw("info.algorithm.boundaries") as string[]).map(
                   (item) => (
                     <li key={item}>{item}</li>
@@ -135,7 +135,7 @@ export function PricingInfoDialogs({
           <div>
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-stone-200 text-left text-xs text-stone-500 uppercase">
+                <tr className="border-b border-zinc-800 text-left text-xs text-zinc-400 uppercase">
                   <th className="py-2 pr-4 font-medium">
                     {t("info.products.colProduct")}
                   </th>
@@ -153,7 +153,7 @@ export function PricingInfoDialogs({
                   return (
                     <tr
                       key={p.id}
-                      className="border-b border-stone-100 last:border-0 cursor-pointer hover:bg-amber-50/40 transition-colors"
+                      className="border-b border-zinc-800 last:border-0 cursor-pointer hover:bg-amber-500/10 transition-colors"
                       onClick={() => {
                         onApplyProduct(p.id);
                         onInfoDialogChange(null);
@@ -162,15 +162,15 @@ export function PricingInfoDialogs({
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-2">
                           <Icon className="size-4" style={{ color: p.color }} />
-                          <span className="font-medium text-stone-800">
+                          <span className="font-medium text-zinc-100">
                             {t(p.nameKey)}
                           </span>
                         </div>
                       </td>
-                      <td className="py-3 pr-4 font-mono text-stone-700">
+                      <td className="py-3 pr-4 font-mono text-zinc-300">
                         {p.solidRatio}%
                       </td>
-                      <td className="py-3 pr-4 text-stone-500 text-xs">
+                      <td className="py-3 pr-4 text-zinc-400 text-xs">
                         {t(p.descKey)}
                       </td>
                     </tr>
@@ -184,15 +184,15 @@ export function PricingInfoDialogs({
         {/* ---- 材料参数(只读) ---- */}
         {infoDialog === "materials" && (
           <div className="space-y-4">
-            <div className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-4 py-2.5 text-xs leading-relaxed text-stone-600">
-              <Info className="mt-0.5 size-3.5 shrink-0 text-stone-400" />
+            <div className="flex items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-4 py-2.5 text-xs leading-relaxed text-zinc-400">
+              <Info className="mt-0.5 size-3.5 shrink-0 text-zinc-500" />
               <span>{t("info.materials.readOnly")}</span>
             </div>
 
-            <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
               <div className="flex items-center gap-2 mb-3">
-                <Box className="size-4 text-amber-600" />
-                <h4 className="font-semibold text-stone-800">
+                <Box className="size-4 text-amber-400" />
+                <h4 className="font-semibold text-zinc-100">
                   {t("info.materials.density")}
                 </h4>
               </div>
@@ -208,60 +208,60 @@ export function PricingInfoDialogs({
                   对访客没有任何信息损失。
                 */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-stone-500 shrink-0">
+                  <span className="text-xs text-zinc-400 shrink-0">
                     {t("info.materials.densityLabel")}
                   </span>
-                  <span className="text-sm text-stone-700">
+                  <span className="text-sm text-zinc-200">
                     {t("info.materials.fromStudio")}
                   </span>
                 </div>
                 {/* 支撑是另一种材料 —— 标签留着,数值同样不摆 */}
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-stone-500 shrink-0">
+                  <span className="text-xs text-zinc-400 shrink-0">
                     {t("info.materials.supportDensityLabel")}
                   </span>
-                  <span className="text-sm text-stone-700">
+                  <span className="text-sm text-zinc-200">
                     {t("info.materials.fromStudio")}
                   </span>
                 </div>
               </div>
-              <p className="mt-2.5 text-[11px] leading-relaxed text-stone-500">
+              <p className="mt-2.5 text-[11px] leading-relaxed text-zinc-400">
                 {t("info.materials.supportDensityHint")}
               </p>
             </div>
 
             {/* 支撑几何 —— 跟报价同一口径,改了这儿数值也会跟着变 */}
-            <div className="rounded-lg border border-stone-200 bg-white p-4">
+            <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
               <div className="flex items-center gap-2 mb-3">
-                <Beaker className="size-4 text-stone-500" />
-                <h4 className="font-semibold text-stone-800">
+                <Beaker className="size-4 text-zinc-400" />
+                <h4 className="font-semibold text-zinc-100">
                   {t("info.materials.geometry")}
                 </h4>
               </div>
               <div className="space-y-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-stone-500 shrink-0">
+                  <span className="text-xs text-zinc-400 shrink-0">
                     {t("info.materials.liftLabel")}
                   </span>
-                  <span className="font-mono text-sm text-stone-800">
+                  <span className="font-mono text-sm text-zinc-100">
                     {fmt(supportLiftMm, 2)} mm
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-stone-500 shrink-0">
+                  <span className="text-xs text-zinc-400 shrink-0">
                     {t("info.materials.baseMarginLabel")}
                   </span>
-                  <span className="font-mono text-sm text-stone-800">
+                  <span className="font-mono text-sm text-zinc-100">
                     {fmt(supportBaseMarginMm, 2)} mm
                   </span>
                 </div>
               </div>
-              <p className="mt-2.5 text-[11px] leading-relaxed text-stone-500">
+              <p className="mt-2.5 text-[11px] leading-relaxed text-zinc-400">
                 {t("info.materials.geometryHint")}
               </p>
             </div>
 
-            <p className="text-[11px] leading-relaxed text-stone-500">
+            <p className="text-[11px] leading-relaxed text-zinc-400">
               {t("info.materials.supportHint")}
             </p>
           </div>

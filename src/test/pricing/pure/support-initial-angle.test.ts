@@ -1,14 +1,18 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { DEFAULT_SUPPORT_PARAMS } from "@mooncoda/print-tool-core/pricing/angle-optimizer";
-import { AngleOptimizerClient } from "@/features/pricing/lib/angle-optimizer-client";
-import { handleAngleWorkerMessage } from "@/features/pricing/lib/angle-optimizer-handler";
 import type {
   AngleWorkerIn,
   AngleWorkerOut,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer-protocol";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AngleOptimizerClient } from "@/features/pricing/lib/angle-optimizer-client";
+import { handleAngleWorkerMessage } from "@/features/pricing/lib/angle-optimizer-handler";
 import {
   type BatchItem,
   type BatchResult,
+  initBatch,
+  processBatch,
   summarizeBatch,
 } from "@/features/pricing/lib/batch-processor";
 import { boxTriangles } from "@/test/tools/fixtures/mesh-fixtures";
@@ -163,6 +167,136 @@ describe("AngleOptimizerClient —— Worker 通路", () => {
   });
 });
 
+/** 记录收发与 terminate 顺序的假 Worker */
+class RecordingWorker {
+  static instances: RecordingWorker[] = [];
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onerror: ((err: unknown) => void) | null = null;
+  messages: AngleWorkerIn[] = [];
+  events: string[] = [];
+  terminated = false;
+
+  constructor() {
+    RecordingWorker.instances.push(this);
+  }
+
+  terminate() {
+    this.terminated = true;
+    this.events.push("terminate");
+  }
+
+  postMessage(data: AngleWorkerIn) {
+    this.messages.push(data);
+    this.events.push(`post:${data.type}`);
+    // unload 是单向通知,Worker 不回包
+    if (data.type === "unload") return;
+    queueMicrotask(() => {
+      handleAngleWorkerMessage(data, (out: AngleWorkerOut) => {
+        this.onmessage?.({ data: out });
+      });
+    });
+  }
+}
+
+describe("AngleOptimizerClient —— unload / dispose / 已释放守卫", () => {
+  beforeAll(() => {
+    (globalThis as { window?: unknown }).window = globalThis;
+    (globalThis as { Worker?: unknown }).Worker = RecordingWorker;
+  });
+  afterAll(() => {
+    delete (globalThis as { window?: unknown }).window;
+    delete (globalThis as { Worker?: unknown }).Worker;
+    RecordingWorker.instances = [];
+  });
+
+  it("unload 会发单向通知,已卸载的模型 dispose 时不再重复卸载", async () => {
+    const client = new AngleOptimizerClient();
+    const worker =
+      RecordingWorker.instances[RecordingWorker.instances.length - 1];
+    expect(worker).toBeTruthy();
+    try {
+      await withTimeout(client.load("unload-client-a", CUBE), "load");
+      client.unload("unload-client-a");
+
+      const unloads = worker?.messages.filter((m) => m.type === "unload") ?? [];
+      expect(unloads).toHaveLength(1);
+      expect(unloads[0]).toMatchObject({
+        type: "unload",
+        modelId: "unload-client-a",
+      });
+    } finally {
+      client.dispose();
+    }
+
+    const unloadsAfterDispose =
+      worker?.messages.filter(
+        (m) => m.type === "unload" && m.modelId === "unload-client-a"
+      ) ?? [];
+    expect(unloadsAfterDispose).toHaveLength(1);
+    expect(worker?.terminated).toBe(true);
+  });
+
+  it("dispose 先给每个已加载模型发 unload,再 terminate", async () => {
+    const client = new AngleOptimizerClient();
+    const worker =
+      RecordingWorker.instances[RecordingWorker.instances.length - 1];
+    expect(worker).toBeTruthy();
+    try {
+      await withTimeout(client.load("dispose-model-a", CUBE), "load a");
+      await withTimeout(client.load("dispose-model-b", CUBE), "load b");
+      client.dispose();
+
+      const unloadIds =
+        worker?.messages
+          .filter((m) => m.type === "unload")
+          .map((m) => (m.type === "unload" ? m.modelId : "")) ?? [];
+      expect(unloadIds).toEqual(["dispose-model-a", "dispose-model-b"]);
+
+      const events = worker?.events ?? [];
+      const lastUnloadAt = events.lastIndexOf("post:unload");
+      const terminateAt = events.indexOf("terminate");
+      expect(lastUnloadAt).toBeGreaterThan(-1);
+      expect(terminateAt).toBeGreaterThan(lastUnloadAt);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("dispose 之后 load / pose / search 都直接拒绝,unload 不再碰 Worker", async () => {
+    const client = new AngleOptimizerClient();
+    const worker =
+      RecordingWorker.instances[RecordingWorker.instances.length - 1];
+    expect(worker).toBeTruthy();
+    await withTimeout(client.load("guard-model", CUBE), "load");
+    client.dispose();
+    const messageCountAfterDispose = worker?.messages.length ?? 0;
+
+    await expect(client.load("guard-next", CUBE)).rejects.toThrow(
+      "摆盘客户端已释放"
+    );
+    await expect(
+      client.pose("guard-model", {
+        rotX: 0,
+        rotY: 0,
+        rotZ: 0,
+        scales: [1, 1, 1],
+        params: DEFAULT_SUPPORT_PARAMS,
+      })
+    ).rejects.toThrow("摆盘客户端已释放");
+    await expect(
+      client.search("guard-model", {
+        scales: [1, 1, 1],
+        maxHeightMM: 50,
+        modelWeightG: 1.25,
+        params: DEFAULT_SUPPORT_PARAMS,
+      })
+    ).rejects.toThrow("摆盘客户端已释放");
+    client.unload("guard-model");
+
+    expect(worker?.messages.length).toBe(messageCountAfterDispose);
+  });
+});
+
 describe("AngleOptimizerClient —— 主线程兜底(Worker 不可用)", () => {
   beforeAll(() => {
     // Node 里没有 window → 客户端直接走主线程兜底
@@ -297,7 +431,7 @@ describe("AngleOptimizerClient —— Worker 掉链子时不能卡死", () => {
     });
     const pending = client.load("m", CUBE);
     client.dispose();
-    await expect(pending).rejects.toThrow();
+    await expect(pending).rejects.toThrow("摆盘客户端已释放");
   });
 });
 
@@ -353,6 +487,48 @@ describe("Worker 协议 —— load → pose → search", () => {
     expect(res.result.supportWeightG).toBeCloseTo(5.61, 2);
   });
 
+  it("unload 之后模型真的从 Worker 里删掉了(不影响别的模型)", () => {
+    const keepId = "unload-handler-keep";
+    const dropId = "unload-handler-drop";
+    expect(
+      send({ type: "load", seq: 1, modelId: keepId, positions: CUBE }).type
+    ).toBe("loaded");
+    expect(
+      send({ type: "load", seq: 2, modelId: dropId, positions: CUBE }).type
+    ).toBe("loaded");
+
+    // 单向通知,不回包
+    const out: AngleWorkerOut[] = [];
+    handleAngleWorkerMessage({ type: "unload", seq: 3, modelId: dropId }, (m) =>
+      out.push(m)
+    );
+    expect(out).toHaveLength(0);
+
+    const afterUnload = send({
+      type: "pose",
+      seq: 4,
+      modelId: dropId,
+      rotX: 0,
+      rotY: 0,
+      rotZ: 0,
+      scales: [1, 1, 1],
+      params: DEFAULT_SUPPORT_PARAMS,
+    });
+    expect(afterUnload.type).toBe("error");
+
+    const keep = send({
+      type: "pose",
+      seq: 5,
+      modelId: keepId,
+      rotX: 0,
+      rotY: 0,
+      rotZ: 0,
+      scales: [1, 1, 1],
+      params: DEFAULT_SUPPORT_PARAMS,
+    });
+    expect(keep.type).toBe("pose");
+  });
+
   it("摆盘能找到支撑最少的姿态(立方体躺平)", () => {
     const loaded = send({
       type: "load",
@@ -379,19 +555,25 @@ describe("Worker 协议 —— load → pose → search", () => {
 });
 
 describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
-  /** 造一个只填了汇总要用到的字段的条目 */
+  /** 造一个只填了汇总要用到的字段的条目(形状跟当前 `BatchResult` 对齐) */
   function doneItem(
     id: string,
     materialWeight: number,
     supportWeightG: number
   ): BatchItem {
-    const result = {
+    const result: BatchResult = {
+      optimalAngle: null,
       supportWeightG,
       supportRatio: 0.5,
       metrics: {
+        volumeCM3: 1,
+        surfaceAreaCM2: 1,
+        dims: [1, 1, 1],
         materialWeight,
       },
-    } as unknown as BatchResult;
+      objText: "",
+      exportFileName: id,
+    };
     return {
       id,
       file: new File([], `${id}.obj`),
@@ -416,5 +598,172 @@ describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
     const summary = summarizeBatch([doneItem("a", 100, 0)]);
 
     expect(summary.totalWeight).toBeCloseTo(100, 6);
+  });
+});
+
+describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
+  const ROOT = resolve(process.cwd());
+  const BATCH_PROCESSOR = "src/features/pricing/lib/batch-processor.ts";
+  const CALCULATOR = "src/features/pricing/components/pricing-calculator.tsx";
+
+  function readSrc(rel: string): string {
+    return readFileSync(join(ROOT, rel), "utf8");
+  }
+
+  function stripComments(src: string): string {
+    return src
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .filter((line) => !/^\s*(\*|\/\/)/.test(line))
+      .join("\n");
+  }
+
+  function flat(src: string): string {
+    return src.replace(/\s+/g, " ");
+  }
+
+  it("已经取消的批次立刻返回,条目全部标成已取消", async () => {
+    const items = initBatch([
+      new File(["a"], "a.obj"),
+      new File(["b"], "b.obj"),
+    ]);
+    const controller = new AbortController();
+    controller.abort();
+
+    const out = await withTimeout(
+      processBatch(items, {
+        materialDensity: 1.2,
+        supportDensity: 1.28,
+        signal: controller.signal,
+      }),
+      "processBatch(aborted)"
+    );
+
+    expect(out).toHaveLength(2);
+    for (const item of out) {
+      expect(item.status).toBe("skipped");
+      expect(item.message).toBe("已取消");
+    }
+  });
+
+  it("BatchResult 只留 UI / 导出字段,不再钉住整份解析结果", () => {
+    const code = stripComments(readSrc(BATCH_PROCESSOR));
+    const typeStart = code.indexOf("export type BatchResult");
+    const typeEnd = code.indexOf("export type BatchOptions");
+    expect(typeStart).toBeGreaterThan(-1);
+    expect(typeEnd).toBeGreaterThan(typeStart);
+    const typeBlock = code.slice(typeStart, typeEnd);
+
+    expect(typeBlock).toContain("optimalAngle: OptimalAngle | null");
+    expect(typeBlock).toContain("supportWeightG: number");
+    expect(typeBlock).toContain("supportRatio: number");
+    expect(typeBlock).toContain("metrics: {");
+    expect(typeBlock).toContain("materialWeight: number");
+    expect(typeBlock).toContain('sourceMesh?: ModelFile["sourceMesh"]');
+    expect(typeBlock).toContain("objText?: string");
+    expect(typeBlock).toContain("exportFileName: string");
+    expect(typeBlock).not.toMatch(/\bmodel\??\s*:/);
+    expect(typeBlock).not.toContain("parseResult");
+    expect(typeBlock).not.toMatch(/textures?\??\s*:/);
+    expect(typeBlock).not.toContain("previewUrl");
+
+    // 构造结果时只挂导出需要的那一份几何(不复制/不钉住整个 ModelFile)
+    const resultAt = code.indexOf("const result: BatchResult = {");
+    expect(resultAt).toBeGreaterThan(-1);
+    const resultBlock = code.slice(
+      resultAt,
+      code.indexOf("update(item, {", resultAt)
+    );
+    expect(flat(resultBlock)).toContain(
+      "model.sourceMesh ? { sourceMesh: model.sourceMesh } : { objText: model.objText }"
+    );
+    expect(resultBlock).not.toContain("parseResult");
+    expect(resultBlock).not.toContain("previewUrl");
+    expect(resultBlock).not.toContain("textureUrls");
+  });
+
+  it("批量处理会回收贴图 URL、释放三角汤、保留减面与懒加载口径", () => {
+    const code = stripComments(readSrc(BATCH_PROCESSOR));
+    expect(code).toContain("revokeModelTextureUrls(model)");
+    expect(code).toContain("model.previewUrl = undefined");
+    expect(code).toContain("model.textureUrls = undefined");
+    expect(code).toContain("model.parseResult.positions = undefined");
+    expect(code).toContain(
+      "maxSupportTriangles: SUPPORT_DECIMATE_MAX_TRIANGLES"
+    );
+    expect(code).toContain("deferObjText: true");
+    expect(code).toContain(
+      "supportApprox: model.parseResult.supportApprox != null"
+    );
+  });
+
+  it("默认并发是 4,取消时不等在途 worker、主动 dispose 并清理", () => {
+    const code = stripComments(readSrc(BATCH_PROCESSOR));
+    expect(code).toContain("concurrency = 4");
+
+    const poolStart = code.indexOf("async function runPool");
+    const poolEnd = code.indexOf("export function initBatch");
+    expect(poolStart).toBeGreaterThan(-1);
+    expect(poolEnd).toBeGreaterThan(poolStart);
+    const pool = code.slice(poolStart, poolEnd);
+    // 取消立刻 resolve —— 不等正在跑的 worker 自己回来
+    expect(pool).toContain("const onAbort = () => finish();");
+    expect(pool).toContain("if (signal?.aborted) {");
+    expect(pool).toContain(
+      'signal?.addEventListener("abort", onAbort, { once: true })'
+    );
+
+    expect(code).toContain(
+      "const activeClients = new Set<AngleOptimizerClient>();"
+    );
+    expect(code).toContain("const disposeActiveClients = () => {");
+    expect(code).toContain("const onAbort = () => disposeActiveClients();");
+    expect(code).toContain("activeClients.delete(client);");
+    expect(code).toContain("client.dispose();");
+
+    const finallyBlock = code.slice(code.lastIndexOf("} finally {"));
+    expect(finallyBlock).toContain(
+      'signal?.removeEventListener("abort", onAbort)'
+    );
+    expect(finallyBlock).toContain("disposeActiveClients();");
+    expect(code).toContain('status: "skipped", message: "已取消"');
+  });
+
+  it("计算器:取消 / 清空 / 删除处理中的条目都会中止批次,导出只吃 slim result", () => {
+    const code = stripComments(readSrc(CALCULATOR));
+
+    expect(code).toContain(
+      "const [batchConcurrency, setBatchConcurrency] = useState(4);"
+    );
+    expect(code).toContain("controller?.abort();");
+    expect(code).toContain("batchAbortRef.current?.abort();");
+    expect(code).toContain("if (batchAbortRef.current === controller)");
+
+    const clearBlock = code.slice(
+      code.indexOf("const clearBatch"),
+      code.indexOf("const removeBatchItem")
+    );
+    expect(clearBlock).toContain("stopBatch();");
+    expect(clearBlock).toContain("setBatchItems([]);");
+
+    const removeBlock = code.slice(
+      code.indexOf("const removeBatchItem"),
+      code.indexOf("const exportBatchItem")
+    );
+    expect(removeBlock).toContain("stopBatch();");
+
+    const exportStart = code.indexOf("const exportBatchItem");
+    const exportEnd = code.indexOf("const reset = () =>");
+    expect(exportStart).toBeGreaterThan(-1);
+    expect(exportEnd).toBeGreaterThan(exportStart);
+    const exportBlock = code.slice(exportStart, exportEnd);
+    expect(exportBlock).toContain("const angle = item.result.optimalAngle;");
+    expect(exportBlock).toContain("if (!angle) return;");
+    expect(exportBlock).toContain("item.result.sourceMesh");
+    expect(exportBlock).toContain("buildBinaryPlyBlob");
+    expect(exportBlock).toContain("item.result.objText");
+    expect(exportBlock).toContain("exportRotatedObj");
+    expect(exportBlock).not.toContain("parseResult");
+    expect(exportBlock).not.toContain("result.model");
   });
 });

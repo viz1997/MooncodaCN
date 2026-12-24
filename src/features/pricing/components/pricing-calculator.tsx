@@ -160,7 +160,6 @@ import {
   buildBinaryPlyBlob,
   downloadBlobFile,
 } from "@/features/pricing/lib/ply-exporter";
-import { parseModelPackage } from "@/lib/model-package";
 import {
   extractModelFiles,
   type ModelFile,
@@ -172,6 +171,7 @@ import {
   MeshCheckBadge,
   MeshCheckIssues,
 } from "@/features/tools/components/mesh-check-badge";
+import { parseModelPackage } from "@/lib/model-package";
 
 /** 页面可以有的三个模式 —— 打印工作台只开「上传」 */
 export type Mode = "upload" | "manual" | "batch";
@@ -194,7 +194,8 @@ const yieldToUI = (): Promise<void> =>
  * 400ms 是「人停下来看一眼」的时间 —— 不长不短。
  */
 const SUPPORT_RECALC_DEBOUNCE_MS = 400;
-const MODEL_UPLOAD_ACCEPT = ".zip,.rar,.cbr,.odm,.obj,.mtl,.stl,.ply,.glb,.gltf,.png,.jpg,.jpeg,.bmp,.tga,.tif,.tiff,.webp";
+const MODEL_UPLOAD_ACCEPT =
+  ".zip,.rar,.cbr,.odm,.obj,.mtl,.stl,.ply,.glb,.gltf,.png,.jpg,.jpeg,.bmp,.tga,.tif,.tiff,.webp";
 
 /**
  * 托底档位的三个选项(2026-11-15)
@@ -1169,7 +1170,6 @@ export function PricingCalculator({
    */
   const loadFiles = useCallback(
     async (files: File[], assetPaths?: ReadonlyMap<File, string>) => {
-
       const first = files[0];
       if (!first) return;
       const loadVersion = ++modelLoadVersionRef.current;
@@ -1218,7 +1218,8 @@ export function PricingCalculator({
             revokeModelTextureUrls(parsed);
             return;
           }
-          if (!parsed) throw new Error("模型物料包清单、文件对照关系或文件校验值无效");
+          if (!parsed)
+            throw new Error("模型物料包清单、文件对照关系或文件校验值无效");
           setModel(parsed);
           setLoadStatus("loading-3d");
           setLoadPercent(95);
@@ -1299,7 +1300,9 @@ export function PricingCalculator({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
-    const assetPaths = new Map(files.map((file) => [file, file.webkitRelativePath || file.name]));
+    const assetPaths = new Map(
+      files.map((file) => [file, file.webkitRelativePath || file.name])
+    );
     void loadFiles(files, assetPaths);
     // 同一个文件再选一次也要能重新触发 change
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -1315,7 +1318,9 @@ export function PricingCalculator({
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
       if (files.length > 0) {
-        const assetPaths = new Map(files.map((file) => [file, file.webkitRelativePath || file.name]));
+        const assetPaths = new Map(
+          files.map((file) => [file, file.webkitRelativePath || file.name])
+        );
         void loadFiles(files, assetPaths);
       }
     },
@@ -1581,25 +1586,38 @@ export function PricingCalculator({
     if (batchFileInputRef.current) batchFileInputRef.current.value = "";
   };
 
+  const stopBatch = () => {
+    const controller = batchAbortRef.current;
+    batchAbortRef.current = null;
+    controller?.abort();
+    setBatchRunning(false);
+  };
+
   const runBatch = async () => {
     const pending = batchItems.filter(
       (i) => i.status === "pending" || i.status === "error"
     );
     if (pending.length === 0) return;
-    setBatchItems((prev) =>
-      prev.map((i) =>
-        i.status === "error"
-          ? {
-              ...i,
-              status: "pending",
-              progress: 0,
-              error: undefined,
-              message: undefined,
-              result: undefined,
-            }
-          : i
-      )
+
+    // 上一次可能还在收尾 —— 先把它掐掉,避免两个批次同时跑
+    batchAbortRef.current?.abort();
+    const resetItems = batchItems.map((i) =>
+      i.status === "error"
+        ? {
+            ...i,
+            status: "pending" as const,
+            progress: 0,
+            error: undefined,
+            message: undefined,
+            result: undefined,
+          }
+        : i
     );
+    setBatchItems(resetItems);
+    const snapshot = resetItems.filter(
+      (i) => i.status === "pending" || i.status === "error"
+    );
+    if (snapshot.length === 0) return;
 
     const controller = new AbortController();
     batchAbortRef.current = controller;
@@ -1623,25 +1641,39 @@ export function PricingCalculator({
       signal: controller.signal,
     };
 
-    const snapshot = batchItems.filter(
-      (i) => i.status === "pending" || i.status === "error"
-    );
-    await processBatch(snapshot, options);
-    setBatchRunning(false);
-    batchAbortRef.current = null;
+    try {
+      await processBatch(snapshot, options);
+    } finally {
+      // 只有「还是自己这一轮」才清状态 —— 取消 / 重开之后别把新一轮的
+      // running 给关掉
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+        setBatchRunning(false);
+      }
+    }
   };
 
   const cancelBatch = () => {
-    batchAbortRef.current?.abort();
-    setBatchRunning(false);
+    stopBatch();
   };
 
   const clearBatch = () => {
-    if (batchRunning) cancelBatch();
+    stopBatch();
     setBatchItems([]);
   };
 
   const removeBatchItem = (id: string) => {
+    const target = batchItems.find((it) => it.id === id);
+    if (
+      target &&
+      target.status !== "pending" &&
+      target.status !== "done" &&
+      target.status !== "error" &&
+      target.status !== "skipped"
+    ) {
+      // 正在处理的条目被移除 ⇒ 它手里的 Worker 没有别的机会被打断
+      stopBatch();
+    }
     setBatchItems((prev) => prev.filter((it) => it.id !== id));
   };
 
@@ -1649,31 +1681,34 @@ export function PricingCalculator({
     if (!item.result) return;
     const angle = item.result.optimalAngle;
     if (!angle) return;
+    const fileName = item.result.exportFileName || item.name;
     // PLY 懒加载：直接出二进制 PLY（不拼 OBJ 文本）
-    if (item.result.model.sourceMesh) {
-      const blob = buildBinaryPlyBlob(item.result.model.sourceMesh, {
+    if (item.result.sourceMesh) {
+      const blob = buildBinaryPlyBlob(item.result.sourceMesh, {
         rotation: { x: angle.rotX, y: angle.rotY, z: 0 },
       });
       downloadBlobFile(
         blob,
-        `${item.name}_rotated_X${angle.rotX}_Y${angle.rotY}.ply`
+        `${fileName}_rotated_X${angle.rotX}_Y${angle.rotY}.ply`
       );
       return;
     }
+    if (!item.result.objText) return;
     const objText = exportRotatedObj(
       item.result.objText,
       { rotX: angle.rotX, rotY: angle.rotY },
       {
-        comment: `WJP batch export · ${item.name} · X=${angle.rotX}° Y=${angle.rotY}°`,
+        comment: `WJP batch export · ${fileName} · X=${angle.rotX}° Y=${angle.rotY}°`,
       }
     );
     downloadObjFile(
       objText,
-      `${item.name}_rotated_X${angle.rotX}_Y${angle.rotY}.obj`
+      `${fileName}_rotated_X${angle.rotX}_Y${angle.rotY}.obj`
     );
   };
 
   const reset = () => {
+    stopBatch();
     clearModel();
     setLength(68.3);
     setWidth(80);
@@ -1701,6 +1736,16 @@ export function PricingCalculator({
     };
   }, [model]);
 
+  // 组件卸载时把还在跑的批量任务停掉 —— 不然 Worker / 摆盘客户端会在后台
+  // 继续占内存
+  useEffect(() => {
+    return () => {
+      const controller = batchAbortRef.current;
+      batchAbortRef.current = null;
+      controller?.abort();
+    };
+  }, []);
+
   const titleBlock = (
     <div className="flex items-center gap-3">
       <div className="size-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-sm">
@@ -1710,7 +1755,7 @@ export function PricingCalculator({
         <h1 className="text-base sm:text-lg font-semibold tracking-tight">
           {t("header.title")}
         </h1>
-        <p className="text-xs text-stone-500">{t("header.subtitle")}</p>
+        <p className="text-xs text-zinc-400">{t("header.subtitle")}</p>
       </div>
     </div>
   );
@@ -1723,13 +1768,15 @@ export function PricingCalculator({
             variant="ghost"
             size="icon"
             onClick={() => setInfoDialog("algorithm")}
-            className="size-8 text-stone-500 hover:text-amber-600"
+            className="size-8 text-zinc-400 hover:text-amber-400"
             title={t("info.algorithm.title")}
           >
             <Calculator className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{t("info.algorithm.title")}</TooltipContent>
+        <TooltipContent className="border-zinc-700 bg-zinc-900 text-zinc-100 [&>svg]:bg-zinc-900 [&>svg]:fill-zinc-900">
+          {t("info.algorithm.title")}
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
@@ -1737,13 +1784,15 @@ export function PricingCalculator({
             variant="ghost"
             size="icon"
             onClick={() => setInfoDialog("products")}
-            className="size-8 text-stone-500 hover:text-amber-600"
+            className="size-8 text-zinc-400 hover:text-amber-400"
             title={t("info.products.title")}
           >
             <Box className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{t("info.products.title")}</TooltipContent>
+        <TooltipContent className="border-zinc-700 bg-zinc-900 text-zinc-100 [&>svg]:bg-zinc-900 [&>svg]:fill-zinc-900">
+          {t("info.products.title")}
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
@@ -1751,19 +1800,21 @@ export function PricingCalculator({
             variant="ghost"
             size="icon"
             onClick={() => setInfoDialog("materials")}
-            className="size-8 text-stone-500 hover:text-amber-600"
+            className="size-8 text-zinc-400 hover:text-amber-400"
             title={t("info.materials.title")}
           >
             <Beaker className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{t("info.materials.title")}</TooltipContent>
+        <TooltipContent className="border-zinc-700 bg-zinc-900 text-zinc-100 [&>svg]:bg-zinc-900 [&>svg]:fill-zinc-900">
+          {t("info.materials.title")}
+        </TooltipContent>
       </Tooltip>
       <Button
         variant="ghost"
         size="sm"
         onClick={reset}
-        className="text-stone-600 hover:text-stone-900"
+        className="text-zinc-400 hover:text-zinc-100"
       >
         <RotateCcw className="size-4" />
         <span className="hidden sm:inline">{t("common.reset")}</span>
@@ -2409,7 +2460,7 @@ export function PricingCalculator({
       <div className="bg-zinc-950 text-zinc-100 min-h-full">
         {/* ---------- 顶部工具条 ---------- */}
         {showChrome && (
-          <header className="border-b border-stone-200/80 bg-white/70 backdrop-blur sticky top-0 z-10">
+          <header className="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur sticky top-0 z-10">
             <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
               {titleBlock}
               {toolbar}
@@ -2751,8 +2802,8 @@ export function PricingCalculator({
         />
 
         {showChrome && (
-          <footer className="border-t border-stone-200 bg-white/60 backdrop-blur mt-auto">
-            <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-stone-500">
+          <footer className="border-t border-zinc-800 bg-zinc-950/60 backdrop-blur mt-auto">
+            <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500">
               <span>{t("footer.tagline")}</span>
               <span className="font-mono">{t("footer.version")}</span>
             </div>
