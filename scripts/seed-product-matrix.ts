@@ -25,6 +25,8 @@ import { config as dotenvConfig } from "dotenv";
 import { expand as dotenvExpand } from "dotenv-expand";
 import { Client } from "pg";
 
+import { stripEyePinFromFigurePrompt } from "@/features/image-gen/lib/figure-prompt-cleanup";
+
 dotenvExpand(dotenvConfig({ path: resolve(process.cwd(), ".env.local") }));
 dotenvExpand(dotenvConfig({ path: resolve(process.cwd(), ".env") }));
 
@@ -315,9 +317,12 @@ function buildCouplePrompt(args: {
   if (theme.key === "normal")
     throw new Error(`${label}: 普通主题不应生成新模板`);
 
-  const paras = basePrompt.split(/\n\n+/);
-  if (paras.length !== 6) {
-    throw new Error(`${label}: 基模板段落数应为 6，实际 ${paras.length}`);
+  // 基模板现在已去掉 TOP METAL EYE PIN 段落 —— 支持过滤后继续拼
+  const paras = basePrompt
+    .split(/\n\n+/)
+    .filter((p) => !/^\s*TOP METAL EYE PIN:/i.test(p));
+  if (paras.length < 4) {
+    throw new Error(`${label}: 基模板段落数不足，实际 ${paras.length}`);
   }
 
   // 标题行
@@ -325,7 +330,7 @@ function buildCouplePrompt(args: {
   if (!firstLine.includes("Chinese Dynasty")) {
     throw new Error(`${label}: 基模板标题行缺 Chinese Dynasty: ${firstLine}`);
   }
-  const newTitle = `${COUPLE_TITLE_PREFIX[art][kind]} · ${theme.en} Edition ${COUPLE_ZH_TITLE[art][kind]} · ${theme.zh}款 · 羊眼钉版`;
+  const newTitle = `${COUPLE_TITLE_PREFIX[art][kind]} · ${theme.en} Edition ${COUPLE_ZH_TITLE[art][kind]} · ${theme.zh}款`;
   let intro = restLines.join("\n");
 
   // 替换「中国朝代服饰」保留句
@@ -348,7 +353,9 @@ function buildCouplePrompt(args: {
       : COUPLE_HALF_OUTFIT[theme.key];
 
   const newFirst = `${newTitle}\n${intro}`;
-  const prompt = [newFirst, outfit, ...paras.slice(1)].join("\n\n");
+  const prompt = stripEyePinFromFigurePrompt(
+    [newFirst, outfit, ...paras.slice(1)].join("\n\n")
+  );
 
   assertNoDynasty(prompt, label);
   if (!prompt.includes(OUTFIT_PREFIX[theme.key])) {
@@ -403,9 +410,11 @@ function buildPetPrompt(args: {
     prompt = text;
   } else {
     // 写实人宠：多段，在开场段后插入主题装扮段
-    const paras = basePrompt.split(/\n\n+/);
-    if (paras.length !== 6) {
-      throw new Error(`${label}: 写实基模板段落数应为 6，实际 ${paras.length}`);
+    const paras = basePrompt
+      .split(/\n\n+/)
+      .filter((p) => !/^\s*TOP METAL EYE PIN:/i.test(p));
+    if (paras.length < 4) {
+      throw new Error(`${label}: 写实基模板段落数不足，实际 ${paras.length}`);
     }
     const [firstLine, ...restLines] = paras[0].split("\n");
     if (!firstLine.includes("Person with Pet 人宠组合款")) {
@@ -424,6 +433,7 @@ function buildPetPrompt(args: {
     prompt = [`${newTitle}\n${intro}`, outfit, ...paras.slice(1)].join("\n\n");
   }
 
+  prompt = stripEyePinFromFigurePrompt(prompt);
   assertNoDynasty(prompt, label);
   if (!prompt.includes(OUTFIT_PREFIX[theme.key])) {
     throw new Error(`${label}: 缺少主题装扮前缀 ${OUTFIT_PREFIX[theme.key]}`);
