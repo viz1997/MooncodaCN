@@ -58,6 +58,7 @@
 
 import {
   Check,
+  History,
   Loader2,
   Minus,
   Plus,
@@ -960,16 +961,33 @@ export function CustomWorkshop() {
                 {product.title}
               </h2>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setCustomize(null)}
-              aria-label="关闭"
-              className="size-9 shrink-0 rounded-full border border-border/70 bg-background hover:bg-secondary"
-              type="button"
-            >
-              <X className="size-4" />
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {/* 不要求先上传图片 —— 生成记录入口在任何步骤都看得到 */}
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                className="rounded-full text-xs text-muted-foreground hover:text-foreground"
+              >
+                <Link
+                  href="/account/ai-previews"
+                  onClick={() => setCustomize(null)}
+                >
+                  <History className="mr-1.5 size-3.5" />
+                  查看生成记录
+                </Link>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setCustomize(null)}
+                aria-label="关闭"
+                className="size-9 shrink-0 rounded-full border border-border/70 bg-background hover:bg-secondary"
+                type="button"
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
           </div>
 
           <div className="px-5 pb-4 sm:px-7">
@@ -1845,13 +1863,6 @@ export function CustomWorkshop() {
                   </p>
                 ) : null;
               })()}
-              <Link
-                href="/account/ai-previews"
-                onClick={() => setCustomize(null)}
-                className="text-[11px] text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
-              >
-                查看生成记录
-              </Link>
               <div className="ml-auto flex items-center gap-3">
                 <span className="max-w-[46vw] truncate text-sm text-muted-foreground sm:max-w-none">
                   {aiStyle?.name}

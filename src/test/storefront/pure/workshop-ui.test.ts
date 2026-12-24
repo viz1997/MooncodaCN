@@ -69,3 +69,16 @@ describe("生图弹窗只能点关闭按钮关闭", () => {
     expect(WORKSHOP).toContain("onClick={() => setCustomize(null)}");
   });
 });
+
+describe("生成记录入口不依赖上传图片", () => {
+  it("查看生成记录放在弹窗头部,第一步就能看到", () => {
+    const bodyAt = WORKSHOP.indexOf("{/* Body */}");
+    expect(bodyAt).toBeGreaterThan(-1);
+    const header = WORKSHOP.slice(0, bodyAt);
+    expect(header).toContain('href="/account/ai-previews"');
+    expect(header).toContain("查看生成记录");
+    // 只留头部这一处入口,风格步骤底栏不再重复
+    const links = WORKSHOP.match(/href="\/account\/ai-previews"/g) ?? [];
+    expect(links).toHaveLength(1);
+  });
+});
