@@ -19,7 +19,7 @@
  * - sonner toast → antd App.useApp().message
  */
 
-import { App, Badge, Button, Modal, Segmented, Select } from "antd";
+import { App, Badge, Button, Modal, Pagination, Segmented, Select } from "antd";
 import {
   CheckCircle2,
   Copy,
@@ -54,6 +54,9 @@ import { MOCK_PRODUCT_LINES } from "@/features/image-gen/lib/product-lines-mock"
 import { productStyleTags } from "@/features/image-gen/lib/product-style";
 import { cn } from "@/lib/utils";
 
+/** 每页卡片数 —— 网格在 lg 是 4 列,20 张 = 5 行 */
+const EFFECTS_PAGE_SIZE = 20;
+
 interface ProductEffectsAdminViewProps {
   effects: ProductEffect[];
   /**
@@ -72,6 +75,7 @@ export function ProductEffectsAdminView({
   const [effects, setEffects] = useState<ProductEffect[]>(initialEffects);
   const [search, setSearch] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
+  const [page, setPage] = useState(1);
   const [deletingEffect, setDeletingEffect] = useState<ProductEffect | null>(
     null
   );
@@ -159,6 +163,8 @@ export function ProductEffectsAdminView({
         const created = data?.effect;
         if (created) {
           setEffects((prev) => [created, ...prev]);
+          // 新副本排在最前面,回到第一页让用户看得见
+          setPage(1);
         }
         message.success(
           data?.copiedPromptTemplate
@@ -189,6 +195,17 @@ export function ProductEffectsAdminView({
       (e.productLineIds ?? []).includes(selectedLineId);
     return matchSearch && matchCategory && matchLine;
   });
+
+  // 分页（按筛选后的结果分页；筛选条件一变回到第一页）
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / EFFECTS_PAGE_SIZE)
+  );
+  const currentPage = Math.min(page, totalPages);
+  const pagedEffects = filtered.slice(
+    (currentPage - 1) * EFFECTS_PAGE_SIZE,
+    currentPage * EFFECTS_PAGE_SIZE
+  );
 
   // 统计卡片数据
   const stats = useMemo(() => {
@@ -223,14 +240,20 @@ export function ProductEffectsAdminView({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               placeholder="搜索名称或ID..."
               className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border bg-muted/40 focus:bg-background focus:outline-none focus:ring-2 focus:ring-violet-500/30"
             />
           </div>
           <Select
             value={filterCategory}
-            onChange={setFilterCategory}
+            onChange={(value) => {
+              setFilterCategory(value);
+              setPage(1);
+            }}
             className="w-full sm:w-40"
             placeholder="分类"
             options={[
@@ -257,7 +280,10 @@ export function ProductEffectsAdminView({
           </span>
           <Segmented
             value={selectedLineId}
-            onChange={(v) => setSelectedLineId(v as string)}
+            onChange={(v) => {
+              setSelectedLineId(v as string);
+              setPage(1);
+            }}
             options={[
               { label: "全部", value: "all" },
               ...productLines.map((p) => ({
@@ -336,7 +362,7 @@ export function ProductEffectsAdminView({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {filtered.map((effect) => (
+          {pagedEffects.map((effect) => (
             <div
               key={effect.maskId}
               className="rounded-lg border bg-card text-card-foreground shadow-sm overflow-hidden hover:shadow-md transition-all"
@@ -564,6 +590,21 @@ export function ProductEffectsAdminView({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {filtered.length > 0 && (
+        <div className="flex justify-end">
+          <Pagination
+            current={currentPage}
+            pageSize={EFFECTS_PAGE_SIZE}
+            total={filtered.length}
+            showSizeChanger={false}
+            showTotal={(t, range) =>
+              `${range[0]}-${range[1]} / 共 ${t} 条（第 ${currentPage}/${totalPages} 页）`
+            }
+            onChange={(p) => setPage(p)}
+          />
         </div>
       )}
 
