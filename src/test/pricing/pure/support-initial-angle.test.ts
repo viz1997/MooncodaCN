@@ -599,6 +599,24 @@ describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
 
     expect(summary.totalWeight).toBeCloseTo(100, 6);
   });
+
+  it("耗材克重、支撑克重各自向上取整,总克重按取整后的值相加", () => {
+    const summary = summarizeBatch([
+      doneItem("a", 5.1, 2.1), // 耗材 6 + 支撑 3 = 9
+      doneItem("b", 8.01, 0.2), // 耗材 9 + 支撑 1 = 10
+    ]);
+
+    // 不是 ceil(5.1 + 2.1 + 8.01 + 0.2) = 16,而是逐项取整后相加 = 19
+    expect(summary.totalWeight).toBe(19);
+    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+  });
+
+  it("零头再小也向上取整,总克重不会出现小数", () => {
+    const summary = summarizeBatch([doneItem("a", 0.1, 0.1)]);
+
+    expect(summary.totalWeight).toBe(2);
+    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+  });
 });
 
 describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
@@ -727,6 +745,24 @@ describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
     );
     expect(finallyBlock).toContain("disposeActiveClients();");
     expect(code).toContain('status: "skipped", message: "已取消"');
+  });
+
+  it("批量汇总与明细都走 weightPanelNumbers,总克重显示为整数", () => {
+    const processor = stripComments(readSrc(BATCH_PROCESSOR));
+    expect(processor).toContain("weightPanelNumbers");
+    expect(processor).toContain("weightPanelNumbers(");
+
+    const section = stripComments(
+      readSrc("src/features/pricing/components/batch-mode-section.tsx")
+    );
+    expect(section).toContain("weightPanelNumbers");
+    expect(section).toContain(
+      "weightPanelNumbers(r.metrics.materialWeight, r.supportWeightG)"
+    );
+    expect(section).toContain("fmt(summary.totalWeight, 0)");
+    expect(section).not.toContain("fmt(summary.totalWeight, 1)");
+    expect(section).not.toContain("Math.ceil(r.metrics.materialWeight)");
+    expect(section).not.toContain("Math.ceil(r.supportWeightG)");
   });
 
   it("计算器:取消 / 清空 / 删除处理中的条目都会中止批次,导出只吃 slim result", () => {

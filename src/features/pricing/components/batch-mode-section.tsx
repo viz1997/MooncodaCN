@@ -1,5 +1,6 @@
 "use client";
 
+import { weightPanelNumbers } from "@mooncoda/print-tool-core/pricing/pose-comparison";
 import {
   Activity,
   AlertCircle,
@@ -318,7 +319,7 @@ export function BatchModeSection(props: BatchModeSectionProps) {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <StatBlock
             label={t("totalWeight")}
-            value={`${fmt(summary.totalWeight, 1)} g`}
+            value={`${fmt(summary.totalWeight, 0)} g`}
             icon={<Scale className="size-3.5" />}
             highlight
           />
@@ -385,6 +386,9 @@ function BatchItemRow({
   const t = useTranslations("MaterialPricing.batch");
   const r = item.result;
   const angle = r?.optimalAngle;
+  const weights = r
+    ? weightPanelNumbers(r.metrics.materialWeight, r.supportWeightG)
+    : null;
   const duration =
     item.startTime && item.endTime
       ? (item.endTime - item.startTime) / 1000
@@ -458,7 +462,7 @@ function BatchItemRow({
               variant="outline"
               className="font-mono border-zinc-700 bg-zinc-900 text-zinc-400"
             >
-              {Math.ceil(r.metrics.materialWeight)} g
+              {weights?.material ?? 0} g
             </Badge>
             <Badge
               variant="outline"
@@ -480,14 +484,14 @@ function BatchItemRow({
               支撑徽标:摆盘过是最优姿态的支撑,没摆盘是**初始角度**的支撑
               —— 不用先摆一次盘才知道要多少支撑。
             */}
-            {r.supportWeightG > 0 && (
+            {r.supportWeightG > 0 && weights && (
               <Badge
                 variant="outline"
                 className="font-mono border-violet-500/30 text-violet-300 bg-violet-500/15"
               >
                 {t("selfSupport", {
                   ratio: fmt(r.supportRatio * 100, 0),
-                  weight: Math.ceil(r.supportWeightG),
+                  weight: weights.support,
                 })}
               </Badge>
             )}
