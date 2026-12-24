@@ -36,8 +36,9 @@ const GALLERY = read(
 const HEADER = read(
   "src/features/marketing/components/storefront/wjp-store-header.tsx"
 );
-const WORKSHOP = read(
-  "src/features/storefront/components/custom-workshop.tsx"
+const WORKSHOP = read("src/features/storefront/components/custom-workshop.tsx");
+const MODAL_STORE = read(
+  "src/features/storefront/hooks/use-storefront-modal.ts"
 );
 const MIGRATION = read("scripts/apply-ai-preview-schema.ts");
 const PKG = read("package.json");
@@ -103,15 +104,39 @@ describe("找回来", () => {
   });
 
   it("头像下拉 + 工坊里都有入口", () => {
-    expect(HEADER).toContain('/account/ai-previews');
+    expect(HEADER).toContain("/account/ai-previews");
     expect(HEADER).toContain("Sparkles");
-    expect(WORKSHOP).toContain('/account/ai-previews');
+    expect(WORKSHOP).toContain("/account/ai-previews");
   });
 
   it("列表里还有生成中的行就轮询", () => {
     expect(GALLERY).toContain("/api/account/ai-previews");
     expect(GALLERY).toMatch(/POLL_INTERVAL_MS\s*=\s*8000/);
     expect(GALLERY).toContain("hasProcessing");
+  });
+
+  it("「继续定制」带着原图/预览图/风格直接恢复到规格步骤", () => {
+    expect(PAGE).toContain("getStorefrontProducts");
+    expect(PAGE).toContain("products={products}");
+    expect(GALLERY).toContain("resumeCustomize");
+    expect(GALLERY).toContain("handleResume");
+    expect(GALLERY).toContain("products.find");
+    expect(GALLERY).toContain("uploadedImage: preview.originalImageUrl");
+    expect(GALLERY).toContain("previewImageUrl: preview.previewImageUrl");
+    expect(GALLERY).toContain("styleId: preview.styleId");
+
+    expect(MODAL_STORE).toContain("customizeResume");
+    expect(MODAL_STORE).toContain("resumeCustomize");
+    expect(WORKSHOP).toContain("customizeResume");
+    expect(WORKSHOP).toContain("customizeResume.previewImageUrl");
+    expect(WORKSHOP).toContain("customizeResume.originalImageUrl");
+    expect(WORKSHOP).toContain("customizeResume.uploadedImage");
+    expect(WORKSHOP).toContain(
+      'setPhase(styleMatches ? "configure" : "style")'
+    );
+    // 恢复时的原图是 R2 地址;重新生成前转回 data URL
+    expect(WORKSHOP).toContain("imageSourceToDataUrl");
+    expect(WORKSHOP).toContain("imageDataUrl,");
   });
 });
 

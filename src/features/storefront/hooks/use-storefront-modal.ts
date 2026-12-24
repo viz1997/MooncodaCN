@@ -30,16 +30,36 @@ import { create } from "zustand";
 
 import type { StorefrontProduct } from "../types";
 
+/**
+ * 从「我的 AI 预览 · 继续定制」恢复生成现场所需的数据
+ *
+ * 生成记录里已经有原图 / 效果图 / 风格 —— 打开弹窗时直接恢复到「规格」步骤,
+ * 不用重新上传图片、也不用重新跑一次 AI。
+ */
+export type CustomizeResume = {
+  /** 作为「已上传图片」使用(原图 R2 地址;重新生成时再转 data URL) */
+  uploadedImage: string;
+  originalImageUrl: string;
+  previewImageUrl: string;
+  styleId: string | null;
+};
+
 interface StorefrontModalState {
   /** 当前打开 Quick View 的 product(null = 关闭) */
   quickViewProduct: StorefrontProduct | null;
   /** 当前打开 Custom Workshop 的 product(null = 关闭) */
   customizeProduct: StorefrontProduct | null;
+  /** 打开 Custom Workshop 时要恢复的 AI 预览(null = 从上传开始) */
+  customizeResume: CustomizeResume | null;
   /** 品类选择层是否打开(无商品的「定制」入口用) */
   customizePickerOpen: boolean;
 
   setQuickView: (product: StorefrontProduct | null) => void;
   setCustomize: (product: StorefrontProduct | null) => void;
+  resumeCustomize: (
+    product: StorefrontProduct,
+    resume: CustomizeResume
+  ) => void;
   openCustomizePicker: () => void;
   closeCustomizePicker: () => void;
   closeAll: () => void;
@@ -48,6 +68,7 @@ interface StorefrontModalState {
 export const useStorefrontModal = create<StorefrontModalState>((set) => ({
   quickViewProduct: null,
   customizeProduct: null,
+  customizeResume: null,
   customizePickerOpen: false,
 
   setQuickView: (product) =>
@@ -60,9 +81,19 @@ export const useStorefrontModal = create<StorefrontModalState>((set) => ({
   setCustomize: (product) =>
     set({
       customizeProduct: product,
+      // 普通入口打开 / 关闭时都清掉恢复现场,下次从上传开始
+      customizeResume: null,
       // 互斥:打开 Workshop 时关 Quick View
       quickViewProduct: product ? null : null,
       // 选完品类后 Workshop 接管,顺手把选择层收掉,避免两层 Dialog 叠着
+      customizePickerOpen: false,
+    }),
+
+  resumeCustomize: (product, resume) =>
+    set({
+      customizeProduct: product,
+      customizeResume: resume,
+      quickViewProduct: null,
       customizePickerOpen: false,
     }),
 
@@ -75,6 +106,7 @@ export const useStorefrontModal = create<StorefrontModalState>((set) => ({
     set({
       quickViewProduct: null,
       customizeProduct: null,
+      customizeResume: null,
       customizePickerOpen: false,
     }),
 }));

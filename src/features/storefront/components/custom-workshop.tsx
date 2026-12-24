@@ -227,6 +227,26 @@ async function readJsonSafely<T>(
   }
 }
 
+/**
+ * 把上传图来源转成 transform 接口要的 data URL
+ *
+ * 上传步骤产出的本来就是 data URL；从「我的 AI 预览 · 继续定制」恢复时
+ * `uploadedImage` 是 R2 上的原图地址 —— 用户回退到风格步重新生成预览时，
+ * 先把原图取回来转成 data URL 再提交。
+ */
+async function imageSourceToDataUrl(src: string): Promise<string> {
+  if (src.startsWith("data:")) return src;
+  const res = await fetch(src);
+  if (!res.ok) throw new Error("读取原图失败，请重新上传图片");
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("读取原图失败，请重新上传图片"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 /** 规格区的小节标题 */
 function SpecLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -239,6 +259,7 @@ function SpecLabel({ children }: { children: React.ReactNode }) {
 export function CustomWorkshop() {
   const { toast } = useToast();
   const product = useStorefrontModal((s) => s.customizeProduct);
+  const customizeResume = useStorefrontModal((s) => s.customizeResume);
   const setCustomize = useStorefrontModal((s) => s.setCustomize);
   const openCart = useCartUi((s) => s.openCart);
   const { addLineItem } = useCart();
@@ -430,31 +451,40 @@ export function CustomWorkshop() {
 
   // 初始化/重置:打开新 product 时
   React.useEffect(() => {
-    if (product) {
-      setPhase("upload");
-      setUploadedImage(null);
-      setUploadedFileName(null);
-      setPreviewUrl(null);
-      setOriginalImageUrl(null);
-      setPreviewStyleId(null);
-      // 类型默认取第一个(手办有 4 种;其他商品没有 figureTypes ⇒ null)
-      const firstType = product.figureTypes?.[0]?.key ?? null;
-      setSelectedFigureType(firstType);
-      const initialStyle = pickStyleForType(product, firstType);
-      setAiStyle(initialStyle);
-      // 「风格 / 款式」两层从选中的风格反推(2026-12-22)
-      const initialAxes = axesOfStyle(initialStyle);
-      setSelectedFigureArt(initialAxes.art);
-      setSelectedFigureTheme(initialAxes.theme);
+    if (!product) return;
+    // 类型默认取第一个(手办有 4 种;其他商品没有 figureTypes ⇒ null)
+    const firstType = product.figureTypes?.[0]?.key ?? null;
+    // 默认选中「标准款」,不是列表第一项 —— 以前默认 4cm,跟文案说的
+    // 8cm / 12cm 标准款对不上,用户一进来看到的价就是错的
+    const defaultSize =
+      product.sizes.find((s) => s.cm === product.defaultSizeCm) ??
+      product.sizes[0];
+
+    // 从「我的 AI 预览 · 继续定制」进来 —— 原图 / 预览图 / 风格都在记录里,
+    // 直接恢复到「规格」步骤(选尺寸 / 配件等),不用重新上传和生成。
+    if (customizeResume) {
+      const resumedStyle =
+        (customizeResume.styleId
+          ? product.aiStyles.find(
+              (style) => style.id === customizeResume.styleId
+            )
+          : undefined) ?? pickStyleForType(product, firstType);
+      const resumedType = resumedStyle?.figureType ?? firstType;
+      setSelectedFigureType(resumedType);
+      setAiStyle(resumedStyle);
+      // 「风格 / 款式」两层从恢复的风格反推(2026-12-22)
+      const resumedAxes = axesOfStyle(resumedStyle);
+      setSelectedFigureArt(resumedAxes.art);
+      setSelectedFigureTheme(resumedAxes.theme);
       setTransformError(null);
       // 作废在飞的 transform —— 上一个商品的响应回来不能写进当前状态
       transformSeqRef.current += 1;
+      setUploadedImage(customizeResume.uploadedImage);
+      setUploadedFileName(null);
+      setPreviewUrl(customizeResume.previewImageUrl);
+      setOriginalImageUrl(customizeResume.originalImageUrl);
+      setPreviewStyleId(customizeResume.styleId ?? resumedStyle?.id ?? null);
       setSelectedMaterialId(product.materials[0]?.id ?? null);
-      // 默认选中「标准款」,不是列表第一项 —— 以前默认 4cm,跟文案说的
-      // 8cm / 12cm 标准款对不上,用户一进来看到的价就是错的
-      const defaultSize =
-        product.sizes.find((s) => s.cm === product.defaultSizeCm) ??
-        product.sizes[0];
       setSelectedSizeId(defaultSize?.id ?? null);
       setSelectedAccessoryIds([]);
       setEngraving("");
@@ -463,8 +493,40 @@ export function CustomWorkshop() {
       setQty(1);
       setPricing(null);
       setPricingError(null);
+      const styleMatches =
+        Boolean(resumedStyle) &&
+        (!customizeResume.styleId ||
+          customizeResume.styleId === resumedStyle?.id);
+      setPhase(styleMatches ? "configure" : "style");
+      return;
     }
-  }, [product]);
+
+    setPhase("upload");
+    setUploadedImage(null);
+    setUploadedFileName(null);
+    setPreviewUrl(null);
+    setOriginalImageUrl(null);
+    setPreviewStyleId(null);
+    setSelectedFigureType(firstType);
+    const initialStyle = pickStyleForType(product, firstType);
+    setAiStyle(initialStyle);
+    // 「风格 / 款式」两层从选中的风格反推(2026-12-22)
+    const initialAxes = axesOfStyle(initialStyle);
+    setSelectedFigureArt(initialAxes.art);
+    setSelectedFigureTheme(initialAxes.theme);
+    setTransformError(null);
+    // 作废在飞的 transform —— 上一个商品的响应回来不能写进当前状态
+    transformSeqRef.current += 1;
+    setSelectedMaterialId(product.materials[0]?.id ?? null);
+    setSelectedSizeId(defaultSize?.id ?? null);
+    setSelectedAccessoryIds([]);
+    setEngraving("");
+    setDebouncedEngraving("");
+    setRushOrder(false);
+    setQty(1);
+    setPricing(null);
+    setPricingError(null);
+  }, [product, customizeResume]);
 
   // 刻字防抖:输入框每敲一下都触发定价请求,300ms 内的输入合并成一次
   React.useEffect(() => {
@@ -679,11 +741,12 @@ export function CustomWorkshop() {
     setTransformError(null);
 
     try {
+      const imageDataUrl = await imageSourceToDataUrl(uploadedImage);
       const res = await fetch("/api/store/ai/transform", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          imageDataUrl: uploadedImage,
+          imageDataUrl,
           aiStyleId: style.id,
           productTypeCode: product?.productTypeCode ?? "R",
           // 2026-12-09：自定义风格不在全局字典里，服务端要按 handle 找这件

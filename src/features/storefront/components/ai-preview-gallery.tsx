@@ -36,7 +36,9 @@ import {
 import { Link } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
 
+import { useStorefrontModal } from "../hooks/use-storefront-modal";
 import type { AiPreviewView } from "../lib/ai-preview-store";
+import type { StorefrontProduct } from "../types";
 
 /** 只要还有生成中的行，就按这个间隔刷新 */
 const POLL_INTERVAL_MS = 8000;
@@ -49,11 +51,14 @@ const STATUS_CHIP: Record<AiPreviewView["status"], string> = {
 
 export function AiPreviewGallery({
   initialPreviews,
+  products,
 }: {
   initialPreviews: AiPreviewView[];
+  products: StorefrontProduct[];
 }) {
   const t = useTranslations("StorefrontAiPreview");
   const locale = useLocale();
+  const resumeCustomize = useStorefrontModal((s) => s.resumeCustomize);
   const [previews, setPreviews] = React.useState(initialPreviews);
   const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -64,7 +69,9 @@ export function AiPreviewGallery({
   const refresh = React.useCallback(async () => {
     setRefreshing(true);
     try {
-      const res = await fetch("/api/account/ai-previews", { cache: "no-store" });
+      const res = await fetch("/api/account/ai-previews", {
+        cache: "no-store",
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { previews?: AiPreviewView[] };
       if (Array.isArray(data.previews)) {
@@ -97,6 +104,17 @@ export function AiPreviewGallery({
       }).format(new Date(iso)),
     [locale]
   );
+
+  /** 「继续定制」—— 带着这张预览直接回到定制弹窗的「规格」步骤 */
+  const handleResume = (preview: AiPreviewView, product: StorefrontProduct) => {
+    if (!preview.previewImageUrl) return;
+    resumeCustomize(product, {
+      uploadedImage: preview.originalImageUrl,
+      originalImageUrl: preview.originalImageUrl,
+      previewImageUrl: preview.previewImageUrl,
+      styleId: preview.styleId,
+    });
+  };
 
   const handleDownload = async (preview: AiPreviewView) => {
     const url = preview.previewImageUrl ?? preview.originalImageUrl;
@@ -159,9 +177,7 @@ export function AiPreviewGallery({
         }
       />
 
-      {error ? (
-        <p className="mb-4 text-sm text-destructive">{error}</p>
-      ) : null}
+      {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
 
       {hasProcessing ? (
         <p className="mb-4 text-sm text-muted-foreground">
@@ -174,6 +190,14 @@ export function AiPreviewGallery({
           const imageUrl =
             preview.previewImageUrl ?? preview.originalImageUrl ?? null;
           const busy = preview.status === "processing";
+          const product = preview.productHandle
+            ? (products.find((item) => item.handle === preview.productHandle) ??
+              null)
+            : null;
+          const canResume =
+            preview.status === "completed" &&
+            Boolean(preview.previewImageUrl) &&
+            Boolean(product);
           return (
             <div
               key={preview.id}
@@ -252,16 +276,28 @@ export function AiPreviewGallery({
                     {t("list.download")}
                   </Button>
                   {preview.productHandle ? (
-                    <Button
-                      asChild
-                      size="sm"
-                      variant="ghost"
-                      className="rounded-full"
-                    >
-                      <Link href={`/product/${preview.productHandle}`}>
+                    canResume && product ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="rounded-full"
+                        onClick={() => handleResume(preview, product)}
+                        type="button"
+                      >
                         {t("list.openProduct")}
-                      </Link>
-                    </Button>
+                      </Button>
+                    ) : (
+                      <Button
+                        asChild
+                        size="sm"
+                        variant="ghost"
+                        className="rounded-full"
+                      >
+                        <Link href={`/product/${preview.productHandle}`}>
+                          {t("list.openProduct")}
+                        </Link>
+                      </Button>
+                    )
                   ) : null}
                 </div>
               </div>

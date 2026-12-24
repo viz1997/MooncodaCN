@@ -23,6 +23,7 @@ import { redirect } from "next/navigation";
 
 import { AiPreviewGallery } from "@/features/storefront/components/ai-preview-gallery";
 import { listUserAiPreviews } from "@/features/storefront/lib/ai-preview-store";
+import { getStorefrontProducts } from "@/features/storefront/lib/storefront-catalog";
 import { getServerSession } from "@/lib/auth/server";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,10 @@ export default async function AccountAiPreviewsPage() {
     redirect("/sign-in?callbackUrl=/account/ai-previews");
   }
 
-  const previews = await listUserAiPreviews(session.user.id, 30);
+  const [previews, products] = await Promise.all([
+    listUserAiPreviews(session.user.id, 30),
+    getStorefrontProducts(),
+  ]);
 
-  return <AiPreviewGallery initialPreviews={previews} />;
+  return <AiPreviewGallery initialPreviews={previews} products={products} />;
 }
