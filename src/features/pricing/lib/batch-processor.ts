@@ -42,6 +42,7 @@ import type {
   OptimalAngle,
   SupportParams,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer";
+import { weightPanelNumbers } from "@mooncoda/print-tool-core/pricing/pose-comparison";
 import {
   detectReliefKind,
   reliefLiftMm,
@@ -677,20 +678,20 @@ export function summarizeBatch(items: BatchItem[]) {
   const done = items.filter((i) => i.status === "done");
   const errors = items.filter((i) => i.status === "error");
   const total = items.length;
-  // 模型克重 / 支撑克重 / 总克重 —— 跟单模型页的三个数同一个口径:
-  // **先汇总整批原始值,再各自向上取整**;总克重 = 模型克重 + 支撑克重。
-  // 不要拿每条明细各自 ceil 后的值相加 —— 18 个模型会累计多出十几克。
-  const rawMaterialWeight = done.reduce(
-    (s, i) => s + (i.result?.metrics.materialWeight ?? 0),
-    0
-  );
-  const rawSupportWeight = done.reduce(
-    (s, i) => s + (i.result?.supportWeightG ?? 0),
-    0
-  );
-  // epsilon 防止浮点误差(比如恰好整数被算成 x.0000000001)多进一位
-  const materialWeight = Math.ceil(rawMaterialWeight - 1e-9) || 0;
-  const supportWeight = Math.ceil(rawSupportWeight - 1e-9) || 0;
+  // 模型克重 / 支撑克重 / 总克重 —— **每条明细各自向上取整后直接相加**:
+  // 汇总的模型克重 = Σ 明细行显示的模型克重,支撑克重 = Σ 明细行显示的支撑克重,
+  // 总克重 = 模型克重 + 支撑克重 —— 页面上每一行的数加起来正好等于汇总。
+  let materialWeight = 0;
+  let supportWeight = 0;
+  for (const item of done) {
+    if (!item.result) continue;
+    const weights = weightPanelNumbers(
+      item.result.metrics.materialWeight,
+      item.result.supportWeightG
+    );
+    materialWeight += weights.material;
+    supportWeight += weights.support;
+  }
   const totalWeight = materialWeight + supportWeight;
 
   const avgTime =

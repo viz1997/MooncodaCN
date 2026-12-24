@@ -603,32 +603,32 @@ describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
     expect(summary.totalWeight).toBe(100);
   });
 
-  it("模型克重和支撑克重分别汇总原始值后向上取整,总克重等于两者之和", () => {
+  it("模型克重、支撑克重按每条明细取整后直接相加,总克重等于两者之和", () => {
     const summary = summarizeBatch([
       doneItem("a", 5.1, 2.1),
       doneItem("b", 8.01, 0.2),
     ]);
 
-    // 模型原始 13.11 → 14;支撑原始 2.3 → 3;总克重 = 14 + 3 = 17。
-    // 不是逐项取整后相加 (6+3)+(9+1) = 19(累计多算)。
-    expect(summary.materialWeight).toBe(14);
-    expect(summary.supportWeight).toBe(3);
-    expect(summary.totalWeight).toBe(17);
+    // 明细 a: 模型 6 + 支撑 3;明细 b: 模型 9 + 支撑 1
+    // 汇总:模型 15,支撑 4,总克重 19
+    expect(summary.materialWeight).toBe(15);
+    expect(summary.supportWeight).toBe(4);
+    expect(summary.totalWeight).toBe(19);
     expect(summary.totalWeight).toBe(
       summary.materialWeight + summary.supportWeight
     );
   });
 
-  it("18 项批量汇总不会因为单项取整而累计虚高", () => {
-    // 每项原始模型 5.1、支撑 2.1;
-    // 18 项合计模型 91.8 → 92,支撑 37.8 → 38,总克重 130。
+  it("18 项批量汇总 = 18 条明细的取整值直接相加", () => {
+    // 每项 5.1 → 模型 6 g、2.1 → 支撑 3 g
+    // 18 项:模型 108 g,支撑 54 g,总克重 162 g
     const items = Array.from({ length: 18 }, (_, i) =>
       doneItem(`item-${i}`, 5.1, 2.1)
     );
     const summary = summarizeBatch(items);
-    expect(summary.materialWeight).toBe(92);
-    expect(summary.supportWeight).toBe(38);
-    expect(summary.totalWeight).toBe(130);
+    expect(summary.materialWeight).toBe(108);
+    expect(summary.supportWeight).toBe(54);
+    expect(summary.totalWeight).toBe(162);
     expect(summary.totalWeight).toBe(
       summary.materialWeight + summary.supportWeight
     );
@@ -771,16 +771,16 @@ describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
     expect(code).toContain('status: "skipped", message: "已取消"');
   });
 
-  it("明细向上取整,汇总显示总克重/模型克重/支撑克重且都是整数", () => {
+  it("明细与汇总都走 weightPanelNumbers,模型/支撑单项取整后直接相加", () => {
     const processor = stripComments(readSrc(BATCH_PROCESSOR));
-    expect(processor).toContain("rawMaterialWeight");
-    expect(processor).toContain("rawSupportWeight");
-    expect(processor).toContain("Math.ceil(rawMaterialWeight - 1e-9)");
-    expect(processor).toContain("Math.ceil(rawSupportWeight - 1e-9)");
+    expect(processor).toContain("weightPanelNumbers");
+    expect(processor).toContain("item.result.metrics.materialWeight");
+    expect(processor).toContain("item.result.supportWeightG");
+    expect(processor).toContain("materialWeight += weights.material");
+    expect(processor).toContain("supportWeight += weights.support");
     expect(processor).toContain(
       "const totalWeight = materialWeight + supportWeight;"
     );
-    expect(processor).not.toContain("weightPanelNumbers");
 
     const section = stripComments(
       readSrc("src/features/pricing/components/batch-mode-section.tsx")
