@@ -316,12 +316,23 @@ export function BatchModeSection(props: BatchModeSectionProps) {
 
       {/* 汇总 */}
       {hasItems && summary.done > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <StatBlock
             label={t("totalWeight")}
             value={`${fmt(summary.totalWeight, 0)} g`}
             icon={<Scale className="size-3.5" />}
             highlight
+          />
+          <StatBlock
+            label={t("modelWeight")}
+            value={`${fmt(summary.materialWeight, 0)} g`}
+            icon={<Scale className="size-3.5" />}
+          />
+          <StatBlock
+            label={t("supportWeight")}
+            value={`${fmt(summary.supportWeight, 0)} g`}
+            icon={<Compass className="size-3.5" />}
+            muted
           />
           <StatBlock
             label={t("doneCount")}

@@ -1325,6 +1325,8 @@
       "dropHint": "松手即可加入队列",
       "dropPending": "文件将在本地解析，不会上传服务器",
       "totalWeight": "总克重",
+      "modelWeight": "模型克重",
+      "supportWeight": "支撑克重",
       "doneCount": "完成数",
       "avgTime": "平均耗时",
       "settingsReminder": "批量沿用当前参数：实心比例 <b>{solidRatio}%</b>、智能摆盘 <b>{angle}</b>",

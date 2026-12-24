@@ -584,49 +584,62 @@ describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
     };
   }
 
-  it("支撑克重(初始角度)要算进总克重", () => {
+  it("模型克重、支撑克重、总克重各自汇总并向上取整", () => {
     const summary = summarizeBatch([
       doneItem("a", 100, 20),
       doneItem("b", 200, 30),
     ]);
 
-    // (100+20) + (200+30) = 350
-    expect(summary.totalWeight).toBeCloseTo(350, 6);
+    expect(summary.materialWeight).toBe(300);
+    expect(summary.supportWeight).toBe(50);
+    expect(summary.totalWeight).toBe(350);
   });
 
-  it("没算支撑的条目只算耗材那部分", () => {
+  it("没算支撑的条目只算模型克重那部分", () => {
     const summary = summarizeBatch([doneItem("a", 100, 0)]);
 
-    expect(summary.totalWeight).toBeCloseTo(100, 6);
+    expect(summary.materialWeight).toBe(100);
+    expect(summary.supportWeight).toBe(0);
+    expect(summary.totalWeight).toBe(100);
   });
 
-  it("总克重先汇总原始值再向上取整,不是逐项取整后相加", () => {
+  it("模型克重和支撑克重分别汇总原始值后向上取整,总克重等于两者之和", () => {
     const summary = summarizeBatch([
-      doneItem("a", 5.1, 2.1), // 原始 7.2
-      doneItem("b", 8.01, 0.2), // 原始 8.21
+      doneItem("a", 5.1, 2.1),
+      doneItem("b", 8.01, 0.2),
     ]);
 
-    // 原始总和 15.41 → 16;逐项 ceil 会变成 (6+3)+(9+1) = 19(累计多算)
-    expect(summary.totalWeight).toBe(16);
-    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+    // 模型原始 13.11 → 14;支撑原始 2.3 → 3;总克重 = 14 + 3 = 17。
+    // 不是逐项取整后相加 (6+3)+(9+1) = 19(累计多算)。
+    expect(summary.materialWeight).toBe(14);
+    expect(summary.supportWeight).toBe(3);
+    expect(summary.totalWeight).toBe(17);
+    expect(summary.totalWeight).toBe(
+      summary.materialWeight + summary.supportWeight
+    );
   });
 
   it("18 项批量汇总不会因为单项取整而累计虚高", () => {
-    // 每项原始 7.2 → 逐项 ceil 是 6+3=9,18 项会虚报 162;
-    // 整批原始总和 129.6 → 向上取整 130。
+    // 每项原始模型 5.1、支撑 2.1;
+    // 18 项合计模型 91.8 → 92,支撑 37.8 → 38,总克重 130。
     const items = Array.from({ length: 18 }, (_, i) =>
       doneItem(`item-${i}`, 5.1, 2.1)
     );
     const summary = summarizeBatch(items);
+    expect(summary.materialWeight).toBe(92);
+    expect(summary.supportWeight).toBe(38);
     expect(summary.totalWeight).toBe(130);
-    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+    expect(summary.totalWeight).toBe(
+      summary.materialWeight + summary.supportWeight
+    );
   });
 
-  it("零头再小也向上取整,总克重不会出现小数", () => {
+  it("零头再小也向上取整,三个数都不会出现小数", () => {
     const summary = summarizeBatch([doneItem("a", 0.1, 0.1)]);
 
-    expect(summary.totalWeight).toBe(1);
-    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+    expect(summary.materialWeight).toBe(1);
+    expect(summary.supportWeight).toBe(1);
+    expect(summary.totalWeight).toBe(2);
   });
 });
 
@@ -758,10 +771,15 @@ describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
     expect(code).toContain('status: "skipped", message: "已取消"');
   });
 
-  it("明细走 weightPanelNumbers 向上取整,总克重先汇总原始值再 ceil 并显示整数", () => {
+  it("明细向上取整,汇总显示总克重/模型克重/支撑克重且都是整数", () => {
     const processor = stripComments(readSrc(BATCH_PROCESSOR));
-    expect(processor).toContain("rawTotalWeight");
-    expect(processor).toContain("Math.ceil(rawTotalWeight - 1e-9)");
+    expect(processor).toContain("rawMaterialWeight");
+    expect(processor).toContain("rawSupportWeight");
+    expect(processor).toContain("Math.ceil(rawMaterialWeight - 1e-9)");
+    expect(processor).toContain("Math.ceil(rawSupportWeight - 1e-9)");
+    expect(processor).toContain(
+      "const totalWeight = materialWeight + supportWeight;"
+    );
     expect(processor).not.toContain("weightPanelNumbers");
 
     const section = stripComments(
@@ -771,6 +789,10 @@ describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
     expect(section).toContain(
       "weightPanelNumbers(r.metrics.materialWeight, r.supportWeightG)"
     );
+    expect(section).toContain('t("modelWeight")');
+    expect(section).toContain('t("supportWeight")');
+    expect(section).toContain("fmt(summary.materialWeight, 0)");
+    expect(section).toContain("fmt(summary.supportWeight, 0)");
     expect(section).toContain("fmt(summary.totalWeight, 0)");
     expect(section).not.toContain("fmt(summary.totalWeight, 1)");
     expect(section).not.toContain("Math.ceil(r.metrics.materialWeight)");

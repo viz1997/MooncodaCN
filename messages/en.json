@@ -1324,6 +1324,8 @@
       "dropHint": "Release to queue them",
       "dropPending": "Files are parsed locally and never uploaded",
       "totalWeight": "Total weight",
+      "modelWeight": "Model weight",
+      "supportWeight": "Support weight",
       "doneCount": "Completed",
       "avgTime": "Avg. time",
       "settingsReminder": "Batch uses the current parameters: fill ratio <b>{solidRatio}%</b>, orientation optimization <b>{angle}</b>",

@@ -677,18 +677,22 @@ export function summarizeBatch(items: BatchItem[]) {
   const done = items.filter((i) => i.status === "done");
   const errors = items.filter((i) => i.status === "error");
   const total = items.length;
-  // 总克重 = 耗材克重 + 支撑克重 —— 打印出来还没洗支撑时,这一批整块称重的总和。
-  // **先汇总原始值,再对整批总额向上取整** —— 明细行各自 ceil 只是单项显示口径,
-  // 如果拿取整后的每项相加,18 个模型会累计多出十几克(182 vs 实际 164)。
-  const rawTotalWeight = done.reduce(
-    (s, i) =>
-      s +
-      (i.result?.metrics.materialWeight ?? 0) +
-      (i.result?.supportWeightG ?? 0),
+  // 模型克重 / 支撑克重 / 总克重 —— 跟单模型页的三个数同一个口径:
+  // **先汇总整批原始值,再各自向上取整**;总克重 = 模型克重 + 支撑克重。
+  // 不要拿每条明细各自 ceil 后的值相加 —— 18 个模型会累计多出十几克。
+  const rawMaterialWeight = done.reduce(
+    (s, i) => s + (i.result?.metrics.materialWeight ?? 0),
+    0
+  );
+  const rawSupportWeight = done.reduce(
+    (s, i) => s + (i.result?.supportWeightG ?? 0),
     0
   );
   // epsilon 防止浮点误差(比如恰好整数被算成 x.0000000001)多进一位
-  const totalWeight = Math.ceil(rawTotalWeight - 1e-9);
+  const materialWeight = Math.ceil(rawMaterialWeight - 1e-9) || 0;
+  const supportWeight = Math.ceil(rawSupportWeight - 1e-9) || 0;
+  const totalWeight = materialWeight + supportWeight;
+
   const avgTime =
     done.length > 0
       ? done.reduce((s, i) => s + ((i.endTime ?? 0) - (i.startTime ?? 0)), 0) /
@@ -700,6 +704,8 @@ export function summarizeBatch(items: BatchItem[]) {
     done: done.length,
     errors: errors.length,
     pending: total - done.length - errors.length,
+    materialWeight,
+    supportWeight,
     totalWeight,
     avgTimeMs: avgTime,
   };
