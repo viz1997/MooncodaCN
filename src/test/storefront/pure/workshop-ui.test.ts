@@ -50,3 +50,22 @@ describe("图片点击放大预览", () => {
     expect(WORKSHOP).toContain("setZoomImage(originalImageUrl)");
   });
 });
+
+describe("生图弹窗只能点关闭按钮关闭", () => {
+  it("点遮罩 / 外部与按 Esc 不会关闭弹窗", () => {
+    expect(WORKSHOP).toContain(
+      "onInteractOutside={(event) => event.preventDefault()}"
+    );
+    expect(WORKSHOP).toContain(
+      "onPointerDownOutside={(event) => event.preventDefault()}"
+    );
+    expect(WORKSHOP).toContain(
+      "onEscapeKeyDown={(event) => event.preventDefault()}"
+    );
+  });
+
+  it("右上角关闭按钮仍然能关掉弹窗", () => {
+    expect(WORKSHOP).toContain('aria-label="关闭"');
+    expect(WORKSHOP).toContain("onClick={() => setCustomize(null)}");
+  });
+});

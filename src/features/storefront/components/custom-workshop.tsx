@@ -917,6 +917,11 @@ export function CustomWorkshop() {
       <DialogContent
         portalContainer={container}
         showCloseButton={false}
+        // 生图流程里误点外面会直接关掉弹窗并丢掉上传/生成进度 ——
+        // 只允许右上角的关闭按钮关闭,遮罩/外部点击和 Esc 都不关。
+        onInteractOutside={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
         // 定制流程是多步表单,正文自带说明,没有独立的 Description 节点。
         aria-describedby={undefined}
         className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] p-0 overflow-hidden flex flex-col sm:rounded-2xl"
