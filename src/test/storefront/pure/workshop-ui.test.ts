@@ -49,6 +49,18 @@ describe("图片点击放大预览", () => {
     expect(WORKSHOP).toContain("setZoomImage(previewUrl)");
     expect(WORKSHOP).toContain("setZoomImage(originalImageUrl)");
   });
+
+  it("lightbox 显式 pointer-events-auto,点空白遮罩可以关闭(点图片本身不关)", () => {
+    const lightboxAt = WORKSHOP.indexOf('aria-label="图片预览"');
+    expect(lightboxAt).toBeGreaterThan(-1);
+    const lightbox = WORKSHOP.slice(
+      WORKSHOP.lastIndexOf("<div", lightboxAt),
+      WORKSHOP.indexOf("</DialogPortal>", lightboxAt)
+    );
+    expect(lightbox).toContain("pointer-events-auto");
+    expect(lightbox).toContain("onClick={() => setZoomImage(null)}");
+    expect(lightbox).toContain("onClick={(event) => event.stopPropagation()}");
+  });
 });
 
 describe("生图弹窗只能点关闭按钮关闭", () => {

@@ -2061,7 +2061,9 @@ export function CustomWorkshop() {
           {/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 由上面的 keydown 监听统一处理 */}
           {/* biome-ignore lint/a11y/noStaticElementInteractions: 点击遮罩关闭 */}
           <div
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm sm:p-8"
+            // 主弹窗是模态 Dialog(会给 body 设 pointer-events:none)——
+            // 这层 lightbox 必须显式 pointer-events-auto 才能接住点击
+            className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm sm:p-8"
             role="dialog"
             aria-modal="true"
             aria-label="图片预览"
@@ -2069,7 +2071,10 @@ export function CustomWorkshop() {
           >
             <button
               type="button"
-              onClick={() => setZoomImage(null)}
+              onClick={(event) => {
+                event.stopPropagation();
+                setZoomImage(null);
+              }}
               aria-label="关闭预览"
               className="absolute right-4 top-4 z-10 flex size-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 sm:right-6 sm:top-6"
             >
@@ -2078,6 +2083,7 @@ export function CustomWorkshop() {
             <img
               src={zoomImage}
               alt="放大预览"
+              onClick={(event) => event.stopPropagation()}
               className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
             />
           </div>
