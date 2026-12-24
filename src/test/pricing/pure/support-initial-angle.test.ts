@@ -600,21 +600,32 @@ describe("批量汇总 —— 总克重 = 耗材克重 + 支撑克重", () => {
     expect(summary.totalWeight).toBeCloseTo(100, 6);
   });
 
-  it("耗材克重、支撑克重各自向上取整,总克重按取整后的值相加", () => {
+  it("总克重先汇总原始值再向上取整,不是逐项取整后相加", () => {
     const summary = summarizeBatch([
-      doneItem("a", 5.1, 2.1), // 耗材 6 + 支撑 3 = 9
-      doneItem("b", 8.01, 0.2), // 耗材 9 + 支撑 1 = 10
+      doneItem("a", 5.1, 2.1), // 原始 7.2
+      doneItem("b", 8.01, 0.2), // 原始 8.21
     ]);
 
-    // 不是 ceil(5.1 + 2.1 + 8.01 + 0.2) = 16,而是逐项取整后相加 = 19
-    expect(summary.totalWeight).toBe(19);
+    // 原始总和 15.41 → 16;逐项 ceil 会变成 (6+3)+(9+1) = 19(累计多算)
+    expect(summary.totalWeight).toBe(16);
+    expect(Number.isInteger(summary.totalWeight)).toBe(true);
+  });
+
+  it("18 项批量汇总不会因为单项取整而累计虚高", () => {
+    // 每项原始 7.2 → 逐项 ceil 是 6+3=9,18 项会虚报 162;
+    // 整批原始总和 129.6 → 向上取整 130。
+    const items = Array.from({ length: 18 }, (_, i) =>
+      doneItem(`item-${i}`, 5.1, 2.1)
+    );
+    const summary = summarizeBatch(items);
+    expect(summary.totalWeight).toBe(130);
     expect(Number.isInteger(summary.totalWeight)).toBe(true);
   });
 
   it("零头再小也向上取整,总克重不会出现小数", () => {
     const summary = summarizeBatch([doneItem("a", 0.1, 0.1)]);
 
-    expect(summary.totalWeight).toBe(2);
+    expect(summary.totalWeight).toBe(1);
     expect(Number.isInteger(summary.totalWeight)).toBe(true);
   });
 });
@@ -747,10 +758,11 @@ describe("批量模式 —— 取消与内存守卫(源码守卫)", () => {
     expect(code).toContain('status: "skipped", message: "已取消"');
   });
 
-  it("批量汇总与明细都走 weightPanelNumbers,总克重显示为整数", () => {
+  it("明细走 weightPanelNumbers 向上取整,总克重先汇总原始值再 ceil 并显示整数", () => {
     const processor = stripComments(readSrc(BATCH_PROCESSOR));
-    expect(processor).toContain("weightPanelNumbers");
-    expect(processor).toContain("weightPanelNumbers(");
+    expect(processor).toContain("rawTotalWeight");
+    expect(processor).toContain("Math.ceil(rawTotalWeight - 1e-9)");
+    expect(processor).not.toContain("weightPanelNumbers");
 
     const section = stripComments(
       readSrc("src/features/pricing/components/batch-mode-section.tsx")

@@ -42,7 +42,6 @@ import type {
   OptimalAngle,
   SupportParams,
 } from "@mooncoda/print-tool-core/pricing/angle-optimizer";
-import { weightPanelNumbers } from "@mooncoda/print-tool-core/pricing/pose-comparison";
 import {
   detectReliefKind,
   reliefLiftMm,
@@ -678,21 +677,18 @@ export function summarizeBatch(items: BatchItem[]) {
   const done = items.filter((i) => i.status === "done");
   const errors = items.filter((i) => i.status === "error");
   const total = items.length;
-  // 总克重 = 耗材克重 + 支撑克重 —— 跟单模型页一个口径:
-  // 打印出来还没洗支撑时,这一批整块称重的总和。
-  // 支撑克重跟当前姿态走:摆盘过是最优姿态,没摆盘是初始角度。
-  // **耗材和支撑各自向上取整,再相加** —— 与明细行显示的两个数一致,
-  // 也跟单模型页 `weightPanelNumbers` 同一个口径,总克重本身也是整数。
-  const totalWeight = done.reduce((s, i) => {
-    if (!i.result) return s;
-    return (
+  // 总克重 = 耗材克重 + 支撑克重 —— 打印出来还没洗支撑时,这一批整块称重的总和。
+  // **先汇总原始值,再对整批总额向上取整** —— 明细行各自 ceil 只是单项显示口径,
+  // 如果拿取整后的每项相加,18 个模型会累计多出十几克(182 vs 实际 164)。
+  const rawTotalWeight = done.reduce(
+    (s, i) =>
       s +
-      weightPanelNumbers(
-        i.result.metrics.materialWeight,
-        i.result.supportWeightG
-      ).total
-    );
-  }, 0);
+      (i.result?.metrics.materialWeight ?? 0) +
+      (i.result?.supportWeightG ?? 0),
+    0
+  );
+  // epsilon 防止浮点误差(比如恰好整数被算成 x.0000000001)多进一位
+  const totalWeight = Math.ceil(rawTotalWeight - 1e-9);
   const avgTime =
     done.length > 0
       ? done.reduce((s, i) => s + ((i.endTime ?? 0) - (i.startTime ?? 0)), 0) /
