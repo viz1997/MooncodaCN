@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-
+import {
+  buildAdminDesignRows,
+  countOverrides,
+  type DesignDefaultRef,
+  toAdminDesignRow,
+  toAdminOverrideValues,
+} from "@/features/storefront/admin/design-types";
 import {
   applyDesignConfig,
   buildCatalogSource,
@@ -15,14 +21,6 @@ import type {
 } from "@/features/storefront/lib/catalog-source-types";
 import { MOCK_PRODUCTS } from "@/features/storefront/lib/mock-catalog";
 import type { StorefrontProduct } from "@/features/storefront/types";
-
-import {
-  buildAdminDesignRows,
-  countOverrides,
-  type DesignDefaultRef,
-  toAdminDesignRow,
-  toAdminOverrideValues,
-} from "@/features/storefront/admin/design-types";
 
 /**
  * 商城「设计级」资料读后台(2026-12-08)
@@ -216,7 +214,7 @@ describe("归一化 —— `buildDesignConfigs`", () => {
     expect(configs.get("c")?.isActive).toBeNull();
   });
 
-  it("没有 handle 的行直接跳过(不会挂到键 `\"\"` 上)", () => {
+  it('没有 handle 的行直接跳过(不会挂到键 `""` 上)', () => {
     const configs = buildDesignConfigs([row("", { title: "野行" })]);
     expect(configs.size).toBe(0);
   });
@@ -383,6 +381,118 @@ describe("设计级覆盖 —— `applyDesignConfig`", () => {
     const out = applyDesignConfig(item, source);
     expect(out.images).not.toBe(config.images);
     expect(out.images).toEqual(["https://cdn.test/x.png"]);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/*  商品详情图文块(2026-12-25)                                                  */
+/* -------------------------------------------------------------------------- */
+
+describe("商品详情图文块 —— 归一化 / 覆盖 / 后台视图", () => {
+  it("`buildDesignConfigs` 去空图块、去首尾空白;全空 ⇒ null", () => {
+    const configs = buildDesignConfigs([
+      row("a", {
+        detailBlocks: [
+          { image: " https://x.test/1.png ", title: " 标题 ", description: "" },
+          { image: "   ", title: "没图的块" },
+          { image: "", title: "", description: "" },
+        ],
+      }),
+      row("b", { detailBlocks: [] }),
+      row("c", { detailBlocks: [{ image: "  " }] }),
+    ]);
+    expect(configs.get("a")?.detailBlocks).toEqual([
+      {
+        image: "https://x.test/1.png",
+        title: "标题",
+        description: null,
+      },
+    ]);
+    expect(configs.get("b")?.detailBlocks).toBeNull();
+    expect(configs.get("c")?.detailBlocks).toBeNull();
+  });
+
+  it("`applyDesignConfig` 覆盖详情图文块(复制一份,不漏内部数组)", () => {
+    const item = design("a", "R", "s_keychain");
+    const source = sourceWith([
+      row("a", {
+        detailBlocks: [
+          { image: "https://x.test/1.png", title: "尺寸", description: "说明" },
+          { image: "https://x.test/2.png" },
+        ],
+      }),
+    ]);
+    const out = applyDesignConfig(item, source);
+    expect(out.detailBlocks).toEqual([
+      { image: "https://x.test/1.png", title: "尺寸", description: "说明" },
+      { image: "https://x.test/2.png", title: null, description: null },
+    ]);
+    const config = source.designs?.get("a");
+    expect(out.detailBlocks).not.toBe(config?.detailBlocks);
+  });
+
+  it("没配 detailBlocks ⇒ 保留商品原有值(逐字段兜底)", () => {
+    const item = design("a", "R", "s_keychain", {
+      detailBlocks: [
+        { image: "https://x.test/orig.png", title: null, description: null },
+      ],
+    });
+    const out = applyDesignConfig(
+      item,
+      sourceWith([row("a", { title: "只改标题" })])
+    );
+    expect(out.detailBlocks).toEqual(item.detailBlocks);
+  });
+
+  it("后台视图模型:详情图文块归一化 + 计入已改项 + 有效值", () => {
+    const values = toAdminOverrideValues({
+      handle: "a",
+      title: null,
+      titleEn: null,
+      subtitle: null,
+      subtitleEn: null,
+      description: null,
+      thumbnail: null,
+      coverUrl: null,
+      images: null,
+      badge: null,
+      leadTimeDays: null,
+      isActive: null,
+      sortOrder: null,
+      detailBlocks: [
+        { image: "https://x.test/1.png", title: " 标题 " },
+        { image: "" },
+      ],
+      updatedAt: null,
+    });
+    expect(values.detailBlocks).toEqual([
+      { image: "https://x.test/1.png", title: "标题", description: null },
+    ]);
+    expect(countOverrides(values)).toBe(1);
+
+    const adminRow = toAdminDesignRow(defaultRef("a"), {
+      handle: "a",
+      title: null,
+      titleEn: null,
+      subtitle: null,
+      subtitleEn: null,
+      description: null,
+      thumbnail: null,
+      coverUrl: null,
+      images: null,
+      badge: null,
+      leadTimeDays: null,
+      isActive: null,
+      sortOrder: null,
+      detailBlocks: [{ image: "https://x.test/1.png", title: "标题" }],
+      updatedAt: null,
+    });
+    expect(adminRow.detailBlocks).toEqual([
+      { image: "https://x.test/1.png", title: "标题", description: null },
+    ]);
+
+    const emptyRow = toAdminDesignRow(defaultRef("a"), null);
+    expect(emptyRow.detailBlocks).toEqual([]);
   });
 });
 
@@ -646,8 +756,7 @@ const DESIGN_STORE = "src/features/storefront/admin/design-store.ts";
 const STORE_ORDERS_ACTIONS = "src/features/storefront/admin/actions.ts";
 const STORE_ORDERS_TYPES = "src/features/storefront/admin/types.ts";
 const MIGRATION = "scripts/apply-storefront-design-schema.ts";
-const ADMIN_PAGE =
-  "src/app/[locale]/(admin)/admin/storefront-designs/page.tsx";
+const ADMIN_PAGE = "src/app/[locale]/(admin)/admin/storefront-designs/page.tsx";
 
 describe("设计级读后台 —— 扫描式守卫", () => {
   it("① `catalog-apply.ts` 是**纯函数** —— 不碰 DB", () => {
@@ -667,9 +776,7 @@ describe("设计级读后台 —— 扫描式守卫", () => {
     const code = stripComments(read(STOREFRONT_CATALOG));
     // decorate 的返回体是 applyDesignConfig( applyCatalogConfig( ... ) )
     // —— 设计级那层**包在**型号级外面(盖完型号名再盖设计资料)
-    expect(code).toMatch(
-      /return applyDesignConfig\(\s*applyCatalogConfig\(/
-    );
+    expect(code).toMatch(/return applyDesignConfig\(\s*applyCatalogConfig\(/);
   });
 
   it("④ 目录 / 详情都过滤**设计级**下架", () => {
@@ -692,7 +799,7 @@ describe("设计级读后台 —— 扫描式守卫", () => {
     expect(code).toContain("buildDesignConfigs(rows)");
   });
 
-  it("⑥ `design-actions.ts` 是 `\"use server\"`,且**不 re-export 类型**", () => {
+  it('⑥ `design-actions.ts` 是 `"use server"`,且**不 re-export 类型**', () => {
     const raw = read(DESIGN_ACTIONS);
     expect(/^\s*"use server";/.test(raw)).toBe(true);
 
@@ -750,22 +857,68 @@ describe("设计级读后台 —— 扫描式守卫", () => {
     expect(nav).toContain('href: "/admin/storefront-designs"');
     // 不再单独挂一个「商城设计」入口 —— 统一进「商品」
     expect(nav).not.toContain('title: "商城设计"');
-    const sidebar = read(
-      "src/features/admin/components/admin-sidebar.tsx"
+    const sidebar = read("src/features/admin/components/admin-sidebar.tsx");
+    expect(sidebar).toContain('商品: t("nav.products")');
+  });
+
+  it("⑬ 商品详情图文块接线:后台表单 / 保存 / 商城详情页 / 迁移脚本", () => {
+    const adminView = read(
+      "src/features/storefront/admin/components/storefront-designs-admin-view.tsx"
     );
-    expect(sidebar).toContain('"商品"');
+    expect(adminView).toContain("DesignDetailBlocksInput");
+    expect(adminView).toContain('name="detailBlocks"');
+
+    const detailInput = read(
+      "src/features/storefront/admin/components/detail-blocks-input.tsx"
+    );
+    expect(detailInput).toContain("ImageUploadInput");
+    expect(detailInput).toContain("添加图文块");
+
+    const actions = stripComments(read(DESIGN_ACTIONS));
+    expect(actions).toContain("detailBlocks");
+    expect(actions).toContain("detailBlocksOrNull");
+
+    const store = stripComments(read(DESIGN_STORE));
+    expect(store).toContain("detailBlocks: storefrontDesign.detailBlocks");
+    expect(store).toContain("detailBlocks: input.detailBlocks");
+
+    const priceSource = stripComments(read(PRICE_SOURCE));
+    expect(priceSource).toContain(
+      "detailBlocks: storefrontDesign.detailBlocks"
+    );
+
+    const schema = stripComments(read("src/db/schema.ts"));
+    expect(schema).toContain('detailBlocks: json("detail_blocks")');
+
+    const migration = stripComments(read(MIGRATION));
+    expect(migration).toContain('"detail_blocks" jsonb');
+    expect(migration).toContain('ADD COLUMN IF NOT EXISTS "detail_blocks"');
+    expect(migration).toContain("has_detail_blocks_column");
+
+    const detail = read(
+      "src/features/storefront/components/product-detail.tsx"
+    );
+    expect(detail).toContain("product.detailBlocks");
+    expect(detail).toContain("block.image");
+    expect(detail).toContain("block.title");
+    expect(detail).toContain("block.description");
   });
 
   it("⑫ 中英文 i18n 键集完全一致(`AdminStorefrontDesigns` + `nav.storefrontDesigns`)", () => {
     const zh = JSON.parse(read("messages/zh.json")) as Record<string, unknown>;
     const en = JSON.parse(read("messages/en.json")) as Record<string, unknown>;
 
-    expect(typeof (zh.nav as Record<string, unknown>).storefrontDesigns).toBe(
-      "string"
-    );
-    expect(typeof (en.nav as Record<string, unknown>).storefrontDesigns).toBe(
-      "string"
-    );
+    expect(
+      typeof (zh.AdminSidebar as Record<string, unknown>).nav === "object"
+    ).toBe(true);
+    const zhSidebarNav = (zh.AdminSidebar as Record<string, unknown>).nav as
+      | Record<string, unknown>
+      | undefined;
+    const enSidebarNav = (en.AdminSidebar as Record<string, unknown>).nav as
+      | Record<string, unknown>
+      | undefined;
+    expect(typeof zhSidebarNav?.storefrontDesigns).toBe("string");
+    expect(typeof enSidebarNav?.storefrontDesigns).toBe("string");
 
     const zhKeys = collectKeys(zh.AdminStorefrontDesigns).sort();
     const enKeys = collectKeys(en.AdminStorefrontDesigns).sort();

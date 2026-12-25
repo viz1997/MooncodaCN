@@ -165,6 +165,7 @@ async function readDesignOverrides(): Promise<
         maskId: storefrontDesign.maskId,
         styleMasks: storefrontDesign.styleMasks,
         styles: storefrontDesign.styles,
+        detailBlocks: storefrontDesign.detailBlocks,
       })
       .from(storefrontDesign);
     return buildDesignConfigs(rows);

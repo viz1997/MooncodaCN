@@ -56,6 +56,7 @@ import { listProductEffectsAdminAction } from "@/features/image-gen/admin/action
 import { ImageUploadInput } from "@/features/image-gen/admin/components/image-upload-input";
 import { DesignImagesInput } from "@/features/storefront/admin/components/design-images-input";
 import { DesignSkuSection } from "@/features/storefront/admin/components/design-sku-section";
+import { DesignDetailBlocksInput } from "@/features/storefront/admin/components/detail-blocks-input";
 import {
   adminCopyStorefrontDesignAction,
   adminListStorefrontDesignsAction,
@@ -82,6 +83,12 @@ type DesignFormValues = {
   coverUrl?: string;
   /** 详情图（多张，顺序即展示顺序） */
   images?: string[];
+  /** 商品详情图文块（2026-12-25）—— 图片 + 标题 + 描述，顺序即详情页展示顺序 */
+  detailBlocks?: {
+    image?: string | null;
+    title?: string | null;
+    description?: string | null;
+  }[];
   badge?: string;
   leadTimeDays?: number | null;
   sortOrder?: number | null;
@@ -611,6 +618,13 @@ function DesignRowForm(props: {
     const images = (values.images ?? [])
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
+    const detailBlocks = (values.detailBlocks ?? [])
+      .map((block) => ({
+        image: (block?.image ?? "").trim(),
+        title: block?.title?.trim() || null,
+        description: block?.description?.trim() || null,
+      }))
+      .filter((block) => block.image.length > 0);
 
     save({
       handle: row.handle,
@@ -622,6 +636,7 @@ function DesignRowForm(props: {
       thumbnail: values.thumbnail?.trim() || null,
       coverUrl: values.coverUrl?.trim() || null,
       images: images.length > 0 ? images : null,
+      detailBlocks: detailBlocks.length > 0 ? detailBlocks : null,
       badge: values.badge?.trim() || null,
       leadTimeDays: values.leadTimeDays ?? null,
       sortOrder: values.sortOrder ?? null,
@@ -677,6 +692,11 @@ function DesignRowForm(props: {
           thumbnail: row.override.thumbnail ?? "",
           coverUrl: row.override.coverUrl ?? "",
           images: row.override.images ?? [],
+          detailBlocks: (row.override.detailBlocks ?? []).map((block) => ({
+            image: block.image,
+            title: block.title ?? "",
+            description: block.description ?? "",
+          })),
           badge: row.override.badge ?? "",
           leadTimeDays: row.override.leadTimeDays ?? null,
           sortOrder: row.override.sortOrder ?? null,
@@ -761,6 +781,15 @@ function DesignRowForm(props: {
           extra={t("form.imagesHint", { count: d.images.length })}
         >
           <DesignImagesInput />
+        </Form.Item>
+
+        {/* 商品详情图文块（2026-12-25）—— 在详情页展示图片 + 标题 + 描述 */}
+        <Form.Item
+          name="detailBlocks"
+          label={t("form.detailBlocks")}
+          extra={t("form.detailBlocksHint")}
+        >
+          <DesignDetailBlocksInput />
         </Form.Item>
 
         <div className="grid gap-3 sm:grid-cols-3">

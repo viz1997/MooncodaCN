@@ -528,6 +528,54 @@ export function ProductDetail({ handle }: { handle: string }) {
           </div>
         </div>
 
+        {/* 商品详情图文（2026-12-25）—— 后台按设计配置的图文块 */}
+        {product.detailBlocks && product.detailBlocks.length > 0 ? (
+          <section className="mt-16 border-t border-border/60 pt-12 lg:mt-24">
+            <div className="mx-auto max-w-3xl">
+              <div className="mb-8 text-center">
+                <p className="eyebrow mb-2.5 text-[var(--accent)]">商品详情</p>
+                <h2 className="font-serif text-2xl font-medium tracking-tight sm:text-3xl">
+                  细节与说明
+                </h2>
+              </div>
+              <div className="space-y-10">
+                {product.detailBlocks.map((block, index) => (
+                  <figure
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 顺序就是后台排的顺序
+                    key={`${block.image}-${index}`}
+                    className="space-y-4"
+                  >
+                    <div className="overflow-hidden rounded-xl border border-border/60 bg-secondary/20 shadow-sm">
+                      <img
+                        src={block.image}
+                        alt={
+                          block.title ?? `${product.title} 详情图 ${index + 1}`
+                        }
+                        className="h-auto w-full object-cover"
+                        loading="lazy"
+                      />
+                    </div>
+                    {block.title || block.description ? (
+                      <figcaption className="space-y-2 text-center">
+                        {block.title ? (
+                          <h3 className="font-serif text-xl font-medium tracking-tight">
+                            {block.title}
+                          </h3>
+                        ) : null}
+                        {block.description ? (
+                          <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
+                            {block.description}
+                          </p>
+                        ) : null}
+                      </figcaption>
+                    ) : null}
+                  </figure>
+                ))}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         {/* Related products */}
         {related.length > 0 && (
           <section className="mt-16 border-t border-border/60 pt-12 lg:mt-24">

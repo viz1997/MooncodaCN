@@ -2656,6 +2656,8 @@
       "coverUrl": "封面原图 URL",
       "images": "gallery 图(一行一个 URL)",
       "imagesHint": "当前代码默认有 {count} 张图。留空 = 用默认。",
+      "detailBlocks": "商品详情图文",
+      "detailBlocksHint": "详情页展示的图文块（图片 + 标题 + 描述，可增删、可排序）。留空 = 详情页不显示详情图文区。",
       "badge": "徽章",
       "leadTimeDays": "工期(天)",
       "sortOrder": "系列内排序",

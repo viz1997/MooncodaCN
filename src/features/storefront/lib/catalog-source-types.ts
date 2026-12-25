@@ -130,6 +130,25 @@ export interface StorefrontStyleRowInput {
 }
 
 /**
+ * 商品详情图文块（2026-12-25）
+ *
+ * 每件商品自己的详情图文区：图片 + 标题 + 描述，数组顺序 = 详情页展示顺序。
+ * `image` 必须有值（空图块在归一化时会被丢掉）；标题 / 描述可空。
+ */
+export interface StorefrontDetailBlock {
+  readonly image: string;
+  readonly title: string | null;
+  readonly description: string | null;
+}
+
+/** DB 里读出来的**原始**详情图文行（宽松形状，兼容手改 / 老数据） */
+export interface StorefrontDetailBlockInput {
+  readonly image?: string | null;
+  readonly title?: string | null;
+  readonly description?: string | null;
+}
+
+/**
  * DB `storefront_design` 的一行 —— 只声明这个模块用得到的字段
  *
  * **每一列都可空** —— null / 空串 = 「没配」,回退到 `mock-catalog.ts` 的
@@ -155,6 +174,8 @@ export interface StorefrontDesignRow {
   readonly styleMasks?: Record<string, string> | null;
   /** 设计级的风格列表（2026-12-09）—— **原始行**，归一化在 catalog-apply */
   readonly styles?: readonly StorefrontStyleRowInput[] | null;
+  /** 商品详情图文块（2026-12-25）—— **原始行**，归一化在 catalog-apply */
+  readonly detailBlocks?: readonly StorefrontDetailBlockInput[] | null;
 }
 
 /**
@@ -182,6 +203,8 @@ export interface StorefrontDesignConfig {
   readonly styleMasks?: Record<string, string> | null;
   /** 设计级的风格列表（2026-12-09）—— null / 空 = 用全局默认 */
   readonly styles?: readonly StorefrontStyleConfig[] | null;
+  /** 商品详情图文块（2026-12-25）—— null / 空 = 不显示详情图文区 */
+  readonly detailBlocks?: readonly StorefrontDetailBlock[] | null;
 }
 
 /** 商品目录的「后台配置」快照 */

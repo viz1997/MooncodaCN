@@ -90,6 +90,7 @@ const STATEMENTS: Array<{ label: string; query: string }> = [
       "mask_id" text,
       "style_masks" jsonb,
       "styles" jsonb,
+      "detail_blocks" jsonb,
       "created_at" timestamp NOT NULL DEFAULT now(),
       "updated_at" timestamp NOT NULL DEFAULT now()
     );`,
@@ -117,6 +118,13 @@ const STATEMENTS: Array<{ label: string; query: string }> = [
     label: "ALTER TABLE storefront_design ADD COLUMN styles",
     query: `ALTER TABLE "storefront_design"
       ADD COLUMN IF NOT EXISTS "styles" jsonb;`,
+  },
+  {
+    // 2026-12-25：商品详情图文块（图片 + 标题 + 描述，可增删排序）。
+    // null / 空数组 = 不显示详情图文区。幂等补列。
+    label: "ALTER TABLE storefront_design ADD COLUMN detail_blocks",
+    query: `ALTER TABLE "storefront_design"
+      ADD COLUMN IF NOT EXISTS "detail_blocks" jsonb;`,
   },
 ];
 
@@ -173,6 +181,7 @@ async function main() {
     has_is_active_column: string;
     has_sort_order_column: string;
     has_mask_id_column: string;
+    has_detail_blocks_column: string;
   }>(
     `SELECT
       (SELECT count(*)::text FROM information_schema.tables
@@ -194,7 +203,10 @@ async function main() {
         AS has_sort_order_column,
       (SELECT count(*)::text FROM information_schema.columns
         WHERE table_name = 'storefront_design' AND column_name = 'mask_id')
-        AS has_mask_id_column;`
+        AS has_mask_id_column,
+      (SELECT count(*)::text FROM information_schema.columns
+        WHERE table_name = 'storefront_design' AND column_name = 'detail_blocks')
+        AS has_detail_blocks_column;`
   );
 
   const row = check.rows[0];
@@ -205,9 +217,16 @@ async function main() {
   console.log(`  ${yes(row?.table_exists)} storefront_design 表在`);
   console.log(`  ${yes(row?.has_handle_column)} storefront_design.handle`);
   console.log(`  ${yes(row?.has_images_column)} storefront_design.images`);
-  console.log(`  ${yes(row?.has_is_active_column)} storefront_design.is_active`);
-  console.log(`  ${yes(row?.has_sort_order_column)} storefront_design.sort_order`);
+  console.log(
+    `  ${yes(row?.has_is_active_column)} storefront_design.is_active`
+  );
+  console.log(
+    `  ${yes(row?.has_sort_order_column)} storefront_design.sort_order`
+  );
   console.log(`  ${yes(row?.has_mask_id_column)} storefront_design.mask_id`);
+  console.log(
+    `  ${yes(row?.has_detail_blocks_column)} storefront_design.detail_blocks`
+  );
   console.log(
     `  现有 ${row?.row_count ?? 0} 行(脚本不播种 —— 工作室自己在后台填)`
   );

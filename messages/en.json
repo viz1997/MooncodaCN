@@ -2655,6 +2655,8 @@
       "coverUrl": "Cover (original) URL",
       "images": "Gallery images (one URL per line)",
       "imagesHint": "The code default has {count} image(s). Leave empty to use the default.",
+      "detailBlocks": "Product detail blocks",
+      "detailBlocksHint": "Blocks shown on the product detail page (image + title + description; add, remove and reorder). Empty = no detail section on the product page.",
       "badge": "Badge",
       "leadTimeDays": "Lead time (days)",
       "sortOrder": "Sort within series",

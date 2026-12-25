@@ -47,6 +47,8 @@ import type {
   CatalogTypeRow,
   StorefrontDesignConfig,
   StorefrontDesignRow,
+  StorefrontDetailBlock,
+  StorefrontDetailBlockInput,
   StorefrontStyleConfig,
   StorefrontStyleRowInput,
 } from "./catalog-source-types";
@@ -67,9 +69,11 @@ function sameFigureTypes(
   b: readonly FigureTypeOption[] | undefined
 ): boolean {
   if (a === b) return true;
-  if (!a || !b) return false;
-  if (a.length !== b.length) return false;
-  return a.every((option, index) => option.key === b[index]?.key);
+  // 没配 figureTypes(undefined)跟「推出来是空列表」是一回事
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  return left.every((option, index) => option.key === right[index]?.key);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -142,6 +146,45 @@ function normalizeStyles(
     });
   }
   return out.length > 0 ? out : null;
+}
+
+/**
+ * 商品详情图文块归一化（2026-12-25）
+ *
+ * 只认有图片的块（没图的块在详情页上没有意义）；标题 / 描述去首尾空白，
+ * 空串 ⇒ null。全空 ⇒ null（= 不显示详情图文区）。
+ */
+function normalizeDetailBlocks(
+  value: readonly StorefrontDetailBlockInput[] | null | undefined
+): StorefrontDetailBlock[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: StorefrontDetailBlock[] = [];
+  for (const entry of value) {
+    const image = normalizeText(entry?.image);
+    if (!image) continue;
+    out.push({
+      image,
+      title: normalizeText(entry?.title),
+      description: normalizeText(entry?.description),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
+/** 两份详情图文块内容一样吗（用于「没变就原样返回」） */
+function sameDetailBlocks(
+  a: readonly StorefrontDetailBlock[] | undefined,
+  b: readonly StorefrontDetailBlock[] | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  return a.every(
+    (block, index) =>
+      block.image === b[index]?.image &&
+      block.title === b[index]?.title &&
+      block.description === b[index]?.description
+  );
 }
 
 /**
@@ -225,6 +268,7 @@ export function buildDesignConfigs(
       maskId: normalizeText(row.maskId),
       styleMasks: normalizeStyleMasks(row.styleMasks),
       styles: normalizeStyles(row.styles),
+      detailBlocks: normalizeDetailBlocks(row.detailBlocks),
     });
   }
   return designs;
@@ -413,6 +457,12 @@ export function applyDesignConfig(
     leadTimeDays: config.leadTimeDays ?? item.leadTimeDays,
     maskId: config.maskId ?? item.maskId ?? null,
     aiStyles: buildDesignAiStyles(item, config),
+    // 详情图文块 —— 复制一份，不把内部数组漏出去；没配就不加这个键
+    ...(config.detailBlocks
+      ? {
+          detailBlocks: config.detailBlocks.map((block) => ({ ...block })),
+        }
+      : {}),
   };
 
   // 类型选择项(2026-12-22)—— 跟着风格列表走
@@ -431,8 +481,9 @@ export function applyDesignConfig(
     next.originalPhoto === item.originalPhoto &&
     next.badge === item.badge &&
     next.leadTimeDays === item.leadTimeDays &&
-    next.maskId === item.maskId &&
+    (next.maskId ?? null) === (item.maskId ?? null) &&
     next.aiStyles === item.aiStyles &&
+    sameDetailBlocks(next.detailBlocks, item.detailBlocks) &&
     sameFigureTypes(next.figureTypes, item.figureTypes);
 
   return unchanged ? item : next;

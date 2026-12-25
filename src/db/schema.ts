@@ -2683,6 +2683,20 @@ export const storefrontDesign = pgTable(
         }[]
       | null
     >(),
+    /**
+     * 商品详情图文块（2026-12-25）
+     *
+     * 每件商品自己的详情图文区：`[{ image, title?, description? }]`，
+     * **数组顺序 = 详情页展示顺序**。null / 空数组 = 没配（不显示详情图文区）。
+     */
+    detailBlocks: json("detail_blocks").$type<
+      | {
+          image?: string | null;
+          title?: string | null;
+          description?: string | null;
+        }[]
+      | null
+    >(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

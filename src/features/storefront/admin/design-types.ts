@@ -28,6 +28,8 @@
  */
 
 import type {
+  StorefrontDetailBlock,
+  StorefrontDetailBlockInput,
   StorefrontStyleConfig,
   StorefrontStyleRowInput,
 } from "@/features/storefront/lib/catalog-source-types";
@@ -94,6 +96,8 @@ export interface DesignDefaultRef {
   maskId?: string | null;
   /** 可选风格(逐风格配效果模板用)—— 可空 */
   aiStyles?: { id: string; name: string }[];
+  /** 商品详情图文块（2026-12-25）—— 代码默认（目前为空，只在后台配） */
+  detailBlocks?: StorefrontDetailBlock[];
   typeLabel: string;
   typeLabelEn: string;
   seriesName: string;
@@ -130,6 +134,8 @@ export interface AdminDesignOverrideSource {
   styleMasks?: Record<string, string> | null;
   /** 设计级的风格列表（2026-12-09）—— 原始行 */
   styles?: readonly StorefrontStyleRowInput[] | null;
+  /** 商品详情图文块（2026-12-25）—— 原始行 */
+  detailBlocks?: readonly StorefrontDetailBlockInput[] | null;
   updatedAt: Date | null;
 }
 
@@ -158,6 +164,8 @@ export interface AdminDesignOverrideValues {
   styleMasks: Record<string, string> | null;
   /** 设计级的风格列表（2026-12-09）—— null = 不配(用全局默认) */
   styles: StorefrontStyleConfig[] | null;
+  /** 商品详情图文块（2026-12-25）—— null = 没配(不显示详情图文区) */
+  detailBlocks: StorefrontDetailBlock[] | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -197,6 +205,8 @@ export interface AdminDesignRow {
   styleMasks: Record<string, string> | null;
   /** 设计级的风格列表（2026-12-09）—— null = 用全局默认 */
   styles: StorefrontStyleConfig[] | null;
+  /** 商品详情图文块（2026-12-25）—— 有效值（覆盖 ?? 默认，空数组 = 没有） */
+  detailBlocks: StorefrontDetailBlock[];
   /** 这件商品可选的**风格字典**(后台逐风格配效果模板时从里面挑) */
   aiStyles: { id: string; name: string }[];
 
@@ -284,6 +294,29 @@ function stylesOrNull(
   return out.length > 0 ? out : null;
 }
 
+/**
+ * 商品详情图文块归一化（2026-12-25）
+ *
+ * 跟 `catalog-apply.ts` 的 `normalizeDetailBlocks` 同一个口径：
+ * 只认有图片的块、去首尾空白、全空 ⇒ null。
+ */
+function detailBlocksOrNull(
+  value: readonly StorefrontDetailBlockInput[] | null | undefined
+): StorefrontDetailBlock[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: StorefrontDetailBlock[] = [];
+  for (const entry of value) {
+    const image = textOrNull(entry?.image);
+    if (!image) continue;
+    out.push({
+      image,
+      title: textOrNull(entry?.title),
+      description: textOrNull(entry?.description),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 /** 从库里的行造「覆盖值」那一份(把空串归一化成 null) */
 export function toAdminOverrideValues(
   row: AdminDesignOverrideSource | null
@@ -299,8 +332,7 @@ export function toAdminOverrideValues(
     images: imagesOrNull(row?.images),
     badge: textOrNull(row?.badge),
     leadTimeDays:
-      typeof row?.leadTimeDays === "number" &&
-      Number.isFinite(row.leadTimeDays)
+      typeof row?.leadTimeDays === "number" && Number.isFinite(row.leadTimeDays)
         ? row.leadTimeDays
         : null,
     isActive: typeof row?.isActive === "boolean" ? row.isActive : null,
@@ -311,6 +343,7 @@ export function toAdminOverrideValues(
     maskId: textOrNull(row?.maskId),
     styleMasks: styleMasksOrNull(row?.styleMasks),
     styles: stylesOrNull(row?.styles),
+    detailBlocks: detailBlocksOrNull(row?.detailBlocks),
   };
 }
 
@@ -337,6 +370,7 @@ export function countOverrides(values: AdminDesignOverrideValues): number {
   if (values.maskId !== null) count += 1;
   if (values.styleMasks !== null) count += 1;
   if (values.styles !== null) count += 1;
+  if (values.detailBlocks !== null) count += 1;
   return count;
 }
 
@@ -376,6 +410,7 @@ export function toAdminDesignRow(
     maskId: override.maskId ?? design.maskId ?? null,
     styleMasks: override.styleMasks,
     styles: override.styles,
+    detailBlocks: override.detailBlocks ?? design.detailBlocks ?? [],
     aiStyles: design.aiStyles ?? [],
 
     defaults: design,

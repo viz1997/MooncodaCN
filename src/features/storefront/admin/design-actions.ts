@@ -95,6 +95,7 @@ function buildDesignDefaults(): DesignDefaultRef[] {
       id: style.id,
       name: style.name,
     })),
+    detailBlocks: product.detailBlocks ?? [],
     typeLabel: product.typeLabel,
     typeLabelEn: product.typeLabelEn,
     seriesName: product.seriesName,
@@ -169,6 +170,20 @@ const designSchema = z.object({
       })
     )
     .max(200)
+    .nullish(),
+  /**
+   * 商品详情图文块（2026-12-25）—— 每块：图片 URL + 标题 + 描述。
+   * 只认有图片的块（服务端归一化时把空图块过滤掉）。
+   */
+  detailBlocks: z
+    .array(
+      z.object({
+        image: z.string().max(2048),
+        title: z.string().max(200).nullish(),
+        description: z.string().max(4000).nullish(),
+      })
+    )
+    .max(40)
     .nullish(),
 });
 
@@ -249,6 +264,35 @@ function stylesOrNull(
   return out.length > 0 ? out : null;
 }
 
+/** 详情图文块归一化 —— 只认有图片的块、去首尾空白、全空 ⇒ null（2026-12-25） */
+function detailBlocksOrNull(
+  value:
+    | readonly {
+        image?: string | null | undefined;
+        title?: string | null | undefined;
+        description?: string | null | undefined;
+      }[]
+    | null
+    | undefined
+) {
+  if (!value) return null;
+  const out: {
+    image: string;
+    title: string | null;
+    description: string | null;
+  }[] = [];
+  for (const entry of value) {
+    const image = textOrNull(entry?.image);
+    if (!image) continue;
+    out.push({
+      image,
+      title: textOrNull(entry?.title),
+      description: textOrNull(entry?.description),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 /* -------------------------------------------------------------------------- */
 /*  读                                                                         */
 /* -------------------------------------------------------------------------- */
@@ -304,6 +348,7 @@ export const adminSaveStorefrontDesignAction = withAdminDesignAction("save")
         maskId: textOrNull(parsedInput.maskId),
         styleMasks: styleMasksOrNull(parsedInput.styleMasks),
         styles: stylesOrNull(parsedInput.styles),
+        detailBlocks: detailBlocksOrNull(parsedInput.detailBlocks),
       });
     } catch (error) {
       const info = describeDbError(error);

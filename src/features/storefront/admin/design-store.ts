@@ -26,9 +26,11 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import { storefrontDesign } from "@/db/schema";
-
+import type {
+  StorefrontDetailBlock,
+  StorefrontStyleConfig,
+} from "@/features/storefront/lib/catalog-source-types";
 import type { AdminDesignOverrideSource } from "./design-types";
-import type { StorefrontStyleConfig } from "@/features/storefront/lib/catalog-source-types";
 
 /** 后台列表 / 目录装配都用它读 —— 全部的设计级覆盖行 */
 export async function listStorefrontDesignOverrides(): Promise<
@@ -52,6 +54,7 @@ export async function listStorefrontDesignOverrides(): Promise<
       maskId: storefrontDesign.maskId,
       styleMasks: storefrontDesign.styleMasks,
       styles: storefrontDesign.styles,
+      detailBlocks: storefrontDesign.detailBlocks,
       updatedAt: storefrontDesign.updatedAt,
     })
     .from(storefrontDesign);
@@ -83,6 +86,7 @@ export async function upsertStorefrontDesign(input: {
   maskId: string | null;
   styleMasks: Record<string, string> | null;
   styles: StorefrontStyleConfig[] | null;
+  detailBlocks: StorefrontDetailBlock[] | null;
 }): Promise<void> {
   const now = new Date();
   await db
@@ -104,6 +108,7 @@ export async function upsertStorefrontDesign(input: {
       maskId: input.maskId,
       styleMasks: input.styleMasks,
       styles: input.styles,
+      detailBlocks: input.detailBlocks,
       createdAt: now,
       updatedAt: now,
     })
@@ -125,6 +130,7 @@ export async function upsertStorefrontDesign(input: {
         maskId: input.maskId,
         styleMasks: input.styleMasks,
         styles: input.styles,
+        detailBlocks: input.detailBlocks,
         updatedAt: now,
       },
     });

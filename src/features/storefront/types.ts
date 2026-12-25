@@ -20,6 +20,7 @@ import type {
   CouponErrorCode,
   CouponView,
 } from "@/features/coupon/lib/coupon-calc";
+import type { StorefrontDetailBlock } from "@/features/storefront/lib/catalog-source-types";
 import type { FigureTypeOption } from "@/features/storefront/lib/figure-matrix";
 
 /* -------------------------------------------------------------------------- */
@@ -164,6 +165,12 @@ export interface StorefrontProduct {
   thumbnail: string;
   /** gallery 图列表 */
   images: string[];
+  /**
+   * 商品详情图文块（2026-12-25）—— 后台按设计配置，详情页展示。
+   *
+   * 空 / 未配 = 不显示详情图文区（老数据 / 代码默认）。
+   */
+  detailBlocks?: StorefrontDetailBlock[];
   /** 渲染前原图(用于 customize 流程) */
   originalPhoto: string;
   /** 渲染后成图(用于 customize 默认 preview) */
