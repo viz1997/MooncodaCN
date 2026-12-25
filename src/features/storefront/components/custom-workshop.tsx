@@ -182,8 +182,9 @@ interface PricingResponse {
 }
 
 const STEPS: { id: Phase; label: string; num: string }[] = [
-  { id: "upload", label: "上传", num: "01" },
-  { id: "style", label: "风格", num: "02" },
+  // 生图流程:先选风格,再上传照片(2026-12-25)
+  { id: "style", label: "风格", num: "01" },
+  { id: "upload", label: "上传", num: "02" },
   { id: "configure", label: "规格", num: "03" },
   { id: "review", label: "确认", num: "04" },
 ];
@@ -444,8 +445,8 @@ export function CustomWorkshop() {
    * 改了风格又没重新生成时,stepper 上的「03 规格」点不动:必须先重生成。
    */
   const stepReachable = (id: Phase): boolean => {
-    if (id === "upload") return true;
-    if (id === "style") return Boolean(uploadedImage);
+    // 风格、上传都可以先看/先选 —— 风格不需要先有图
+    if (id === "style" || id === "upload") return true;
     return hasPreview && previewStyleId === aiStyle?.id;
   };
 
@@ -501,7 +502,7 @@ export function CustomWorkshop() {
       return;
     }
 
-    setPhase("upload");
+    setPhase("style");
     setUploadedImage(null);
     setUploadedFileName(null);
     setPreviewUrl(null);
@@ -700,7 +701,8 @@ export function CustomWorkshop() {
       // 换图 = 旧预览作废。旧 previewUrl / originalImageUrl 是上一张图的
       // R2 URL,留着会跟新图配错对(原图 URL 也会指向旧照片)。
       resetPreview();
-      setPhase("style");
+      // 选完风格再上传照片:上传完停在本步(下方固定条点「生成预览」)
+      setPhase("upload");
     };
     reader.readAsDataURL(normalized);
   };
@@ -973,6 +975,35 @@ export function CustomWorkshop() {
   /** 刻字有防抖 —— 输入还没算完价时,屏幕上的单价是旧的,先别让人点下一步 */
   const pricingStale = engraving !== debouncedEngraving;
 
+  const previewCtaButton = (
+    <Button
+      size="lg"
+      onClick={handleStyleCta}
+      disabled={isTransforming || !aiStyle}
+      className="rounded-full px-7"
+      type="button"
+    >
+      {isTransforming ? (
+        <>
+          <Loader2 className="mr-2 size-4 animate-spin" />
+          生成中...
+        </>
+      ) : hasPreview && !styleStale ? (
+        "继续"
+      ) : hasPreview ? (
+        <>
+          <RefreshCw className="mr-2 size-4" />
+          重新生成预览
+        </>
+      ) : (
+        <>
+          <Wand2 className="mr-2 size-4" />
+          生成预览
+        </>
+      )}
+    </Button>
+  );
+
   return (
     <Dialog
       open={Boolean(product)}
@@ -1069,7 +1100,9 @@ export function CustomWorkshop() {
                         // 只允许往回点;往前只放行到「风格」——
                         // 第 1 步已经有图了就能直接跳过去选风格
                         const idx = STEPS.findIndex((x) => x.id === phase);
-                        if (idx > i || s.id === "style") setPhase(s.id);
+                        if (idx > i || s.id === "style" || s.id === "upload") {
+                          setPhase(s.id);
+                        }
                       }}
                       aria-current={active ? "step" : undefined}
                       className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 text-xs font-medium tracking-wide transition-colors ${
@@ -1114,12 +1147,13 @@ export function CustomWorkshop() {
             <div className="px-5 py-8 sm:px-8 sm:py-12">
               <div className="mx-auto max-w-2xl">
                 <div className="mb-6 text-center">
-                  <p className="eyebrow mb-2 text-accent">第 1 步 · 上传</p>
+                  <p className="eyebrow mb-2 text-accent">第 2 步 · 上传</p>
                   <h3 className="font-serif text-2xl tracking-tight sm:text-3xl">
                     上传你的照片
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-pretty">
-                    我们会基于这张照片生成定制效果图。
+                    已选风格：{aiStyle?.name ?? "—"}
+                    。我们会基于这张照片生成定制效果图。
                   </p>
                 </div>
 
@@ -1156,8 +1190,7 @@ export function CustomWorkshop() {
                   上传即表示你同意我们将图片用于 AI 风格转换与定制预览。
                 </p>
 
-                {/* 回到第 1 步但手里已经有图了 —— 给条近路,不然用户会被
-                    困在上传页(第 2 步在 stepper 上点不到,因为它只允许往回点) */}
+                {/* 照片已就绪 —— 在下方固定条点「生成预览」 */}
                 {uploadedImage && (
                   <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-background p-3 sm:p-4">
                     <div className="flex items-center gap-3">
@@ -1179,18 +1212,10 @@ export function CustomWorkshop() {
                       <div className="min-w-0">
                         <p className="text-sm font-medium">当前图片已就绪</p>
                         <p className="text-[11px] text-muted-foreground">
-                          点击缩略图查看大图
+                          点击缩略图查看大图，确认后点下方「生成预览」
                         </p>
                       </div>
                     </div>
-                    <Button
-                      variant="outline"
-                      onClick={() => setPhase("style")}
-                      className="rounded-full"
-                      type="button"
-                    >
-                      继续使用当前图片
-                    </Button>
                   </div>
                 )}
               </div>
@@ -1200,44 +1225,44 @@ export function CustomWorkshop() {
           {phase === "style" && (
             <div className="px-5 py-6 sm:px-8 sm:py-8">
               <div className="mx-auto max-w-3xl space-y-5">
-                {/* ---------- 原图条 ---------- */}
-                <div className="flex items-center gap-3 rounded-2xl border bg-background p-3 sm:p-4">
-                  <button
-                    type="button"
-                    onClick={() => uploadedImage && setZoomImage(uploadedImage)}
-                    aria-label="查看原图大图"
-                    className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted"
-                  >
-                    {uploadedImage && (
+                {/* ---------- 原图条(上传过后回看/换图时才显示) ---------- */}
+                {uploadedImage && (
+                  <div className="flex items-center gap-3 rounded-2xl border bg-background p-3 sm:p-4">
+                    <button
+                      type="button"
+                      onClick={() => setZoomImage(uploadedImage)}
+                      aria-label="查看原图大图"
+                      className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted"
+                    >
                       <img
                         src={uploadedImage}
                         alt="原图"
                         className="h-full w-full object-cover transition-transform group-hover:scale-105"
                       />
-                    )}
-                    <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
-                      <ZoomIn className="size-5" />
-                    </span>
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium leading-tight">
-                      原图已上传
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      点击图片可查看大图 · 需要的话可以「换一张」
-                    </p>
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100">
+                        <ZoomIn className="size-5" />
+                      </span>
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium leading-tight">
+                        原图已上传
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        点击图片可查看大图 · 需要的话可以「换一张」
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="shrink-0 rounded-full"
+                      type="button"
+                    >
+                      <Upload className="mr-1 size-3.5" />
+                      换一张
+                    </Button>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="shrink-0 rounded-full"
-                    type="button"
-                  >
-                    <Upload className="mr-1 size-3.5" />
-                    换一张
-                  </Button>
-                </div>
+                )}
 
                 {/* ---------- 类型(商品内的选择项,2026-12-22) ---------- */}
                 {product.figureTypes && product.figureTypes.length > 1 && (
@@ -1909,8 +1934,54 @@ export function CustomWorkshop() {
           )}
         </div>
 
-        {/* 底部固定条 —— 第 2 步:风格选完,一次性提交 */}
+        {/* 底部固定条 —— 第 1 步:选风格;没有图时先去上传 */}
         {phase === "style" && (
+          <div className="shrink-0 border-t bg-background/95 px-5 py-3.5 backdrop-blur sm:px-7">
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2">
+              {uploadedImage ? (
+                (() => {
+                  const hint =
+                    hasPreview && !styleStale
+                      ? "预览已生成,风格没变 —— 直接继续,不用再等一次 AI。"
+                      : aiStyle?.id === "ai_original"
+                        ? "保留原图,不跑 AI。"
+                        : null;
+                  return hint ? (
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {hint}
+                    </p>
+                  ) : null;
+                })()
+              ) : (
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  先选好风格，下一步上传照片生成预览。
+                </p>
+              )}
+              <div className="ml-auto flex items-center gap-3">
+                <span className="max-w-[46vw] truncate text-sm text-muted-foreground sm:max-w-none">
+                  {aiStyle?.name}
+                </span>
+                {uploadedImage ? (
+                  previewCtaButton
+                ) : (
+                  <Button
+                    size="lg"
+                    onClick={() => setPhase("upload")}
+                    disabled={!aiStyle}
+                    className="rounded-full px-7"
+                    type="button"
+                  >
+                    <Upload className="mr-2 size-4" />
+                    下一步：上传照片
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 底部固定条 —— 第 2 步:照片上传完,提交生成预览 */}
+        {phase === "upload" && uploadedImage && (
           <div className="shrink-0 border-t bg-background/95 px-5 py-3.5 backdrop-blur sm:px-7">
             <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2">
               {(() => {
@@ -1930,32 +2001,7 @@ export function CustomWorkshop() {
                 <span className="max-w-[46vw] truncate text-sm text-muted-foreground sm:max-w-none">
                   {aiStyle?.name}
                 </span>
-                <Button
-                  size="lg"
-                  onClick={handleStyleCta}
-                  disabled={isTransforming || !aiStyle}
-                  className="rounded-full px-7"
-                  type="button"
-                >
-                  {isTransforming ? (
-                    <>
-                      <Loader2 className="mr-2 size-4 animate-spin" />
-                      生成中...
-                    </>
-                  ) : hasPreview && !styleStale ? (
-                    "继续"
-                  ) : hasPreview ? (
-                    <>
-                      <RefreshCw className="mr-2 size-4" />
-                      重新生成预览
-                    </>
-                  ) : (
-                    <>
-                      <Wand2 className="mr-2 size-4" />
-                      生成预览
-                    </>
-                  )}
-                </Button>
+                {previewCtaButton}
               </div>
             </div>
           </div>

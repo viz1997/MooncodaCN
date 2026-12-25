@@ -82,6 +82,32 @@ describe("生图弹窗只能点关闭按钮关闭", () => {
   });
 });
 
+describe("商品生图先选风格再上传图片", () => {
+  it("步骤顺序:01 风格 → 02 上传 → 03 规格 → 04 确认", () => {
+    const styleAt = WORKSHOP.indexOf(
+      '{ id: "style", label: "风格", num: "01" }'
+    );
+    const uploadAt = WORKSHOP.indexOf(
+      '{ id: "upload", label: "上传", num: "02" }'
+    );
+    expect(styleAt).toBeGreaterThan(-1);
+    expect(uploadAt).toBeGreaterThan(styleAt);
+    expect(WORKSHOP).toContain(
+      'if (id === "style" || id === "upload") return true;'
+    );
+  });
+
+  it("第一步没有图也能选风格,下一步按钮去上传照片", () => {
+    expect(WORKSHOP).toContain("下一步：上传照片");
+    expect(WORKSHOP).toContain("第 2 步 · 上传");
+    expect(WORKSHOP).toContain("已选风格：{aiStyle?.name");
+    // 旧的「上传后跳回风格」入口已经不需要
+    expect(WORKSHOP).not.toContain("继续使用当前图片");
+    // 上传完后停在第二步,底部固定条生成预览
+    expect(WORKSHOP).toContain('setPhase("upload")');
+  });
+});
+
 describe("生成记录入口不依赖上传图片", () => {
   it("查看生成记录放在弹窗头部,第一步就能看到", () => {
     const bodyAt = WORKSHOP.indexOf("{/* Body */}");
