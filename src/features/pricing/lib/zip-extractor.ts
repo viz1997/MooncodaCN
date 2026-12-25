@@ -46,6 +46,7 @@ import { type ObjWorkerResult, parseObjInWorker } from "./obj-worker-client";
 import { expandPlyColorsToSoup, plyVertexColorsToLinear } from "./ply-colors";
 import type { PlySourceMesh } from "./ply-exporter";
 import { loadUnrarWasm } from "./unrar-wasm-loader";
+import { repairZipCentralDirectoryOffset } from "./zip-repair";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -1499,14 +1500,22 @@ export async function extractModelFiles(
   }
 
   // 仅一个 OBJ、无外部材质与贴图时保留直接解析；其他散文件一起交给材质装配器。
-  if (objFiles.length === 1 && mtlFiles.length === 0 && textureFiles.length === 0) {
+  if (
+    objFiles.length === 1 &&
+    mtlFiles.length === 0 &&
+    textureFiles.length === 0
+  ) {
     return extractModelZip(objFiles[0]!, onProgress, options);
   }
   const assetPaths =
     options.assetPaths ?? new Map(files.map((file) => [file, file.name]));
   const cleanPath = (path: string): string =>
-    path.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/");
-  const pathOf = (file: File): string => cleanPath(assetPaths.get(file) ?? file.name);
+    path
+      .replace(/\\/g, "/")
+      .replace(/^\.\/+/, "")
+      .replace(/\/+/g, "/");
+  const pathOf = (file: File): string =>
+    cleanPath(assetPaths.get(file) ?? file.name);
   const allFiles = [...objFiles, ...mtlFiles, ...textureFiles].map((f) => ({
     name: f.name,
     size: f.size,
@@ -1514,7 +1523,10 @@ export async function extractModelFiles(
   const nameOf = pathOf;
   const mtlTexts = new Map<File, string>();
   for (const file of mtlFiles) {
-    mtlTexts.set(file, decodeObjBytes(new Uint8Array(await file.arrayBuffer())));
+    mtlTexts.set(
+      file,
+      decodeObjBytes(new Uint8Array(await file.arrayBuffer()))
+    );
   }
   const textureBlobs = textureFiles.map((file) => ({
     name: nameOf(file),
@@ -1634,6 +1646,32 @@ export async function extractModelFiles(
 // Public helper: extract from a ZIP archive
 // ---------------------------------------------------------------------------
 
+/**
+ * JSZip 读取失败时，尝试修复 EOCD 中央目录偏移后再读一次。
+ *
+ * 某些导出工具写出的 ZIP 中央目录偏移跟实际位置对不上 → JSZip 在
+ * `readCentralDir` 报 `expected N records in central dir, got 0`。
+ */
+async function loadZipWithRepair(file: File): Promise<JSZip> {
+  try {
+    return await JSZip.loadAsync(file);
+  } catch (firstError) {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      throw firstError;
+    }
+    const patched = repairZipCentralDirectoryOffset(bytes);
+    if (!patched) throw firstError;
+    try {
+      return await JSZip.loadAsync(patched);
+    } catch {
+      throw firstError;
+    }
+  }
+}
+
 export async function extractZip(
   file: File,
   onProgress?: (p: ExtractProgress) => void,
@@ -1642,7 +1680,7 @@ export async function extractZip(
   try {
     onProgress?.({ phase: "unzip", percent: 5 });
 
-    const zip = await JSZip.loadAsync(file);
+    const zip = await loadZipWithRepair(file);
     const allFiles: { name: string; size: number }[] = [];
 
     const entries = Object.values(zip.files);
