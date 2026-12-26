@@ -45,6 +45,7 @@ import { useStorefrontModal } from "../hooks/use-storefront-modal";
 import { figureAxisOptions } from "../lib/figure-matrix";
 import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatSizeCompact } from "../lib/size-format";
+import { StorefrontFillImage } from "./storefront-image";
 
 const perks = [
   { icon: Truck, label: "包邮" },
@@ -119,14 +120,16 @@ export function ProductQuickView() {
               {/* Left: Before/After image */}
               <div className="bg-muted">
                 <div className="relative aspect-[4/5] lg:aspect-auto lg:h-full lg:min-h-[560px]">
-                  <img
+                  <StorefrontFillImage
                     src={
                       showingBefore
                         ? product.originalPhoto
                         : product.finishedPhoto
                     }
                     alt={`${product.title} — ${showingBefore ? "原图" : "成图"}`}
-                    className="w-full h-full object-cover transition-opacity"
+                    sizes="(max-width: 1024px) 100vw, 50vw"
+                    className="object-cover transition-opacity"
+                    preload
                   />
                   {/* Before/After toggle */}
                   <div className="absolute bottom-4 left-4 right-4 flex items-center gap-1 bg-background/95 backdrop-blur rounded-full p-1">
@@ -172,10 +175,12 @@ export function ProductQuickView() {
                             : "border-transparent opacity-70 hover:opacity-100"
                         }`}
                       >
-                        <img
+                        <StorefrontFillImage
                           src={img}
                           alt=""
-                          className="w-full h-full object-cover"
+                          sizes="64px"
+                          className="object-cover"
+                          loading="lazy"
                         />
                       </button>
                     ))}

@@ -27,6 +27,7 @@
 
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { StorefrontFillImage } from "@/features/storefront/components/storefront-image";
 
 import { Link } from "@/i18n/routing";
 
@@ -64,11 +65,12 @@ export function OccasionShelf({ locale }: { locale: "zh" | "en" }) {
           >
             {/* 海报 */}
             <div className="lg:col-span-5">
-              <div className="overflow-hidden rounded-2xl bg-muted/40 shadow-[0_30px_65px_-45px_rgba(0,0,0,0.45)] ring-1 ring-black/5">
-                <img
+              <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-muted/40 shadow-[0_30px_65px_-45px_rgba(0,0,0,0.45)] ring-1 ring-black/5">
+                <StorefrontFillImage
                   src={occasion.poster}
                   alt={isZh ? occasion.label : occasion.labelEn}
-                  className="aspect-[4/3] w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
+                  sizes="(max-width: 1024px) 100vw, 45vw"
+                  className="object-cover transition-transform duration-700 group-hover:scale-[1.04]"
                   loading="lazy"
                 />
               </div>

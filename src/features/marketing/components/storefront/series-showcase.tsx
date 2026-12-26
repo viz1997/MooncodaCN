@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import * as React from "react";
+import { StorefrontFillImage } from "@/features/storefront/components/storefront-image";
 import { resolveSeriesFromPrices } from "@/features/storefront/lib/series-pricing";
 import type { StorefrontProduct } from "@/features/storefront/types";
 import { Link } from "@/i18n/routing";
@@ -66,12 +67,15 @@ export function SeriesShowcase({
                 href={`/products?series=${encodeURIComponent(s.id)}#all`}
                 className="flex items-center gap-4 p-3 rounded-lg bg-background border border-border/60 hover:border-[var(--primary)]/40 transition-colors"
               >
-                <img
-                  src={s.cover}
-                  alt={s.name}
-                  className="size-20 lg:size-24 object-cover rounded-md shrink-0"
-                  loading="lazy"
-                />
+                <span className="relative size-20 shrink-0 overflow-hidden rounded-md bg-muted lg:size-24">
+                  <StorefrontFillImage
+                    src={s.cover}
+                    alt={s.name}
+                    sizes="96px"
+                    className="object-cover"
+                    loading="lazy"
+                  />
+                </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
                     <span

@@ -25,6 +25,7 @@
 
 import { motion } from "framer-motion";
 import { Wand2 } from "lucide-react";
+import { StorefrontFillImage } from "@/features/storefront/components/storefront-image";
 import { useRequireSignIn } from "@/features/storefront/hooks/use-require-sign-in";
 import { useStorefrontModal } from "@/features/storefront/hooks/use-storefront-modal";
 import type { StorefrontProduct } from "@/features/storefront/types";
@@ -94,17 +95,19 @@ export function ProductCard({
         aria-label={title}
       >
         {/* 成品(默认) */}
-        <img
+        <StorefrontFillImage
           src={product.thumbnail}
           alt={`${title} — ${isZh ? "成品" : "finished"}`}
-          className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
-          loading={priority ? "eager" : "lazy"}
+          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 400px"
+          className="object-cover transition-transform duration-700 group-hover:scale-[1.06]"
+          preload={priority}
         />
         {/* 原图(hover 露出) */}
-        <img
+        <StorefrontFillImage
           src={beforeImage}
           alt={`${title} — ${isZh ? "原图" : "original"}`}
-          className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 400px"
+          className="object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100"
           loading="lazy"
         />
 

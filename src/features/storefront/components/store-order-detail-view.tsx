@@ -57,6 +57,7 @@ import {
 } from "@/features/storefront/lib/order-status-ui";
 import { Link } from "@/i18n/routing";
 import { formatCents } from "@/lib/money";
+import { StorefrontFillImage } from "./storefront-image";
 
 export function StoreOrderDetailView({
   order: initialOrder,
@@ -219,12 +220,15 @@ export function StoreOrderDetailView({
                 className="flex flex-wrap items-center gap-4 py-3 first:pt-0 last:pb-0"
               >
                 {item.thumbnail ? (
-                  <img
-                    src={item.thumbnail}
-                    alt=""
-                    className="size-16 object-cover rounded-sm bg-muted shrink-0"
-                    loading="lazy"
-                  />
+                  <span className="relative size-16 shrink-0 overflow-hidden rounded-sm bg-muted">
+                    <StorefrontFillImage
+                      src={item.thumbnail}
+                      alt=""
+                      sizes="64px"
+                      className="object-cover"
+                      loading="lazy"
+                    />
+                  </span>
                 ) : (
                   <div className="size-16 rounded-sm bg-muted shrink-0" />
                 )}

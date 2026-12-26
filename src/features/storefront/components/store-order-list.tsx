@@ -49,6 +49,7 @@ import {
 } from "@/features/storefront/lib/order-status-ui";
 import { Link } from "@/i18n/routing";
 import { formatCents } from "@/lib/money";
+import { StorefrontFillImage } from "./storefront-image";
 
 /** 列表里的一行(可序列化的形状) */
 export interface StoreOrderListItem {
@@ -150,12 +151,15 @@ function OrderRow({ order }: { order: StoreOrderListItem }) {
   return (
     <li className="flex flex-wrap gap-4 py-6">
       {order.thumbnail ? (
-        <img
-          src={order.thumbnail}
-          alt=""
-          className="size-28 object-cover rounded-sm bg-muted shrink-0"
-          loading="lazy"
-        />
+        <span className="relative size-28 shrink-0 overflow-hidden rounded-sm bg-muted">
+          <StorefrontFillImage
+            src={order.thumbnail}
+            alt=""
+            sizes="112px"
+            className="object-cover"
+            loading="lazy"
+          />
+        </span>
       ) : (
         <div className="size-28 rounded-sm bg-muted shrink-0" />
       )}

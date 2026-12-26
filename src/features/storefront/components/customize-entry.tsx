@@ -62,6 +62,7 @@ import { useAtelierContainer } from "../hooks/use-atelier-container";
 import { useProducts } from "../hooks/use-products";
 import { useRequireSignIn } from "../hooks/use-require-sign-in";
 import { useStorefrontModal } from "../hooks/use-storefront-modal";
+import { StorefrontFillImage } from "./storefront-image";
 
 export function CustomizeEntry() {
   const locale = useLocale();
@@ -155,10 +156,11 @@ export function CustomizeEntry() {
               }}
             >
               <div className="relative aspect-[4/3] overflow-hidden bg-muted">
-                <img
+                <StorefrontFillImage
                   src={series.cover}
                   alt=""
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  sizes="(max-width: 640px) 100vw, 33vw"
+                  className="object-cover transition-transform duration-700 group-hover:scale-105"
                   loading="lazy"
                 />
               </div>

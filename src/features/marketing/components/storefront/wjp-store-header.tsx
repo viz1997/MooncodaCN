@@ -130,6 +130,7 @@ import {
 // 裂图。刻意从 utils 导入,不走 "@/features/storage" 桶文件(那会把
 // AWS SDK 打进客户端 bundle)。
 import { getAvatarUrl } from "@/features/storage/utils";
+import { StorefrontFillImage } from "@/features/storefront/components/storefront-image";
 import { useAtelierContainer } from "@/features/storefront/hooks/use-atelier-container";
 import { useCart, useCartUi } from "@/features/storefront/hooks/use-cart";
 import { useProducts } from "@/features/storefront/hooks/use-products";
@@ -621,11 +622,15 @@ export function WjpStoreHeader({
                               }}
                               className="w-full flex items-center gap-3 p-3 hover:bg-muted/60 transition-colors text-left"
                             >
-                              <img
-                                src={p.thumbnail}
-                                alt={isZh ? p.title : p.titleEn}
-                                className="size-12 object-cover rounded-sm bg-muted shrink-0"
-                              />
+                              <span className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-muted">
+                                <StorefrontFillImage
+                                  src={p.thumbnail}
+                                  alt={isZh ? p.title : p.titleEn}
+                                  sizes="48px"
+                                  className="object-cover"
+                                  loading="lazy"
+                                />
+                              </span>
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium truncate">
                                   {isZh ? p.title : p.titleEn}
@@ -929,11 +934,15 @@ export function WjpStoreHeader({
                           }}
                           className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-muted/60"
                         >
-                          <img
-                            src={p.thumbnail}
-                            alt={isZh ? p.title : p.titleEn}
-                            className="size-12 shrink-0 rounded-lg bg-muted object-cover"
-                          />
+                          <span className="relative size-12 shrink-0 overflow-hidden rounded-lg bg-muted">
+                            <StorefrontFillImage
+                              src={p.thumbnail}
+                              alt={isZh ? p.title : p.titleEn}
+                              sizes="48px"
+                              className="object-cover"
+                              loading="lazy"
+                            />
+                          </span>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium">
                               {isZh ? p.title : p.titleEn}

@@ -60,6 +60,7 @@ import { PRICING_CONSTANTS } from "../lib/pricing-constants";
 import { formatSizeWithInches } from "../lib/size-format";
 import type { CartLineItem } from "../types";
 import { CouponField } from "./coupon-field";
+import { StorefrontFillImage } from "./storefront-image";
 
 const FREE_SHIPPING_THRESHOLD_CENTS =
   PRICING_CONSTANTS.FREE_SHIPPING_THRESHOLD_CENTS;
@@ -304,12 +305,15 @@ function DrawerCatalogRow({
 
   return (
     <li className="flex gap-4 px-5 py-4">
-      <img
-        src={item.productThumbnail}
-        alt={item.productTitle}
-        className="size-24 object-cover rounded-sm bg-muted shrink-0"
-        loading="lazy"
-      />
+      <span className="relative size-24 shrink-0 overflow-hidden rounded-sm bg-muted">
+        <StorefrontFillImage
+          src={item.productThumbnail}
+          alt={item.productTitle}
+          sizes="96px"
+          className="object-cover"
+          loading="lazy"
+        />
+      </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">

@@ -66,6 +66,10 @@ import { useStorefrontModal } from "../hooks/use-storefront-modal";
 import { figureAxisOptions } from "../lib/figure-matrix";
 import { formatSizeCompact } from "../lib/size-format";
 import type { StorefrontProduct } from "../types";
+import {
+  StorefrontFillImage,
+  StorefrontIntrinsicImage,
+} from "./storefront-image";
 
 const perks = [
   { icon: Truck, label: "包邮" },
@@ -290,10 +294,11 @@ export function ProductDetail({ handle }: { handle: string }) {
                           : "border-transparent opacity-65 hover:-translate-y-0.5 hover:opacity-100"
                       }`}
                     >
-                      <img
+                      <StorefrontFillImage
                         src={img}
                         alt=""
-                        className="h-full w-full object-cover"
+                        sizes="80px"
+                        className="object-cover"
                         loading="lazy"
                       />
                       {isBefore && (
@@ -322,15 +327,21 @@ export function ProductDetail({ handle }: { handle: string }) {
                   aria-label="放大查看图片"
                   className="block h-full w-full cursor-zoom-in p-3 text-left sm:p-5"
                 >
-                  <motion.img
+                  <motion.div
                     key={activeImage}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ duration: 0.3 }}
-                    src={gallery[activeImage]}
-                    alt={`${product.title} — 第 ${activeImage + 1} 张`}
-                    className="h-full w-full rounded-lg object-cover transition-transform duration-700 group-hover:scale-[1.03]"
-                  />
+                    className="relative h-full w-full overflow-hidden rounded-lg"
+                  >
+                    <StorefrontFillImage
+                      src={gallery[activeImage] ?? product.thumbnail}
+                      alt={`${product.title} — 第 ${activeImage + 1} 张`}
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 640px"
+                      className="rounded-lg object-cover transition-transform duration-700 group-hover:scale-[1.03]"
+                      preload={activeImage === 0}
+                    />
+                  </motion.div>
                 </button>
                 {/* Navigation arrows */}
                 <button
@@ -741,11 +752,14 @@ export function ProductDetail({ handle }: { handle: string }) {
                     className="mb-6 break-inside-avoid overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-shadow duration-300 hover:shadow-md"
                   >
                     <div className="overflow-hidden bg-secondary/20">
-                      <img
+                      <StorefrontIntrinsicImage
                         src={block.image}
                         alt={
                           block.title ?? `${product.title} 详情图 ${index + 1}`
                         }
+                        width={1200}
+                        height={1200}
+                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 400px"
                         className="block h-auto w-full object-cover transition-transform duration-500 hover:scale-[1.02]"
                         loading="lazy"
                       />
@@ -956,16 +970,22 @@ export function ProductDetail({ handle }: { handle: string }) {
                 </button>
               </>
             ) : null}
-            <motion.img
+            <motion.div
               key={activeImage}
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-              src={gallery[activeImage]}
-              alt={`${product.title} — 第 ${activeImage + 1} 张`}
-              className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain shadow-2xl sm:max-w-[85vw]"
+              className="relative h-[85vh] w-[92vw] max-w-[92vw] sm:w-[85vw]"
               onClick={(event) => event.stopPropagation()}
-            />
+            >
+              <StorefrontFillImage
+                src={gallery[activeImage] ?? product.thumbnail}
+                alt={`${product.title} — 第 ${activeImage + 1} 张`}
+                sizes="90vw"
+                className="object-contain drop-shadow-2xl"
+                preload
+              />
+            </motion.div>
             <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/85 backdrop-blur">
               {activeImage + 1} / {gallery.length}
             </span>
@@ -1000,10 +1020,11 @@ function RelatedCard({
         className="relative block aspect-square overflow-hidden rounded-xl bg-muted shadow-sm ring-1 ring-border/60 transition-all duration-500 group-hover:-translate-y-1 group-hover:shadow-[0_24px_50px_-32px_rgba(0,0,0,0.4)] group-hover:ring-[var(--accent)]/30"
         aria-label={product.title}
       >
-        <img
+        <StorefrontFillImage
           src={product.thumbnail}
           alt={product.title}
-          className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
+          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 300px"
+          className="object-cover transition-transform duration-700 group-hover:scale-[1.06]"
           loading="lazy"
         />
         <span

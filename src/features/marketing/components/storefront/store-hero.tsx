@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { ArrowRight, Upload } from "lucide-react";
 import * as React from "react";
+import { StorefrontFillImage } from "@/features/storefront/components/storefront-image";
 import { useStorefrontModal } from "@/features/storefront/hooks/use-storefront-modal";
 import {
   pickByHandle,
@@ -225,17 +226,19 @@ export function StoreHero({
               style={{ backgroundColor: "oklch(0.930 0.048 160)" }}
             >
               <div className="grid h-full grid-cols-2 grid-rows-2 gap-3 sm:gap-4">
-                {featured.map((product) => (
+                {featured.map((product, index) => (
                   <Link
                     key={product.handle}
                     href={`/product/${product.handle}`}
                     className="group relative block overflow-hidden rounded-xl bg-muted shadow-sm ring-1 ring-black/5 transition-all duration-500 hover:-translate-y-1 hover:shadow-lg"
                   >
-                    <img
+                    <StorefrontFillImage
                       src={product.thumbnail}
                       alt={isZh ? product.title : product.titleEn}
-                      className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06]"
-                      loading="eager"
+                      sizes="(max-width: 1024px) 50vw, 260px"
+                      className="object-cover transition-transform duration-700 group-hover:scale-[1.06]"
+                      preload={index === 0}
+                      loading={index === 0 ? "eager" : "lazy"}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
                     <div className="absolute inset-x-0 bottom-0 translate-y-0.5 p-2.5 transition-transform duration-500 group-hover:translate-y-0 sm:p-3">

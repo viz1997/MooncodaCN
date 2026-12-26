@@ -28,6 +28,27 @@ const pkg = JSON.parse(
 const appVersion = pkg.version || "0.0.0";
 
 /**
+ * 远程图片白名单（2026-12-26）
+ *
+ * 商城缩略图走 next/image（服务端 sharp 缩放成 webp + 长缓存），
+ * 需要把商品图所在的域名放进 remotePatterns：
+ * - `*.r2.dev`：R2 公开域名（当前商品图都在这里）
+ * - `images.unsplash.com` / `plus.unsplash.com`：代码默认种子图
+ * - 若构建期能读到 R2_PUBLIC_BASE_URL（自定义公开域名）也一并放行
+ */
+function remoteImageHost(value) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    return url.hostname || null;
+  } catch {
+    return null;
+  }
+}
+const r2PublicImageHost = remoteImageHost(process.env.R2_PUBLIC_BASE_URL);
+
+/**
  * standalone 产物（Docker / 自托管镜像用）只在非 Windows 上开。
  *
  * Windows 上不能开：Turbopack 构建会产出带冒号的 chunk 文件名
@@ -46,6 +67,19 @@ const nextConfig = {
   // src/features/canvas/constant/env.ts 的 APP_VERSION 会优先读 NEXT_PUBLIC_APP_VERSION
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
+  },
+  // 商品图缩略图 —— 服务端 next/image 按 sizes 生成小尺寸 webp 并长缓存
+  images: {
+    formats: ["image/webp"],
+    minimumCacheTTL: 60 * 60 * 24 * 30,
+    remotePatterns: [
+      { protocol: "https", hostname: "*.r2.dev" },
+      { protocol: "https", hostname: "images.unsplash.com" },
+      { protocol: "https", hostname: "plus.unsplash.com" },
+      ...(r2PublicImageHost
+        ? [{ protocol: "https", hostname: r2PublicImageHost }]
+        : []),
+    ],
   },
   // Exclude packages with webpack-specific syntax / native bindings from server bundling.
   //
