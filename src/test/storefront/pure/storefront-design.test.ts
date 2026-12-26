@@ -902,6 +902,9 @@ describe("设计级读后台 —— 扫描式守卫", () => {
     expect(detail).toContain("block.image");
     expect(detail).toContain("block.title");
     expect(detail).toContain("block.description");
+    // 详情图文用瀑布流（CSS 多列 + 块内不断裂）
+    expect(detail).toContain("columns-1 gap-6 sm:columns-2 lg:columns-3");
+    expect(detail).toContain("break-inside-avoid");
   });
 
   it("⑫ 中英文 i18n 键集完全一致(`AdminStorefrontDesigns` + `nav.storefrontDesigns`)", () => {
