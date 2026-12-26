@@ -97,6 +97,15 @@ describe("商品详情:lightbox + 移动端常驻 CTA", () => {
     expect(src).toContain("grid grid-cols-3 gap-2");
     expect(src).toContain("shadow-lg shadow-[var(--primary)]/15");
   });
+
+  it("参考优秀独立站:图廊 sticky + 首屏价格卡 + 四步定制 + FAQ", () => {
+    const src = read(DETAIL);
+    expect(src).toContain("lg:sticky lg:top-24 lg:self-start");
+    expect(src).toContain("按材质 / 尺寸 / 风格实时计价");
+    expect(src).toContain("四步完成专属定制");
+    expect(src).toContain("下单前你可能想知道");
+    expect(src).toContain("先选风格 → 上传照片 → 生成定制预览");
+  });
 });
 
 describe("页脚与顶栏的高级感", () => {
